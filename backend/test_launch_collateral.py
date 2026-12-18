@@ -31,7 +31,7 @@ DOCUMENT_FILES = (
 )
 
 #: Pages folded into the product. The files stay; the addresses answer 301 to the instrument.
-MOVED_TO_HOME = ("/pricing", "/pilot", "/trust-passport-demo")
+MOVED_TO_HOME = ("/pilot", "/trust-passport-demo")
 
 
 def test_public_launch_pages_are_served():
@@ -315,7 +315,7 @@ def test_robots_names_the_sitemap_with_an_absolute_url(monkeypatch):
 
 
 def test_folded_pages_answer_301_to_the_instrument():
-    """Morrow is free and the passport lives in the console, so these addresses land on / for good."""
+    """There is no pilot to scope and the passport lives in the console, so these addresses land on / for good."""
     import app as module
 
     client = TestClient(app)
@@ -327,8 +327,44 @@ def test_folded_pages_answer_301_to_the_instrument():
         assert module._auth_public_path(path), path
     # The files are kept, only unserved.
     static = pathlib.Path(__file__).parent / "static"
-    for name in ("pricing.html", "pilot.html", "trust-passport-demo.html"):
+    for name in ("pilot.html", "trust-passport-demo.html"):
         assert (static / name).exists(), name
+
+
+#: Words that would describe Morrow itself as something with a paid level. Services for companies
+#: (support, training, a commercial licence) are named on /pricing; the product has no price.
+_PAID_TIER_WORDS = ("trial", "upgrade", "paid tier", "premium", "enterprise plan", "free plan")
+
+
+def test_pricing_says_free_and_what_companies_can_ask_for():
+    """/pricing is served again: free to use and self-host, and on request for companies paid support,
+    training and a commercial licence, with no prices and nothing gated."""
+    import re
+
+    import app as module
+
+    client = TestClient(app)
+    page = client.get("/pricing")
+    assert page.status_code == 200
+    assert module._auth_public_path("/pricing")
+    text = re.sub(r"<[^>]+>", " ", page.text)
+    text = re.sub(r"\s+", " ", text.replace("&#8209;", "-"))
+    assert "Free to use." in text
+    assert "AGPL-3.0" in text
+    assert "Whoever migrates you, Morrow proves it was done." in text
+    for offer in ("Paid support", "Training", "A commercial licence"):
+        assert offer in text, offer
+    assert "on request" in text.lower()
+    assert 'href="mailto:contact@soqlab.com"' in page.text
+    lowered = text.lower()
+    for word in _PAID_TIER_WORDS:
+        assert word not in lowered, word
+    assert not re.search(r"\bpro\b", lowered), "pro"
+    assert not re.search(r"[$\u20ac\u00a3]\s?\d", text), "no prices"
+    # It is linked from the policy index and the support page, and listed in the sitemap.
+    assert 'href="/pricing"' in client.get("/legal").text
+    assert 'href="/pricing"' in client.get("/support").text
+    assert "/pricing</loc>" in client.get("/sitemap.xml").text
 
 
 def test_enterprise_admin_answers_but_asks_not_to_be_indexed(monkeypatch):
@@ -376,11 +412,11 @@ def test_nothing_links_to_the_folded_pages_or_the_reset_page():
     admin hands over, but no page offers it."""
     static = pathlib.Path(__file__).parent / "static"
     for path in sorted(static.glob("*.html")) + sorted(static.glob("*.js")):
-        if path.name in ("pricing.html", "pilot.html", "trust-passport-demo.html", "reset-password.html",
+        if path.name in ("pilot.html", "trust-passport-demo.html", "reset-password.html",
                          "reset-password.js", "passkey.js"):
             continue
         body = path.read_text(encoding="utf-8")
-        for stale in ('href="/pricing"', 'href="/pilot"', 'href="/trust-passport-demo"', 'href="/reset-password"'):
+        for stale in ('href="/pilot"', 'href="/trust-passport-demo"', 'href="/reset-password"'):
             assert stale not in body, (path.name, stale)
     assert TestClient(app).get("/reset-password").status_code == 200
 
