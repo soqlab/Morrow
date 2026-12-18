@@ -70,10 +70,18 @@
       batch_size: Number(val("swBatch") || 10), dry_run: $("swDry").checked };
   }
 
+  // Other fallbacks for this break, deployable ones first, each with its one-line note.
+  function altList(pf) {
+    const alts = (pf.alternatives || []).filter(a => !pf.fallback || a.name !== pf.fallback.name);
+    if (!alts.length) return "";
+    return `<p class="sw-note">Other fallbacks for this break:</p><ul>${alts.map(a => `<li><b>${esc(a.name)}</b>${a.post_quantum ? " (quantum-safe)" : ""}: ${esc(a.note)}</li>`).join("")}</ul>`;
+  }
+
   function planPreview(plan) {
     const pf = plan.preflight || {};
-    if (!pf.allowed) return `<div class="notice invite-state" data-tone="bad"><p>Pre-flight refused the fallback.</p><ul>${(pf.refusals || []).map(r => `<li>${esc(r)}</li>`).join("")}</ul></div>`;
-    const warn = (pf.warnings || []).map(w => `<p class="sw-note">${esc(w)}</p>`).join("");
+    if (!pf.allowed) return `<div class="notice invite-state" data-tone="bad"><p>Pre-flight refused the fallback.</p><ul>${(pf.refusals || []).map(r => `<li>${esc(r)}</li>`).join("")}</ul>${altList(pf)}</div>`;
+    // A fallback that is not quantum-safe is said loudly, not as a footnote.
+    const warn = (pf.warnings || []).length ? `<div class="notice invite-state" data-tone="${pf.quantum_safe ? "ok" : "bad"}" role="note"><ul>${pf.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>${altList(pf)}</div>` : "";
     const rows = (plan.items || []).slice(0, 25).map(i => `<tr><td>${esc(i.asset_key)}</td><td>${esc(i.owner || "unassigned")}</td>
       <td>${esc(i.server_type)}</td><td>${esc(String(i.priority).toUpperCase())} · ${esc(i.priority_score)}</td><td>${esc(i.batch)}</td></tr>`).join("");
     return `<div class="sw-card"><div class="sw-head"><span class="sw-name">${esc(pf.broken.name)} &rarr; ${esc(pf.fallback.name)}</span>
@@ -214,7 +222,7 @@
 
   async function init() {
     const algs = await api("/crypto-switch/algorithms");
-    if (algs.ok) $("swAlgs").innerHTML = [...algs.data.groups, ...algs.data.algorithms].map(a => `<option value="${esc(a.name)}">`).join("");
+    if (algs.ok) $("swAlgs").innerHTML = [...algs.data.groups, ...algs.data.algorithms].map(a => `<option value="${esc(a.name)}"${a.note ? ` label="${esc(a.name + " — " + a.note)}"` : ""}>`).join("");
     const signedIn = await loadIncidents();
     if (!signedIn) return;
     await loadRollouts();
