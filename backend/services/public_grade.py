@@ -887,21 +887,13 @@ def _summaries(c: Dict[str, Any]) -> Dict[str, str]:
         summary = f"{d} protects new connections against future quantum decryption."
         executive = (f"{d} already uses post-quantum encryption for new connections, so traffic recorded "
                      "today cannot be decrypted later by a quantum computer. Nothing to do.")
-        if c["hybrid"]:
-            engineer = (f"Negotiates {group} (hybrid post-quantum) under TLS 1.3 when offered alongside classical "
-                        "groups; TLS 1.0/1.1 disabled; forward secrecy throughout.")
-            crypto = (f"Server selected {group}, a hybrid of ML-KEM (FIPS 203) and an elliptic-curve DH, from a "
-                      "ClientHello offering hybrid and classical groups; confidentiality holds if either component "
-                      "holds. Accepted hybrids: " + (", ".join(c["pq_accepted"]) or group) + ". " + sig_note)
-        else:
-            # Pure ML-KEM is post-quantum and keeps its A, but the advice for the web is a hybrid: it
-            # stays safe while either half holds (NCSC, 1 Dec 2026: keep cryptographic agility).
-            engineer = (f"Negotiates {group} (post-quantum, ML-KEM alone) under TLS 1.3; TLS 1.0/1.1 disabled; "
-                        "forward secrecy throughout. Consider preferring the hybrid X25519MLKEM768, which stays "
-                        "safe as long as either of its halves holds.")
-            crypto = (f"Server selected {group}: ML-KEM (FIPS 203) with no classical component, so confidentiality "
-                      "rests on ML-KEM alone. A hybrid such as X25519MLKEM768 holds if either ML-KEM or X25519 "
-                      "holds, which hedges against a future attack on module lattices. " + sig_note)
+        # Only a hybrid reaches A: pure ML-KEM is capped at B (grade_from_facts), so the hybrid wording
+        # here is always true.
+        engineer = (f"Negotiates {group} (hybrid post-quantum) under TLS 1.3 when offered alongside classical "
+                    "groups; TLS 1.0/1.1 disabled; forward secrecy throughout.")
+        crypto = (f"Server selected {group}, a hybrid of ML-KEM (FIPS 203) and an elliptic-curve DH, from a "
+                  "ClientHello offering hybrid and classical groups; confidentiality holds if either component "
+                  "holds. Accepted hybrids: " + (", ".join(c["pq_accepted"]) or group) + ". " + sig_note)
     elif grade == "B":
         summary = f"{d} uses post-quantum key exchange, but {weak}."
         executive = (f"{d} already uses post-quantum encryption, so recorded traffic is protected, but "

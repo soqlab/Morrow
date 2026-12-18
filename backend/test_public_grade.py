@@ -686,13 +686,14 @@ def test_the_cli_never_opens_the_database(tmp_path, mocked, monkeypatch):
 # ── the advice after the December 2026 statements: TLS 1.3, and the hybrid over pure ML-KEM ──
 
 
-def test_pure_ml_kem_keeps_its_a_but_is_not_described_as_a_hybrid():
+def test_pure_ml_kem_is_a_b_and_is_not_described_as_a_hybrid():
+    # The owner's rubric (2026-12): hybrid is graded above pure post-quantum for the general internet.
     result = _grade.grade_from_facts(facts(kx_group="MLKEM1024", kx_family="pq_pure", pq_groups_accepted=["MLKEM1024"]))
-    assert result["grade"] == "A" and result["key_exchange"]["hybrid"] is False
+    assert result["grade"] == "B" and result["key_exchange"]["hybrid"] is False
     s = result["summaries"]
     assert "hybrid post-quantum" not in s["engineer"] and "a hybrid of ML-KEM" not in s["cryptographer"]
-    assert "ML-KEM alone" in s["engineer"] and "X25519MLKEM768" in s["engineer"]
-    assert "rests on ML-KEM alone" in s["cryptographer"] and "either ML-KEM or X25519" in s["cryptographer"]
+    assert "MLKEM1024 alone" in s["engineer"] and "X25519MLKEM768" in s["engineer"]
+    assert "no classical component" in s["cryptographer"] and "either half holds" in s["cryptographer"]
     hybrid = _grade.grade_from_facts(facts())["summaries"]
     assert "(hybrid post-quantum)" in hybrid["engineer"] and "either component holds" in hybrid["cryptographer"]
 
