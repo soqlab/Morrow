@@ -9,12 +9,19 @@
 #
 # This checks reproducibility of the build itself before a release; reproduce.yml checks a
 # published release against its assets.
+#
+# It runs on every branch push (main included), so any commit a release tag can point at has
+# already been built twice and compared; the whole check takes a few minutes. Nothing is pushed
+# or published: tags are excluded here and handled only by release.yml. The weekly run catches
+# drift outside the repository, such as a pinned digest or Debian snapshot that went missing.
 
 name: Reproducibility check
 
 on:
   push:
-    branches: [reproducible-release]
+    branches: ["**"]
+  schedule:
+    - cron: "41 4 * * 2"     # Tuesdays 04:41 UTC, on main
   workflow_dispatch:
 
 permissions:

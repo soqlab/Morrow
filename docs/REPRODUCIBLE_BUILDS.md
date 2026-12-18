@@ -98,6 +98,12 @@ any tag:
 gh workflow run reproduce.yml --repo soqlab/Morrow -f tag=v1.2.3
 ```
 
+Before a release, `.github/workflows/repro-check.yml` builds every commit pushed to a branch twice,
+on two fresh runners with no cache, and compares the two builds byte for byte. It runs again every
+week on `main`. Releases are tagged on `main`, so the tagged commit has already been reproduced
+once before anything is published. The run's annotations (one `::notice` per digest and checksum)
+are public on the commit's checks page.
+
 ### When something does not match
 
 The images are OCI archives (`*.oci.tar`), so you can compare them layer by layer:
