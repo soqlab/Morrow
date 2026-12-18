@@ -29,44 +29,106 @@ from db_feature_store import feature_conn
 # ── Algorithm catalogue ─────────────────────────────────────────────────────────────────────────
 # kind: "kex" (TLS key-exchange group) or "sig" (certificate / signature key).
 # bits: classical security strength in bits (NIST SP 800-57 style), used for the policy floor.
+# tls: False when no shipping TLS stack can be configured with it today. Pre-flight refuses such a
+#      key-exchange fallback and warns about such a signature fallback.
+# note: one plain sentence shown next to the name in the console.
+
+_HQC_NOTE = ("Code-based backup KEM (NIST selected it 2025-03-11); not yet standardized (FIPS 207 expected 2027), "
+             "no TLS group in shipping libraries.")
 
 ALGORITHMS: Dict[str, Dict[str, Any]] = {
-    "X25519MLKEM768":     {"kind": "kex", "family": "mlkem", "pq": True, "bits": 128, "names": ["x25519mlkem768", "x25519kyber768", "x25519kyber768draft00"]},
-    "SecP256r1MLKEM768":  {"kind": "kex", "family": "mlkem", "pq": True, "bits": 128, "names": ["secp256r1mlkem768", "p256mlkem768"]},
-    "SecP384r1MLKEM1024": {"kind": "kex", "family": "mlkem", "pq": True, "bits": 192, "names": ["secp384r1mlkem1024", "p384mlkem1024"]},
-    "MLKEM768":           {"kind": "kex", "family": "mlkem", "pq": True, "bits": 192, "names": ["mlkem768", "kyber768"]},
-    "MLKEM1024":          {"kind": "kex", "family": "mlkem", "pq": True, "bits": 256, "names": ["mlkem1024", "kyber1024"]},
-    "X25519":             {"kind": "kex", "family": "ecdh", "pq": False, "bits": 128, "names": ["x25519", "curve25519", "ecdhx25519"]},
-    "X448":               {"kind": "kex", "family": "ecdh", "pq": False, "bits": 224, "names": ["x448", "curve448"]},
-    "P-256":              {"kind": "kex", "family": "ecdh", "pq": False, "bits": 128, "names": ["p256", "secp256r1", "prime256v1", "ecdhp256"]},
-    "P-384":              {"kind": "kex", "family": "ecdh", "pq": False, "bits": 192, "names": ["p384", "secp384r1", "ecdhp384"]},
-    "FFDHE2048":          {"kind": "kex", "family": "ffdh", "pq": False, "bits": 112, "names": ["ffdhe2048", "dh2048"]},
-    "FFDHE1024":          {"kind": "kex", "family": "ffdh", "pq": False, "bits": 80, "names": ["ffdhe1024", "dh1024"]},
-    "RSA-1024":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 80, "key_bits": 1024, "names": ["rsa1024"]},
-    "RSA-2048":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 112, "key_bits": 2048, "names": ["rsa2048"]},
-    "RSA-3072":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 128, "key_bits": 3072, "names": ["rsa3072"]},
-    "RSA-4096":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 152, "key_bits": 4096, "names": ["rsa4096"]},
-    "ECDSA-P256": {"kind": "sig", "family": "ec", "pq": False, "bits": 128, "curve": "p256", "names": ["ecdsap256", "ecdsasecp256r1", "ecp256"]},
-    "ECDSA-P384": {"kind": "sig", "family": "ec", "pq": False, "bits": 192, "curve": "p384", "names": ["ecdsap384", "ecdsasecp384r1", "ecp384"]},
-    "Ed25519":    {"kind": "sig", "family": "ed25519", "pq": False, "bits": 128, "names": ["ed25519"]},
-    "ML-DSA-44":  {"kind": "sig", "family": "mldsa", "pq": True, "bits": 128, "names": ["mldsa44", "dilithium2"]},
-    "ML-DSA-65":  {"kind": "sig", "family": "mldsa", "pq": True, "bits": 192, "names": ["mldsa65", "dilithium3"]},
-    "ML-DSA-87":  {"kind": "sig", "family": "mldsa", "pq": True, "bits": 256, "names": ["mldsa87", "dilithium5"]},
-    "SLH-DSA-SHA2-128s": {"kind": "sig", "family": "slhdsa", "pq": True, "bits": 128, "names": ["slhdsasha2128s", "slhdsa128s", "sphincs128s"]},
+    "X25519MLKEM768":     {"kind": "kex", "family": "mlkem", "pq": True, "bits": 128, "names": ["x25519mlkem768", "x25519kyber768", "x25519kyber768draft00"],
+                           "note": "Hybrid X25519 + ML-KEM-768 (RFC 10024): what browsers send today."},
+    "SecP256r1MLKEM768":  {"kind": "kex", "family": "mlkem", "pq": True, "bits": 128, "names": ["secp256r1mlkem768", "p256mlkem768"],
+                           "note": "Hybrid P-256 + ML-KEM-768 (RFC 10024)."},
+    "SecP384r1MLKEM1024": {"kind": "kex", "family": "mlkem", "pq": True, "bits": 192, "names": ["secp384r1mlkem1024", "p384mlkem1024"],
+                           "note": "Hybrid P-384 + ML-KEM-1024 (RFC 10024): the CNSA 2.0 parameter set with a classical half."},
+    "MLKEM768":           {"kind": "kex", "family": "mlkem", "pq": True, "bits": 192, "names": ["mlkem768", "kyber768"],
+                           "note": "ML-KEM-768 alone, with no classical half."},
+    "MLKEM1024":          {"kind": "kex", "family": "mlkem", "pq": True, "bits": 256, "names": ["mlkem1024", "kyber1024"],
+                           "note": "ML-KEM-1024 alone, with no classical half."},
+    # HQC: NIST's backup KEM (selected 2025-03-11, NIST IR 8545), built on error-correcting codes
+    # rather than lattices. Its standard (FIPS 207) is not final -- NIST expects it in 2027 -- and HQC
+    # in TLS is only an individual Internet-Draft (draft-preussmattsson-tls-hqckem), so no shipping
+    # TLS library offers an HQC group. Catalogued so a break can name it, and so pre-flight can say
+    # plainly why it cannot be switched to yet.
+    "HQC-128": {"kind": "kex", "family": "hqc", "pq": True, "bits": 128, "tls": False, "names": ["hqc128"], "note": _HQC_NOTE},
+    "HQC-192": {"kind": "kex", "family": "hqc", "pq": True, "bits": 192, "tls": False, "names": ["hqc192"], "note": _HQC_NOTE},
+    "HQC-256": {"kind": "kex", "family": "hqc", "pq": True, "bits": 256, "tls": False, "names": ["hqc256"], "note": _HQC_NOTE},
+    "X25519":             {"kind": "kex", "family": "ecdh", "pq": False, "bits": 128, "names": ["x25519", "curve25519", "ecdhx25519"],
+                           "note": "Classical; every client sends an X25519 key share. Not quantum-safe."},
+    "X448":               {"kind": "kex", "family": "ecdh", "pq": False, "bits": 224, "names": ["x448", "curve448"],
+                           "note": "Classical. Not quantum-safe."},
+    "P-256":              {"kind": "kex", "family": "ecdh", "pq": False, "bits": 128, "names": ["p256", "secp256r1", "prime256v1", "ecdhp256"],
+                           "note": "Classical ECDH. Not quantum-safe."},
+    "P-384":              {"kind": "kex", "family": "ecdh", "pq": False, "bits": 192, "names": ["p384", "secp384r1", "ecdhp384"],
+                           "note": "Classical ECDH with more margin (CNSA 1.0). Not quantum-safe."},
+    "FFDHE2048":          {"kind": "kex", "family": "ffdh", "pq": False, "bits": 112, "names": ["ffdhe2048", "dh2048"],
+                           "note": "112-bit: NIST IR 8547 deprecates 112-bit security after 2030."},
+    "FFDHE1024":          {"kind": "kex", "family": "ffdh", "pq": False, "bits": 80, "names": ["ffdhe1024", "dh1024"],
+                           "note": "Broken classically."},
+    "RSA-1024":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 80, "key_bits": 1024, "names": ["rsa1024"],
+                   "note": "Broken classically."},
+    "RSA-2048":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 112, "key_bits": 2048, "names": ["rsa2048"],
+                   "note": "112-bit: too weak for a new fallback (NIST IR 8547 deprecates it after 2030)."},
+    "RSA-3072":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 128, "key_bits": 3072, "names": ["rsa3072"],
+                   "note": "Classical, 128-bit. Not quantum-safe."},
+    "RSA-4096":   {"kind": "sig", "family": "rsa", "pq": False, "bits": 152, "key_bits": 4096, "names": ["rsa4096"],
+                   "note": "Classical. Not quantum-safe."},
+    "ECDSA-P256": {"kind": "sig", "family": "ec", "pq": False, "bits": 128, "curve": "p256", "names": ["ecdsap256", "ecdsasecp256r1", "ecp256"],
+                   "note": "Chrome stops trusting P-256 CA keys on 2027-03-15 and asks sites to move server keys off P-256."},
+    "ECDSA-P384": {"kind": "sig", "family": "ec", "pq": False, "bits": 192, "curve": "p384", "names": ["ecdsap384", "ecdsasecp384r1", "ecp384"],
+                   "note": "Classical, 192-bit (CNSA 1.0): the immediate classical fallback. Not quantum-safe."},
+    "Ed25519":    {"kind": "sig", "family": "ed25519", "pq": False, "bits": 128, "names": ["ed25519"],
+                   "note": "Classical. Not quantum-safe."},
+    "ML-DSA-44":  {"kind": "sig", "family": "mldsa", "pq": True, "bits": 128, "names": ["mldsa44", "dilithium2"],
+                   "note": "Lattice signature, NIST category 2 (FIPS 204)."},
+    "ML-DSA-65":  {"kind": "sig", "family": "mldsa", "pq": True, "bits": 192, "names": ["mldsa65", "dilithium3"],
+                   "note": "Lattice signature, NIST category 3 (FIPS 204)."},
+    "ML-DSA-87":  {"kind": "sig", "family": "mldsa", "pq": True, "bits": 256, "names": ["mldsa87", "dilithium5"],
+                   "note": "Lattice signature, NIST category 5 (FIPS 204): the CNSA 2.0 parameter set."},
+    # SLH-DSA (FIPS 205) is hash-based: it rests on no lattice assumption, so it is the quantum-safe
+    # signature to fall back to if ML-DSA breaks. No TLS 1.3 signature scheme for it ships yet, and
+    # signatures are large (7,856 / 16,224 / 29,792 bytes for 128s / 192s / 256s, FIPS 205 table 2)
+    # with slow signing: best for code, firmware and internal PKI, where both ends are yours.
+    "SLH-DSA-SHA2-128s": {"kind": "sig", "family": "slhdsa", "pq": True, "bits": 128, "tls": False,
+                          "names": ["slhdsasha2128s", "slhdsa128s", "sphincs128s"],
+                          "note": "Hash-based (FIPS 205), no lattice assumption; 7,856-byte signatures; no TLS signature scheme ships yet."},
+    "SLH-DSA-SHA2-192s": {"kind": "sig", "family": "slhdsa", "pq": True, "bits": 192, "tls": False,
+                          "names": ["slhdsasha2192s", "slhdsa192s", "sphincs192s"],
+                          "note": "Hash-based (FIPS 205), no lattice assumption; 16,224-byte signatures; no TLS signature scheme ships yet."},
+    "SLH-DSA-SHA2-256s": {"kind": "sig", "family": "slhdsa", "pq": True, "bits": 256, "tls": False,
+                          "names": ["slhdsasha2256s", "slhdsa256s", "sphincs256s"],
+                          "note": "Hash-based (FIPS 205), no lattice assumption; 29,792-byte signatures; no TLS signature scheme ships yet."},
 }
 
 # A group names a whole family; as a fallback it means its default member.
 GROUPS: Dict[str, Dict[str, Any]] = {
     "ML-KEM": {"kind": "kex", "families": ["mlkem"], "default": "X25519MLKEM768", "names": ["mlkem", "mlkemhybrid", "kyber", "hybridmlkem", "pqhybrid"]},
+    "HQC":    {"kind": "kex", "families": ["hqc"], "default": "HQC-192", "names": ["hqc", "hqckem"]},
     "ECDH":   {"kind": "kex", "families": ["ecdh"], "default": "X25519", "names": ["ecdh", "ecdhe", "classicalecdh"]},
     "FFDH":   {"kind": "kex", "families": ["ffdh"], "default": "FFDHE2048", "names": ["ffdh", "dh", "dhe"]},
     "RSA":    {"kind": "sig", "families": ["rsa"], "default": "RSA-3072", "names": ["rsa"]},
-    "ECDSA":  {"kind": "sig", "families": ["ec"], "default": "ECDSA-P256", "names": ["ecdsa", "ecc", "ec"]},
+    # P-384, not P-256: Chrome stops trusting P-256 CA keys on 2027-03-15 and asks operators to move
+    # server keys off P-256 as well, so a fallback chosen in an emergency must not land there.
+    "ECDSA":  {"kind": "sig", "families": ["ec"], "default": "ECDSA-P384", "names": ["ecdsa", "ecc", "ec"]},
     "ML-DSA": {"kind": "sig", "families": ["mldsa"], "default": "ML-DSA-65", "names": ["mldsa", "dilithium"]},
     "SLH-DSA": {"kind": "sig", "families": ["slhdsa"], "default": "SLH-DSA-SHA2-128s", "names": ["slhdsa", "sphincs"]},
 }
 
 HARD_FLOOR_BITS = 112  # below this no policy can allow a fallback (RSA-1024, FFDHE1024).
+# Without an organization setting, a fallback must give at least 128-bit classical security: a
+# fallback is a new deployment, and NIST IR 8547 (draft) deprecates 112-bit RSA/DH after 2030.
+# An organization may lower it to HARD_FLOOR_BITS with kill_switch_min_security_bits.
+DEFAULT_FLOOR_BITS = 128
+
+#: Where the dated claims above come from (shown with pre-flight warnings).
+SOURCES = {
+    "chrome_p256": "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
+    "hqc": "https://www.nist.gov/news-events/news/2025/03/nist-selects-hqc-fifth-algorithm-post-quantum-encryption",
+    "fips205": "https://csrc.nist.gov/pubs/fips/205/final",
+    "ir8547": "https://csrc.nist.gov/pubs/ir/8547/ipd",
+}
 
 ITEM_STATES = ("vulnerable", "pr_open", "merged", "switched", "rescan_mismatch", "manual_apply", "failed")
 
@@ -121,7 +183,8 @@ def resolve(name: Any) -> Optional[Dict[str, Any]]:
 
 def catalogue() -> Dict[str, Any]:
     return {
-        "algorithms": [{"name": k, "kind": v["kind"], "family": v["family"], "post_quantum": v["pq"], "security_bits": v["bits"]}
+        "algorithms": [{"name": k, "kind": v["kind"], "family": v["family"], "post_quantum": v["pq"], "security_bits": v["bits"],
+                        "deployable_in_tls": v.get("tls", True), "note": v.get("note", "")}
                        for k, v in ALGORITHMS.items()],
         "groups": [{"name": k, "kind": v["kind"], "default_member": v["default"]} for k, v in GROUPS.items()],
     }
@@ -140,6 +203,8 @@ def observed(fact: Dict[str, Any], kind: str) -> Tuple[str, str]:
                 return info["family"], canon
         if "mlkem" in raw or "kyber" in raw:
             return "mlkem", ""
+        if "hqc" in raw:
+            return "hqc", ""
         if raw.startswith("ffdhe") or raw.startswith("dh"):
             return "ffdh", ""
         if raw.startswith(("x25519", "x448", "secp", "prime", "p256", "p384", "p521", "ecdh")):
@@ -206,6 +271,62 @@ def _regions(asset: Dict[str, Any]) -> set:
     return out
 
 
+def _classical_kex_warnings(broken: Dict[str, Any], fallback: Dict[str, Any]) -> List[str]:
+    """What an admin must read before replacing a post-quantum key exchange with a classical one.
+
+    Why a classical group is still the fallback when ML-KEM breaks (decided 2026-12, after the
+    2026-11 lattice results and NSA's advice that replaceability matters as much as strength):
+      * There is no other post-quantum key exchange a TLS server can switch to today. HQC, NIST's
+        code-based backup, has no final standard (FIPS 207 is expected in 2027) and no TLS group in
+        any shipping library, and a hybrid of two classical curves (X25519 + P-384) has no TLS
+        codepoint either. So the choice is between classical groups, and it must be said loudly that
+        none of them is quantum-safe.
+      * X25519 stays the default: every browser already sends an X25519 key share, so switching
+        costs no extra round trip, and it is the classical half of the X25519MLKEM768 the endpoints
+        were running. P-384 adds classical margin but no quantum resistance and makes most clients
+        do a HelloRetryRequest; it is the default only where P-384 was already the classical half
+        (SecP384r1MLKEM1024, typically CNSA-minded deployments).
+      * If the break is in ML-KEM's mathematics, a correctly built hybrid is already no weaker than
+        its classical half alone, because both halves feed the session key. Pulling the hybrid then
+        removes nothing an attacker could use; the switch matters when the flaw is in the code (a
+        crash or side channel) or where ML-KEM runs with no classical half.
+    """
+    out = [f"Not quantum-safe: {fallback['name']} is classical, so traffic recorded while it is in use can be "
+           "decrypted by a future quantum computer (harvest now, decrypt later). No other post-quantum key "
+           "exchange can be deployed in TLS today: HQC, NIST's backup, has no final standard (expected 2027) and "
+           "no TLS group in shipping libraries. Keep the switch temporary and return to a post-quantum hybrid as "
+           "soon as a fixed ML-KEM or an HQC hybrid ships."]
+    if broken.get("group") or broken.get("family") == "mlkem":
+        out.append("If the flaw is in ML-KEM's mathematics rather than in an implementation, a hybrid such as "
+                   "X25519MLKEM768 is already no weaker than its classical half alone, because both halves feed the "
+                   "session key. Switch at once where ML-KEM runs with no classical half (MLKEM768, MLKEM1024) or "
+                   "where the flaw is in the code; elsewhere the switch removes only the broken half.")
+    return out
+
+
+def alternatives(broken_name: Any) -> List[Dict[str, Any]]:
+    """Fallbacks worth considering for this break, best first, each with why and whether it is
+    quantum-safe and deployable in TLS today. Never offers ECDSA-P256, RSA-2048 or anything the
+    break covers."""
+    broken = resolve(broken_name)
+    if not broken:
+        return []
+    if broken["kind"] == "kex":
+        names = ["X25519MLKEM768", "SecP384r1MLKEM1024", "X25519", "P-384", "HQC-192"]
+    else:
+        names = ["ML-DSA-65", "ML-DSA-87", "ECDSA-P384", "RSA-3072", "SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s",
+                 "SLH-DSA-SHA2-256s"]
+    out = []
+    for name in names:
+        info = ALGORITHMS[name]
+        if covers(broken, info["family"], name)[0]:
+            continue
+        out.append({"name": name, "post_quantum": info["pq"], "deployable_in_tls": info.get("tls", True),
+                    "note": info["note"]})
+    # Deployable first, then quantum-safe first, keeping the order above within each.
+    return sorted(out, key=lambda a: (not a["deployable_in_tls"], not a["post_quantum"]))
+
+
 def preflight(broken_name: Any, fallback_name: Any, policy: Optional[Dict[str, Any]] = None,
               assets: Iterable[Dict[str, Any]] = ()) -> Dict[str, Any]:
     """Can fallback_name replace broken_name under this organization's policy? Never raises."""
@@ -227,9 +348,27 @@ def preflight(broken_name: Any, fallback_name: Any, policy: Optional[Dict[str, A
                             "the fallback must replace like with like.")
         elif covers(broken, fallback["family"], fallback["name"])[0]:
             refusals.append(f"{fallback['name']} is itself covered by the declared break ({broken['name']}).")
-        floor = max(HARD_FLOOR_BITS, int(policy.get("kill_switch_min_security_bits") or 112))
+        floor = max(HARD_FLOOR_BITS, int(policy.get("kill_switch_min_security_bits") or DEFAULT_FLOOR_BITS))
         if fallback["bits"] < floor:
-            refusals.append(f"{fallback['name']} gives {fallback['bits']}-bit security; policy requires at least {floor}.")
+            refusals.append(f"{fallback['name']} gives {fallback['bits']}-bit security; policy requires at least {floor}"
+                            + ("" if policy.get("kill_switch_min_security_bits") else
+                               " (the default: a fallback is a new deployment, and NIST IR 8547 deprecates 112-bit "
+                               "security after 2030; use RSA-3072 or larger, or ECDSA-P384)") + ".")
+        if fallback.get("tls") is False and fallback["kind"] == "kex":
+            refusals.append(f"{fallback['name']} cannot be switched to today: {fallback['note']} "
+                            "The deployable fallback is a classical group such as X25519 or P-384, kept temporary.")
+        elif fallback.get("tls") is False:
+            warnings.append(f"{fallback['name']} has no TLS signature scheme in shipping libraries yet, and its "
+                            "signatures are large and slow to make. Use it where you control both ends (code and "
+                            "firmware signing, internal PKI); for public TLS certificates use ECDSA-P384 for now.")
+        if fallback["name"] == "ECDSA-P256":
+            p256 = ("Chrome stops trusting chains with an ECDSA P-256 CA key from 2027-03-15 and asks site operators "
+                    "to move their own server keys off P-256 too, so a fallback must not land on P-256. "
+                    "Use ECDSA-P384 or RSA-3072 or larger.")
+            if policy.get("kill_switch_allow_p256_fallback"):
+                warnings.append(p256 + " Allowed by organization policy (for example a private PKI Chrome does not police).")
+            else:
+                refusals.append(p256)
         forbidden = {_norm(x) for x in policy.get("kill_switch_forbidden_fallbacks") or []}
         if _norm(fallback["name"]) in forbidden or forbidden.intersection(fallback.get("names") or []):
             refusals.append(f"Organization policy forbids {fallback['name']} as a fallback.")
@@ -250,9 +389,14 @@ def preflight(broken_name: Any, fallback_name: Any, policy: Optional[Dict[str, A
                                                                if ALGORITHMS[a]["family"] in broken["families"])):
                 if policy.get("kill_switch_allow_classical_fallback") is False:
                     refusals.append("Organization policy does not allow a classical (quantum-vulnerable) fallback.")
+                elif fallback["kind"] == "kex":
+                    warnings.extend(_classical_kex_warnings(broken, fallback))
                 else:
-                    warnings.append(f"{fallback['name']} is classical: traffic recorded while it is in use is exposed to "
-                                    "harvest-now-decrypt-later. Keep the switch temporary and plan the return.")
+                    warnings.append(f"Not quantum-safe: {fallback['name']} is a classical signature. Signatures only "
+                                    "have to resist forgery while they are checked, so recorded traffic is not "
+                                    "exposed, but a quantum computer could forge them. SLH-DSA (FIPS 205, hash-based, "
+                                    "no lattice assumption) is the quantum-safe option where you control both ends. "
+                                    "Keep the switch temporary and plan the return.")
         asset_regions = set()
         for asset in assets or []:
             asset_regions |= _regions(asset)
@@ -272,6 +416,8 @@ def preflight(broken_name: Any, fallback_name: Any, policy: Optional[Dict[str, A
         "warnings": warnings,
         "broken": _public_alg(broken),
         "fallback": _public_alg(fallback),
+        "quantum_safe": bool(fallback and not fallback["group"] and fallback["pq"]),
+        "alternatives": alternatives(broken_name) if broken else [],
     }
 
 
@@ -280,7 +426,8 @@ def _public_alg(spec: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         return None
     out = {"name": spec["name"], "kind": spec["kind"], "group": spec["group"]}
     if not spec["group"]:
-        out.update(post_quantum=spec["pq"], security_bits=spec["bits"], family=spec["family"])
+        out.update(post_quantum=spec["pq"], security_bits=spec["bits"], family=spec["family"],
+                   deployable_in_tls=spec.get("tls", True), note=spec.get("note", ""))
     else:
         out["families"] = spec["families"]
     return out
@@ -304,8 +451,18 @@ def default_fallback(broken_name: Any, mesh_profiles: Iterable[Dict[str, Any]] =
                 return spec["name"]
         break
     if broken and broken["kind"] == "kex":
-        return "X25519" if (broken.get("pq") or "mlkem" in broken.get("families", [])) else "X25519MLKEM768"
+        if broken.get("family") == "mlkem" or "mlkem" in broken.get("families", []):
+            # No other post-quantum group is deployable in TLS today, so the fallback is classical
+            # and pre-flight says loudly that it is not quantum-safe (see _classical_kex_warnings).
+            # P-384 only where it was already the classical half; X25519 everywhere else.
+            return "P-384" if broken["name"] == "SecP384r1MLKEM1024" else "X25519"
+        return "X25519MLKEM768"
     if broken and broken["kind"] == "sig":
+        if broken.get("family") == "mldsa" or "mldsa" in broken.get("families", []):
+            # A lattice signature broke. ECDSA-P384 works in every TLS stack today, and signatures face
+            # no harvest-now-decrypt-later; SLH-DSA (hash-based) is offered as the quantum-safe
+            # alternative where both ends are the organization's own.
+            return "ECDSA-P384"
         return "ML-DSA-65"
     return ""
 

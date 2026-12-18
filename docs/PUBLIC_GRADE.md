@@ -54,7 +54,7 @@ The checks run in this order, and the first one that matches decides the grade:
 |---|---|
 | **F** | No TLS on 443. Or the certificate does not verify against the public web PKI (Mozilla roots via certifi) or has expired. Or a modern client is given a key exchange without forward secrecy (static RSA key transport chosen for a default client). |
 | **A** | Post-quantum key exchange (for example X25519MLKEM768) is chosen when the server is offered post-quantum and classical groups together, TLS 1.3 is used, TLS 1.0 and 1.1 are disabled, and none of the B weaknesses apply. |
-| **B** | Post-quantum key exchange, but a weakness remains. The weakness is one of: TLS 1.0/1.1 enabled; weak suites accepted; RSA key transport accepted as a fallback; or a certificate that expires in under 14 days. |
+| **B** | Post-quantum key exchange, but a weakness remains. The weakness is one of: TLS 1.0/1.1 enabled; weak suites accepted; RSA key transport accepted as a fallback; a certificate that expires in under 14 days; or pure ML-KEM with no classical half (see refinement 4). |
 | **E** | No post-quantum key exchange, plus legacy settings: TLS 1.0/1.1 enabled without TLS 1.3, or weak suites accepted. |
 | **C** | TLS 1.3 with forward-secret classical key exchange only. Traffic recorded today is at risk. |
 | **D** | TLS 1.2 at most, with forward-secret (EC)DHE. |
@@ -83,8 +83,20 @@ site still offers them to old clients.
 3. **A classical TLS 1.3 site with TLS 1.0/1.1 still enabled is a C, not an E.** This follows the
    brief: E is "TLS 1.0/1.1 with no TLS 1.3". The legacy versions are listed in `reasons` and the
    fixes.
-4. **Pure ML-KEM (no classical half) counts as post-quantum**, with `hybrid: false`. The probe
-   offers only hybrids alongside classical groups, so in practice an A always means hybrid.
+4. **Pure ML-KEM (no classical half) counts as post-quantum but is capped at B** (since 2026-12),
+   with `hybrid: false`. For the general internet a hybrid such as X25519MLKEM768 is graded above
+   pure post-quantum such as MLKEM1024: the hybrid keeps the session key secure while either half
+   holds, so a future flaw in ML-KEM (structured lattices are young; see the November 2026 lattice
+   results and NSA's December 2026 advice to prefer hybrids and keep cryptography replaceable)
+   leaves the classical half standing. CNSA 2.0 lets US national security systems run pure
+   ML-KEM-1024; this grade is about public sites, and the cryptographer summary says so. The probe
+   offers only hybrids alongside classical groups, so no stored grade changed and the rubric
+   version was not bumped (a bump would empty the league until every domain is re-graded).
+4a. **The ML-KEM level is shown, never penalised.** `key_exchange.security_level` gives the ML-KEM
+   parameter set inside the group, its NIST security category (ML-KEM-512: 1, ML-KEM-768: 3,
+   ML-KEM-1024: 5; FIPS 203), whether it is the CNSA 2.0 set (ML-KEM-1024 only), and one plain
+   sentence that also appears in `reasons`. ML-KEM-768 is what browsers and CDNs use and is the right
+   level for the general internet; it does not lower a grade.
 5. **If the key-exchange group cannot be read** (the probe failed), the site is graded as
    classical, and `key_exchange.observed: false` says so. The checker never assumes post-quantum
    key exchange.

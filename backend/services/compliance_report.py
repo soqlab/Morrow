@@ -70,22 +70,44 @@ _NIST_800_208_CONTROLS = [
     },
 ]
 
+# CNSA 2.0 wording follows NSA's "The Commercial National Security Algorithm Suite 2.0 and Quantum
+# Computing FAQ" (v2.1, December 2024) and CNSSP 15. CNSA 2.0 applies to US national security
+# systems (NSS). It names one parameter set per primitive at all classification levels: ML-KEM-1024
+# (FIPS 203) and ML-DSA-87 (FIPS 204); ML-KEM-512/768 and ML-DSA-44/65 are not approved for NSS.
+# Dates: new NSS acquisitions CNSA 2.0 compliant from 2027-01-01 unless otherwise noted; equipment
+# that cannot support CNSA 2.0 phased out by 2030-12-31; CNSA 2.0 algorithms mandated by 2031-12-31;
+# the whole transition by 2035. Per system type ("support and prefer" / "exclusively use"):
+# software and firmware signing 2025 / 2030; web browsers, servers and cloud services 2025 / 2033;
+# traditional networking equipment 2026 / 2030; operating systems 2027 / 2033; niche equipment
+# 2030 / 2033; custom and legacy applications updated or replaced by 2033.
+CNSA_20_SOURCE = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF"
+
 _CNSA_20_CONTROLS = [
     {
         "id": "CNSA2-KE",
-        "name": "Key Establishment — ML-KEM Required by 2030",
-        "description": "CNSA 2.0 requires ML-KEM-1024 for key establishment. ML-KEM-768 is acceptable for most systems until 2030.",
+        "name": "Key Establishment — ML-KEM-1024",
+        "description": ("CNSA 2.0 specifies ML-KEM-1024 (FIPS 203) for key establishment in US national security "
+                        "systems; ML-KEM-512 and ML-KEM-768 are not approved there (ML-KEM-768 remains sound for "
+                        "ordinary internet use). New acquisitions must be CNSA 2.0 compliant from 1 January 2027; "
+                        "web browsers, servers and cloud services should support and prefer CNSA 2.0 now and use "
+                        "it exclusively by 2033; equipment that cannot support it is phased out by 31 December "
+                        "2030. Source: NSA CNSA 2.0 FAQ v2.1 (December 2024)."),
         "rule_ids": {"MORROW_EC_ENDPOINT", "SSH_NO_MORROW_KEX", "SSH_QUANTUM_VULNERABLE_HOST_KEY"},
         "fail_severity": {"critical", "high"},
-        "deadline": "2030",
+        "deadline": "2027-01-01 for new acquisitions; 2033 exclusive use for web and cloud",
+        "source": CNSA_20_SOURCE,
     },
     {
         "id": "CNSA2-DS",
-        "name": "Digital Signatures — ML-DSA Required by 2030",
-        "description": "CNSA 2.0 requires ML-DSA-87 for digital signatures by 2030. RSA and ECDSA must be phased out.",
+        "name": "Digital Signatures — ML-DSA-87",
+        "description": ("CNSA 2.0 specifies ML-DSA-87 (FIPS 204) for digital signatures in US national security "
+                        "systems (LMS or XMSS for software and firmware signing); RSA and ECDSA are phased out. "
+                        "Software and firmware signing must use CNSA 2.0 exclusively by 2030; web browsers, "
+                        "servers and cloud services by 2033. Source: NSA CNSA 2.0 FAQ v2.1 (December 2024)."),
         "rule_ids": {"MORROW_RSA_ENDPOINT", "MORROW_EC_ENDPOINT"},
         "fail_severity": {"critical", "high"},
-        "deadline": "2030",
+        "deadline": "2030 for software and firmware signing; 2033 for web and cloud",
+        "source": CNSA_20_SOURCE,
     },
     {
         "id": "CNSA2-SK",
@@ -242,6 +264,7 @@ def _evaluate_control(control: Dict[str, Any],
             for f in failed[:10]
         ],
         **({"deadline": control["deadline"]} if "deadline" in control else {}),
+        **({"source": control["source"]} if "source" in control else {}),
     }
 
 
