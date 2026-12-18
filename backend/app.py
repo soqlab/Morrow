@@ -2659,7 +2659,7 @@ def _public_access_policy() -> Dict[str, Any]:
             {"path": "/scanner", "purpose": "the old scanner identity page; redirects to /about-scanner"},
             {"path": "/about-scanner", "purpose": "the MorrowPQCheck user agent: what the grade, outside-service and watch checks send, how often, and the opt-out"},
             {"path": "/threat", "purpose": "the quantum threat board: cited evidence of how close a quantum computer that breaks RSA is, and why Morrow says the year it does"},
-            {"path": "/api/public/threat", "purpose": "the threat board's reviewed dataset, its estimate and its sources; /threat.atom lists its editions"},
+            {"path": "/api/public/threat", "purpose": "the threat board's reviewed dataset, its estimate and its sources; /threat.atom lists its editions; /threat/rumours is the checked answer the front page shows to Is RSA broken?"},
             {"path": "/api/public/paste", "purpose": "paste anything: reads a certificate, a server or SSH configuration, a CycloneDX CBOM, a repository link or a .pcap in memory and answers; stores and fetches nothing; rate limited per IP"},
             {"path": "/api/public/claim/{domain}", "purpose": "whether a domain's owner claimed it by DNS, since when, and their public reply; never who"},
             {"path": "/api/public/watch-feed/{token}.atom", "purpose": "a person's private feed of changes on the domains they watch; the random token is the credential"},

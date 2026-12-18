@@ -4,6 +4,7 @@
  *
  *   1  the question, the domain box, and the answer in place
  *   2  the share of sites checked this week that are ready
+ *   2b "Is RSA broken?": the threat board's checked answer, with its dated sources
  *   3  "Who's ready. Who isn't.": two rows of names flowing in opposite directions
  *   4  "One click. Done.": the Done sequence, played when it scrolls into view
  *   5  sectors, as bars that fill once
@@ -176,6 +177,23 @@ html.hs-smooth { scroll-behavior: smooth; }
 .hs-legend .hs-r { color: var(--warn); }
 .hs-now .hs-fine { margin-top: 26px; }
 
+/* ── 2b. "Is RSA broken?": the threat board's checked answer (home-story.js paintRumour) ── */
+.hs-rumour { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6vw; align-items: start; padding-top: 12vh; padding-bottom: 12vh; border-top: 1px solid var(--line); }
+.hs-rumour[hidden] { display: none; }
+.hs-rumour .hs-h2 { font-size: clamp(34px, 5vw, 72px); }
+.hs-rumour .hs-ok { color: var(--safe); }
+.hs-rumour .hs-lede { max-width: 26ch; }
+.hs-rumour-n { margin: 22px 0 0; font-size: 17px; line-height: 1.55; color: var(--muted); max-width: 40ch; }
+.hs-rumour-h { margin: 6px 0 14px; font-size: 13px; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); font-weight: 500; }
+.hs-news, .i-main .hs-news { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+.hs-news li { display: grid; grid-template-columns: 7.2rem minmax(0, 1fr); gap: 14px; font-size: 17px; line-height: 1.5; color: var(--muted); }
+.hs-news b { color: var(--text); font-weight: 600; }
+.hs-news a { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.hs-news a:hover { color: var(--text); }
+.hs-news-d { font: 13px var(--mono); color: var(--dim); padding-top: 4px; white-space: nowrap; }
+.hs-rumour-do { margin: 26px 0 0; padding: 14px 18px; border-left: 3px solid var(--safe); background: var(--bg-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: 17px; line-height: 1.5; max-width: 60ch; }
+.hs-rumour .hs-fine { margin-top: 18px; }
+
 /* ── 3. names ── */
 .hs-names { padding: 16vh 0 12vh; }
 .hs-names .hs-wrap { margin-bottom: 56px; }
@@ -243,6 +261,8 @@ html.hs-smooth { scroll-behavior: smooth; }
 
 @media (max-width: 820px) {
   .hs-done { grid-template-columns: 1fr; }
+  .hs-rumour { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+  .hs-news li { grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: 16px; }
   .hs-bar { grid-template-columns: minmax(0, 1fr) 64px; gap: 10px; font-size: 17px; }
   .hs-bar .t { grid-column: 1 / -1; grid-row: 2; }
   .hs-box textarea { font-size: 18px; padding: 12px 10px; }

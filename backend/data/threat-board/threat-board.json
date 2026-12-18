@@ -1,11 +1,11 @@
 {
   "$schema": "./threat-board.schema.json",
   "title": "Quantum threat board: public evidence of how close a cryptographically relevant quantum computer is",
-  "version": "1.0.0",
-  "date": "2026-11-16",
+  "version": "1.1.0",
+  "date": "2026-12-18",
   "editors": "SOQLAB",
   "license": "CC-BY-4.0",
-  "policy": "Every entry cites its primary source with a verbatim quote, the date it was published and the date it was checked. Vendor announcements are labelled as claims. Nothing here is scraped: an entry changes only when this file is edited and reviewed in git, and the file's SHA-256 is pinned in services/threat_board.py. Entries marked verified=false are listed but never charted or used in an estimate.",
+  "policy": "Every entry cites its primary source with a verbatim quote, the date it was published and the date it was checked. Vendor announcements are labelled as claims. Nothing here is scraped: an entry changes only when this file is edited and reviewed in git, and the file's SHA-256 is pinned in services/threat_board.py. Entries marked verified=false are listed but never charted or used in an estimate. Rumours are checked the same way: each answer names the verified entries it rests on and the date it was last checked, and it is re-checked when one of them changes.",
   "estimate": {
     "survey": "gri-qtt-2025",
     "low_horizon_years": 10,
@@ -18,6 +18,11 @@
       "version": "1.0.0",
       "date": "2026-11-16",
       "summary": "First edition: 20 hardware milestones, 14 attack-cost estimates, 18 deadlines and 4 expert surveys, each checked against its primary source on 16 November 2026. The CRQC estimate (about 2035, likely by about 2040) comes from the Global Risk Institute 2025 survey, unchanged."
+    },
+    {
+      "version": "1.1.0",
+      "date": "2026-12-18",
+      "summary": "Three new attack-cost estimates for RSA-2048 (Cain et al., about 102,000 neutral atoms; Pappalardo et al., about 23,000 cat qubits; Li et al., under one billion Toffoli gates), all preprints. Two new kinds of entry: results against the post-quantum algorithms themselves (Anthropic's four lattice papers of 30 November 2026 and an analysis of their cost) and official and industry statements (UK NCSC, 1 December; ONCD, NSA and CISA, 2 December; nine companies, 2 December; Anthropic and OpenAI, 5 December). New: rumours, checked (\"Is RSA broken?\" and \"Is post-quantum encryption broken?\"). The NSA advisory of December 2026 and the CNSA 2.0 dates are listed but not used: their primary documents could not be read. The US federal 2030 date for post-quantum key establishment was already on the board (Executive Order 14412). The CRQC estimate is unchanged: no new expert survey has been published."
     }
   ],
   "entries": [
@@ -732,6 +737,75 @@
       "chart": false
     },
     {
+      "id": "cain-2026-neutral-atoms",
+      "section": "attack_cost",
+      "title": "Shor's algorithm is possible with as few as 10,000 reconfigurable atomic qubits",
+      "org": "Cain, Xu, King, Picard, Levine, Endres, Preskill, Huang, Bluvstein",
+      "date_published": "2026-03-30",
+      "date_checked": "2026-12-18",
+      "source_url": "https://arxiv.org/abs/2603.28627",
+      "source_title": "Shor's algorithm is possible with as few as 10,000 reconfigurable atomic qubits",
+      "quote": "parallelized architectures with ≈ 102,000 qubits can potentially achieve runtimes of 97 days.",
+      "claim": "preprint",
+      "verified": true,
+      "target": "RSA-2048",
+      "physical_qubits": 102000,
+      "physical_bound": "about",
+      "logical_qubits": null,
+      "runtime": "about 97 days",
+      "assumptions": "Neutral atoms with high-rate quantum LDPC codes, 0.1% physical error, 1 ms error-correction cycle; the 11,000 to 14,000-atom versions take about a hundred times longer.",
+      "qubit_kind": "neutral_atom",
+      "chart": true,
+      "what": "A design for breaking RSA-2048 with about 102,000 neutral atoms in about 97 days.",
+      "note": "Preprint. The authors' smallest design uses 11,033 atoms but runs for years."
+    },
+    {
+      "id": "pappalardo-2026-cat-qubits",
+      "section": "attack_cost",
+      "title": "Shor's algorithm compiled on cat qubits: 22 593 qubits for RSA-2048 in 3.14 days",
+      "org": "Pappalardo, Goudarzi, Hertz, Jacinto, Kroell, Schrottenloher, Shanahan, Gouzien, de la Vieuville, Londe",
+      "date_published": "2026-10-27",
+      "date_checked": "2026-12-18",
+      "source_url": "https://arxiv.org/abs/2610.37839",
+      "source_title": "Shor's algorithm compiled on cat qubits: 22 593 qubits for RSA-2048 in 3.14 days",
+      "quote": "requires about 23 000 cat qubits and 3.14 days.",
+      "claim": "preprint",
+      "verified": true,
+      "target": "RSA-2048",
+      "physical_qubits": 23000,
+      "physical_bound": "about",
+      "logical_qubits": null,
+      "runtime": "3.14 days",
+      "assumptions": "Cat qubits: 1 µs error-correction cycle, 10 µs reaction time, phase-flip noise 5×10⁻⁴ and no bit-flips.",
+      "qubit_kind": "cat",
+      "chart": true,
+      "what": "A design for breaking RSA-2048 with about 23,000 cat qubits in about 3 days.",
+      "note": "Preprint; the title's exact count is 22,593. Cat qubits are not comparable one-for-one with surface-code qubits, and no-bit-flip cat qubits at this size do not exist yet."
+    },
+    {
+      "id": "li-2026-toffoli",
+      "section": "attack_cost",
+      "title": "Reducing RSA-2048 Factoring Resources Below One Billion Toffolis via LLM-Driven Verifiable Quantum Compilation",
+      "org": "Li, Wang, Chen, Tang, Chen, Zhang",
+      "date_published": "2026-11-23",
+      "date_checked": "2026-12-18",
+      "source_url": "https://arxiv.org/abs/2611.31158",
+      "source_title": "Reducing RSA-2048 Factoring Resources Below One Billion Toffolis via LLM-Driven Verifiable Quantum Compilation",
+      "quote": "bringing RSA-2048 factoring below one billion Toffolis for the first time.",
+      "claim": "preprint",
+      "verified": true,
+      "target": "RSA-2048",
+      "physical_qubits": null,
+      "physical_bound": null,
+      "logical_qubits": null,
+      "runtime": null,
+      "assumptions": "Gate count only (Toffoli gates); no machine size or running time.",
+      "qubit_kind": "surface_code",
+      "chart": false,
+      "what": "A cheaper circuit for factoring RSA-2048: under one billion Toffoli gates.",
+      "note": "Preprint. Gate counts are not machine sizes; the paper's accounting differs from earlier ones."
+    },
+    {
       "id": "nist-fips-203-204-205",
       "section": "deadlines",
       "title": "NIST publishes the first post-quantum standards",
@@ -1044,13 +1118,13 @@
       "title": "NSA CNSA 2.0 timeline",
       "org": "US National Security Agency",
       "date_published": null,
-      "date_checked": "2026-11-16",
+      "date_checked": "2026-12-18",
       "source_url": "https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF",
       "source_title": "NSA CNSA 2.0 timeline",
       "quote": null,
       "claim": "official",
       "verified": false,
-      "note": "Not shown: the primary document could not be read when this edition was checked, so its dates are left out until someone verifies them."
+      "note": "Not shown: the primary document could not be read when this edition was checked, so its dates (including the 1 January 2027 date for new national security system purchases reported in December 2026) are left out until someone verifies them."
     },
     {
       "id": "au-asd-2030",
@@ -1168,6 +1242,156 @@
           "high": 27,
           "label": null
         }
+      ]
+    },
+    {
+      "id": "anthropic-lattice-papers-2026",
+      "section": "cryptanalysis",
+      "title": "Galactic quasi-polynomial quantum algorithms for integral and module lattices, and three companion papers",
+      "org": "Anthropic",
+      "date_published": "2026-11-30",
+      "date_checked": "2026-12-18",
+      "source_url": "https://github.com/anthropics/formal-math/tree/main/lattices",
+      "source_title": "anthropics/formal-math: lattices (four papers and their Lean formalization)",
+      "quote": "The results are asymptotic, and the algorithms are not practical for the parameter sets of ML-KEM and ML-DSA.",
+      "claim": "preprint",
+      "verified": true,
+      "affects": [
+        "ML-KEM",
+        "ML-DSA"
+      ],
+      "practical": false,
+      "what": "Anthropic published four theoretical papers on lattice problems, the maths under ML-KEM and ML-DSA. The lead paper's quantum algorithm is faster only at sizes far beyond the standards. Nothing in them is about RSA.",
+      "note": "Not peer-reviewed; published with a machine-checked Lean formalisation of the main theorems."
+    },
+    {
+      "id": "riedinger-2026-thermodynamic-limits",
+      "section": "cryptanalysis",
+      "title": "Thermodynamic limits of a quasi-polynomial quantum algorithm for integral and module lattices",
+      "org": "Riedinger",
+      "date_published": "2026-12-01",
+      "date_checked": "2026-12-18",
+      "source_url": "https://arxiv.org/abs/2612.02416",
+      "source_title": "Thermodynamic limits of a quasi-polynomial quantum algorithm for integral and module lattices",
+      "quote": "Therefore, the algorithm cannot be executed in our universe within this time at any scale where it provides an advantage. Its cost is not just galactic, but beyond cosmological.",
+      "claim": "preprint",
+      "verified": true,
+      "affects": [
+        "ML-KEM",
+        "ML-DSA"
+      ],
+      "practical": false,
+      "what": "One researcher's estimate of the energy the new lattice algorithm would need: more than the universe has, at any size where it helps.",
+      "note": "A single author's preprint, not a consensus view."
+    },
+    {
+      "id": "uk-ncsc-statement-2026-12",
+      "section": "statements",
+      "title": "NCSC statement on recent post-quantum cryptography research",
+      "org": "UK National Cyber Security Centre",
+      "jurisdiction": "UK",
+      "date_published": "2026-12-01",
+      "date_checked": "2026-12-18",
+      "source_url": "https://www.ncsc.gov.uk/sites/default/files/2026-12/NCSC-statement-on-recent-post-quantum-cryptography-research.pdf",
+      "source_title": "NCSC statement on recent post-quantum cryptography research",
+      "quote": "While this is significant theoretical work, it does not represent a threat to the standardised and deployed lattice-based post-quantum cryptography algorithms ML-KEM and ML-DSA.",
+      "claim": "official",
+      "verified": true,
+      "what": "The UK's NCSC said the lattice papers are no threat to ML-KEM or ML-DSA, its advice is unchanged (high-priority systems by 2031), and cryptographic agility should be part of the move."
+    },
+    {
+      "id": "us-joint-statement-2026-12",
+      "section": "statements",
+      "title": "Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities",
+      "org": "ONCD, NSA and CISA",
+      "jurisdiction": "US",
+      "date_published": "2026-12-02",
+      "date_checked": "2026-12-18",
+      "source_url": "https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities",
+      "source_title": "CISA: Joint Statement on Recent Advances in Cryptographic and Cybersecurity Capabilities",
+      "quote": "Our current assessment, in consultation with these technology companies, is that recent SI advances do not present an immediate and widespread threat to that cryptography.",
+      "claim": "official",
+      "verified": true,
+      "what": "The US government said AI companies had disclosed discoveries affecting some cryptography in use, that they are not an immediate and widespread threat, and that upgrades should be made quickly."
+    },
+    {
+      "id": "industry-joint-statement-2026-12",
+      "section": "statements",
+      "title": "Joint statement on transition to post-quantum cryptography",
+      "org": "Amazon, Anthropic, Apple, Cloudflare, Google, Meta, Microsoft, OpenAI and Oracle",
+      "date_published": "2026-12-02",
+      "date_checked": "2026-12-18",
+      "source_url": "https://www.anthropic.com/news/joint-statement-post-quantum-cryptography",
+      "source_title": "Joint statement on transition to post-quantum cryptography",
+      "quote": "We strongly support the guidance issued by the U.S. government urging organizations to move to the algorithms in the National Institute of Standards and Technology (NIST) Post-Quantum Cryptography (PQC) standards and to accelerate the migration as soon as possible.",
+      "claim": "industry",
+      "verified": true,
+      "what": "Nine large technology companies backed the move to NIST's post-quantum standards, as soon as possible."
+    },
+    {
+      "id": "anthropic-openai-statement-2026-12",
+      "section": "statements",
+      "title": "Joint statement from Anthropic and OpenAI on recent advances in cryptography",
+      "org": "Anthropic and OpenAI",
+      "date_published": "2026-12-05",
+      "date_checked": "2026-12-18",
+      "source_url": "https://www.anthropic.com/news/joint-statement-cryptography",
+      "source_title": "Joint statement from Anthropic and OpenAI on recent advances in cryptography",
+      "quote": "These findings do not affect NIST’s post-quantum standards and they aren’t an immediate threat to the public.",
+      "claim": "industry",
+      "verified": true,
+      "what": "Anthropic and OpenAI said their unreleased models found weaknesses in some cryptography in use today. They did not say which algorithms, said NIST's post-quantum standards are unaffected, and are not publishing their methods.",
+      "note": "The companies say these weaknesses are unrelated to Anthropic's lattice papers."
+    },
+    {
+      "id": "nsa-immediate-actions-2026-12",
+      "section": "statements",
+      "title": "NSA Cybersecurity Advisory: Immediate Actions to Push Toward Post-Quantum",
+      "org": "US National Security Agency",
+      "date_published": null,
+      "date_checked": "2026-12-18",
+      "source_url": "https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF",
+      "source_title": "NSA Cybersecurity Advisory: Immediate Actions to Push Toward Post-Quantum",
+      "quote": null,
+      "claim": "official",
+      "verified": false,
+      "note": "Not shown: the advisory and NSA's press release could not be read when this edition was checked (the server refused the request), so its actions and dates are left out until someone verifies them."
+    }
+  ],
+  "rumours": [
+    {
+      "id": "is-rsa-broken",
+      "question": "Is RSA broken?",
+      "answer": "no",
+      "headline": "No. Nobody has factored RSA-2048.",
+      "context": "Posts in late November 2026 said an AI lab had broken RSA-2048. No paper, code or factored number was published. The lattice papers of 30 November are about the maths under the new post-quantum standards, not RSA, and no statement below says RSA was broken.",
+      "caveat": "On 5 December Anthropic and OpenAI said their models found weaknesses in some cryptography in use today without naming it; they and the US government say these are not an immediate threat. This answer is re-checked when anything new is published.",
+      "advice": "RSA still protects connections against today's attackers, but traffic recorded now can be read once a large quantum computer exists. Move key exchange to the hybrid X25519MLKEM768 on TLS 1.3 now, and keep your cryptography easy to swap.",
+      "as_of": "2026-12-18",
+      "evidence": [
+        "anthropic-lattice-papers-2026",
+        "uk-ncsc-statement-2026-12",
+        "us-joint-statement-2026-12",
+        "industry-joint-statement-2026-12",
+        "anthropic-openai-statement-2026-12",
+        "pappalardo-2026-cat-qubits",
+        "li-2026-toffoli"
+      ]
+    },
+    {
+      "id": "is-post-quantum-broken",
+      "question": "Is post-quantum encryption broken?",
+      "answer": "no",
+      "headline": "No. The new lattice results are theoretical.",
+      "context": "Anthropic's papers of 30 November 2026 give a quantum algorithm for module-lattice problems, the maths under ML-KEM and ML-DSA. It is faster only at sizes far beyond the standards; at the standard sizes it is far slower than known attacks.",
+      "caveat": "Theoretical attacks can improve. A hybrid such as X25519MLKEM768 stays safe as long as either half holds, which is why it is the recommended choice.",
+      "advice": "Keep moving to post-quantum key exchange. Use the hybrid X25519MLKEM768 on TLS 1.3, and make sure you can change algorithms without rebuilding your systems.",
+      "as_of": "2026-12-18",
+      "evidence": [
+        "anthropic-lattice-papers-2026",
+        "riedinger-2026-thermodynamic-limits",
+        "uk-ncsc-statement-2026-12",
+        "anthropic-openai-statement-2026-12"
       ]
     }
   ]

@@ -1,7 +1,13 @@
 """The quantum threat board: public evidence of how close a cryptographically relevant quantum computer is.
 
-Served at /threat (the page, static/instrument-threat.js), /api/public/threat (JSON) and
+Served at /threat (the page, static/instrument-threat.js), /api/public/threat (JSON),
+/api/public/threat/rumours (the rumours, checked, which the front page shows) and
 /api/public/threat.atom (one entry per edition of the dataset).
+
+Besides its entries the file carries ``rumours``: a question people are asking ("Is RSA broken?"),
+the answer, and the ids of the verified entries the answer rests on. Validation refuses an answer
+that cites a missing or unverified entry, or one published after the answer's ``as_of`` date, and
+an answer older than :data:`RUMOUR_STALE_AFTER_DAYS` is shown as due for a re-check.
 
 The evidence is one curated, versioned file, data/threat-board/threat-board.json, checked against
 data/threat-board/threat-board.schema.json. Every entry cites its primary source with a verbatim
@@ -35,11 +41,15 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 DATA_FILE = "threat-board.json"
 SCHEMA_FILE = "threat-board.schema.json"
 #: SHA-256 of the published edition. Pinned here as well as read from threat-board.json.sha256.
-EXPECTED_SHA256 = "92185b71a383ab83c66b183b08a87232664bbedc652b2ff84f46fa1067881011"
+EXPECTED_SHA256 = "79db96f61fb971b81aa826eaf4a578cd93a9aeb4d8724f785410c173e9a9e039"
 PAGE_PATH = "/threat"
-SECTIONS = ("machines", "attack_cost", "deadlines", "surveys")
+#: ``cryptanalysis``: results against the post-quantum algorithms themselves (not machines or Shor
+#: costs). ``statements``: what governments and industry said, with no deadline of their own.
+SECTIONS = ("machines", "attack_cost", "deadlines", "surveys", "cryptanalysis", "statements")
 #: An entry not re-checked for this long is shown as stale (its source may have moved or changed).
 STALE_AFTER_DAYS = 365
+#: A rumour's answer is news: it is shown as due for a re-check much sooner than an entry.
+RUMOUR_STALE_AFTER_DAYS = 60
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,80}$")
 
 
@@ -113,6 +123,27 @@ def validate(doc: Any, schema: Optional[Dict[str, Any]] = None) -> List[str]:
     if isinstance(est.get("low_horizon_years"), int) and isinstance(est.get("likely_horizon_years"), int):
         if est["low_horizon_years"] > est["likely_horizon_years"]:
             errors.append("estimate: the low horizon is later than the likely one")
+    by_id = {e.get("id"): e for e in doc["entries"] if isinstance(e, dict)}
+    rumour_ids = set()
+    for i, r in enumerate(doc.get("rumours") or []):
+        if not isinstance(r, dict):
+            errors.append(f"rumours/{i}: not an object")
+            continue
+        ident = str(r.get("id") or "")
+        if ident in rumour_ids:
+            errors.append(f"rumour {ident}: duplicate id")
+        rumour_ids.add(ident)
+        evidence = r.get("evidence") or []
+        if not evidence:
+            errors.append(f"rumour {ident}: an answer with no evidence")
+        for ref in evidence:
+            e = by_id.get(ref)
+            if e is None:
+                errors.append(f"rumour {ident}: evidence {ref!r} names no entry")
+            elif e.get("verified") is not True:
+                errors.append(f"rumour {ident}: evidence {ref!r} is not verified")
+            elif str(e.get("date_published") or "") > str(r.get("as_of") or ""):
+                errors.append(f"rumour {ident}: evidence {ref!r} is newer than the answer's as_of date")
     versions = [c.get("version") for c in doc.get("changes") or [] if isinstance(c, dict)]
     if doc.get("version") not in versions:
         errors.append("the current version has no entry in changes")
@@ -241,18 +272,81 @@ def board(today: Optional[date] = None) -> Dict[str, Any]:
             sections[e["section"]].append(_public(e, today))
         else:
             unverified.append({k: e.get(k) for k in ("id", "section", "title", "org", "source_url", "note", "date_checked")})
-    for s in ("machines", "attack_cost", "surveys"):
+    for s in ("machines", "attack_cost", "surveys", "cryptanalysis", "statements"):
         sections[s].sort(key=lambda e: str(e.get("date_published") or ""))
     sections["deadlines"].sort(key=lambda e: (str(e.get("deadline")), e["id"]))
     return {
         "title": doc["title"], "version": doc["version"], "date": doc["date"], "sha256": doc["_sha256"],
         "policy": doc["policy"], "license": doc.get("license"), "editors": doc["editors"],
         "headline": headline(est), "estimate": est, "sections": sections, "unverified": unverified,
+        "rumours": rumours_from(doc, today),
         "stale": [e["id"] for s in sections.values() for e in s if e["stale"]],
         "changes": doc["changes"], "page": PAGE_PATH,
         "feed": "/api/public/threat.atom", "dataset": "/api/public/threat/dataset.json",
         "source_file": "backend/data/threat-board/threat-board.json",
     }
+
+
+def facts_from(doc: Dict[str, Any]) -> Dict[str, Optional[Dict[str, Any]]]:
+    """Two numbers a rumour about RSA is checked against, computed from the verified entries.
+
+    ``smallest_rsa_2048_estimate``: the charted RSA-2048 attack-cost estimate needing the fewest
+    physical qubits (whatever kind of qubit it counts). ``largest_machine``: the charted machine with
+    the most physical qubits in a working computer (atoms merely held in an array do not count).
+    """
+    verified = [e for e in doc["entries"] if e.get("verified") and e.get("chart")]
+    rsa = [e for e in verified if e.get("section") == "attack_cost" and e.get("target") == "RSA-2048"
+           and isinstance(e.get("physical_qubits"), int)]
+    machines = [e for e in verified if e.get("section") == "machines" and e.get("counts") != "atoms_trapped"
+                and isinstance(e.get("physical_qubits"), int)]
+
+    def brief(e: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not e:
+            return None
+        return {k: e.get(k) for k in ("id", "title", "org", "date_published", "source_url", "claim", "physical_qubits",
+                                       "physical_bound", "runtime", "qubit_kind")}
+
+    smallest = min(rsa, key=lambda e: (e["physical_qubits"], str(e.get("date_published")))) if rsa else None
+    largest = max(machines, key=lambda e: (e["physical_qubits"], str(e.get("date_published")))) if machines else None
+    return {"smallest_rsa_2048_estimate": brief(smallest), "largest_machine": brief(largest)}
+
+
+def rumours_from(doc: Dict[str, Any], today: date) -> List[Dict[str, Any]]:
+    """Each rumour with its answer, the verified entries it rests on (oldest first), and whether the
+    answer is due for a re-check."""
+    by_id = {e["id"]: e for e in doc["entries"]}
+    facts = facts_from(doc)
+    out = []
+    for r in doc.get("rumours") or []:
+        evidence = []
+        for ref in r["evidence"]:
+            e = by_id[ref]
+            evidence.append({
+                "id": e["id"], "section": e["section"], "title": e["title"], "org": e["org"],
+                "date_published": e["date_published"], "source_url": e["source_url"],
+                "source_title": e["source_title"], "claim": e["claim"], "quote": e["quote"],
+                "what": e.get("what") or e["title"],
+            })
+        evidence.sort(key=lambda e: (str(e["date_published"]), e["id"]))
+        try:
+            age = (today - datetime.strptime(str(r["as_of"]), "%Y-%m-%d").date()).days
+        except ValueError:
+            age = RUMOUR_STALE_AFTER_DAYS + 1
+        item = {k: r.get(k) for k in ("id", "question", "answer", "headline", "context", "caveat", "advice", "as_of")}
+        item.update({"evidence": evidence, "stale": age > RUMOUR_STALE_AFTER_DAYS, "facts": facts,
+                     "link": PAGE_PATH + "#rumours"})
+        out.append(item)
+    return out
+
+
+def rumours(today: Optional[date] = None) -> Dict[str, Any]:
+    """The small answer the front page reads: the rumours, checked, and nothing else."""
+    doc = dataset()
+    if not doc:
+        raise DatasetError(load_error() or "the dataset is unavailable")
+    today = today or datetime.now(timezone.utc).date()
+    return {"version": doc["version"], "date": doc["date"], "sha256": doc["_sha256"],
+            "rumours": rumours_from(doc, today), "page": PAGE_PATH + "#rumours"}
 
 
 def raw_dataset() -> bytes:

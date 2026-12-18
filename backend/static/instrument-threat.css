@@ -51,3 +51,23 @@
 .tb-past { color: var(--muted); }
 @media (max-width: 520px) { .tb-yr { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
 @media (forced-colors: active) { .tb-mk, .tb-bound { forced-color-adjust: none; } }
+
+/* Rumours, checked: the answer first and large, then what happened, dated, then what to do. */
+.tb-rm { padding: 6px 0 18px; max-width: 72ch; }
+.tb-rm + .tb-rm { border-top: 1px solid var(--line); padding-top: 18px; }
+.tb-rm-q { font-size: 15px; font-weight: 600; color: var(--muted); margin: 0 0 4px; letter-spacing: 0; }
+.tb-rm-a { font-size: clamp(22px, 3vw, 30px); line-height: 1.2; letter-spacing: -.01em; margin: 0 0 6px; text-wrap: balance; }
+.tb-rm-a b { font-weight: 700; }
+.tb-rm-a[data-answer="no"] b { color: var(--safe); }
+.tb-rm-a[data-answer="yes"] b { color: var(--bad); }
+.tb-rm-a[data-answer="partly"] b, .tb-rm-a[data-answer="not yet known"] b { color: var(--warn); }
+.tb-rm-h { margin: 14px 0 6px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.tb-rm-ev, .i-main .tb-rm-ev { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.tb-rm-ev li { display: grid; grid-template-columns: 6.6rem minmax(0, 1fr); gap: 12px; }
+.tb-rm-d { font: 13px var(--mono); color: var(--dim); padding-top: 2px; white-space: nowrap; }
+.tb-rm-c { color: var(--muted); margin: 14px 0 0; }
+.tb-rm-do { margin: 12px 0 0; padding: 10px 14px; border-left: 3px solid var(--safe); background: var(--bg-3); }
+.tb-list, .i-main .tb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.tb-list .tb-quote { margin: 8px 0 0; font-size: 14px; }
+.tb-head + .ch-grid #rumours { scroll-margin-top: 72px; }
+@media (max-width: 520px) { .tb-rm-ev li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
