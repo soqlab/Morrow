@@ -12,6 +12,8 @@
  *   /api/public/league                         sector bars, and the headline written from its spread
  *   /api/public/grade/<domain>                 the check, under that route's limits and opt-out
  *   /api/public/make-safe/<domain>             whether Done (one click) applies to the answer
+ *   /api/public/threat/rumours                 "Is RSA broken?": the threat board's checked answer,
+ *                                              its date, and the dated, sourced events behind it
  *
  * Rules it keeps: a number on screen came from one of those answers in this page load; names are
  * dated measurements, best-known first (the Tranco order), never ranked by grade; the reply,
@@ -225,6 +227,15 @@
           '<p class="hs-legend"><span><b id="hs-ready">0</b> ready</span><span class="hs-r"><b id="hs-notyet">0</b> not yet</span></p></div>' +
         '<p class="hs-fine hs-rv" id="hs-now-fine">Ready means the site agreed a post-quantum key exchange in its newest check this week (grade A or B). Each site is counted once. <a href="/report">How it is counted</a></p>' +
       "</section>" +
+      // Filled from the threat board's dataset; stays hidden if that answer cannot be read.
+      '<section class="hs-rumour hs-wrap" id="hs-rumour" aria-labelledby="hs-rumour-h" hidden>' +
+        '<div class="hs-rv"><p class="hs-kicker" id="hs-rumour-k">Checked against the sources</p>' +
+          '<h2 class="hs-h2" id="hs-rumour-h"><span id="hs-rumour-q"></span><br><span class="hs-ok" id="hs-rumour-a"></span></h2>' +
+          '<p class="hs-lede" id="hs-rumour-l"></p><p class="hs-rumour-n" id="hs-rumour-n"></p></div>' +
+        '<div class="hs-rv"><p class="hs-rumour-h">What actually happened</p><ol class="hs-news" id="hs-rumour-ev"></ol>' +
+          '<p class="hs-rumour-do" id="hs-rumour-do"></p>' +
+          '<p class="hs-fine" id="hs-rumour-fine"></p></div>' +
+      "</section>" +
       '<section class="hs-names" id="hs-names" aria-labelledby="hs-names-h">' +
         '<div class="hs-wrap hs-rv"><p class="hs-kicker">Measured this week</p><h2 class="hs-h2" id="hs-names-h">Who&rsquo;s ready.<br><span class="hs-mute">Who isn&rsquo;t.</span></h2></div>' +
         '<div class="hs-row" data-dir="fwd" id="hs-row-ok" role="group" aria-label="Well-known sites whose newest check is quantum-safe"><p class="hs-row-empty">Reading the names&hellip;</p></div>' +
@@ -294,6 +305,40 @@
     countUp($("#hs-pct"), Math.round(v.share * 100), 2000, function (x) { return String(Math.round(x)); });
     countUp($("#hs-ready"), v.ready, 2000); countUp($("#hs-notyet"), v.n - v.ready, 2000);
     $("#hs-split").style.transform = "scaleX(" + v.share + ")";
+  }
+
+  /* 2b. "Is RSA broken?", answered from the threat board's dataset (services/threat_board.py): the
+     answer, the date it was checked, the newest sourced events behind it, and what to do. Nothing
+     here is written in this file, so the answer moves when the dataset's edition does. */
+  var NEWS = 3, KIND = { cat: "cat qubits", neutral_atom: "neutral atoms" };
+  function keep(t) { return String(t || "").replace(/([A-Z]+)-(\d)/g, "$1\u2011$2"); }  // "RSA-2048" never breaks
+  function rumourNumbers(f) {
+    var s = f && f.smallest_rsa_2048_estimate, m = f && f.largest_machine, out = "";
+    if (s) out += "The smallest published estimate to break it needs " + (s.physical_bound === "fewer than" ? "fewer than " : "about ") + num(s.physical_qubits) + " " +
+      (KIND[s.qubit_kind] || "physical qubits") + (s.runtime ? " running " + s.runtime : "") + " (" + when(s.date_published) + ", " + (s.claim === "preprint" ? "a preprint" : "published") + "). ";
+    if (m) out += "The largest working machine on Morrow\u2019s threat board has " + num(m.physical_qubits) + " physical qubits.";
+    return out;
+  }
+  function paintRumour(body) {
+    var list = (body && body.rumours) || [], sec = $("#hs-rumour");
+    var r = list.filter(function (x) { return x.id === "is-rsa-broken"; })[0] || list[0];
+    if (!r || !sec) return;
+    var cut = r.headline.indexOf(". ");
+    $("#hs-rumour-q").textContent = r.question;
+    $("#hs-rumour-a").textContent = cut > 0 ? r.headline.slice(0, cut + 1) : r.headline;
+    $("#hs-rumour-a").setAttribute("data-answer", r.answer);
+    $("#hs-rumour-l").textContent = keep(cut > 0 ? r.headline.slice(cut + 2) : r.context);
+    $("#hs-rumour-n").textContent = r.evidence.some(function (e) { return e.section === "attack_cost"; }) ? rumourNumbers(r.facts) : "";
+    $("#hs-rumour-k").textContent = r.stale ? "Last checked " + when(r.as_of) + ": due for a re-check" : "Checked against the sources, " + when(r.as_of);
+    $("#hs-rumour-ev").innerHTML = r.evidence.slice().reverse().slice(0, NEWS).map(function (e) {
+      // Each event's sentence names who acted, so the name is not repeated in front of it.
+      return '<li><span class="hs-news-d">' + esc(when(e.date_published)) + "</span><span>" + esc(keep(e.what)) +
+        ' <a href="' + esc(e.source_url) + '" rel="noopener">Source<span class="sr-only">: ' + esc(e.source_title) + "</span></a></span></li>";
+    }).join("");
+    $("#hs-rumour-do").innerHTML = "<b>What it means for you.</b> " + esc(r.advice);
+    var more = r.evidence.length > NEWS ? "All " + num(r.evidence.length) + " sources" : "The sources";
+    $("#hs-rumour-fine").innerHTML = (r.caveat ? esc(r.caveat) + " " : "") + '<a class="hs-all" href="' + esc(r.link || "/threat#rumours") + '">' + more + ", and the other rumours checked &rarr;</a>";
+    sec.hidden = false;
   }
 
   /* 3. Two rows of names. Each name opens its permanent record. */
@@ -407,7 +452,7 @@
     var right = $(".i-top-right"); if (!right || $(".hs-nav")) return;
     var n = document.createElement("nav");
     n.className = "hs-nav"; n.setAttribute("aria-label", "On this page");
-    n.innerHTML = '<a href="#hs-names">Who&rsquo;s ready</a><a href="#hs-done">How it works</a><a href="#hs-sectors">Sectors</a><a href="#hs-board">Every name</a>';
+    n.innerHTML = '<a href="#hs-names">Who&rsquo;s ready</a><a href="#hs-done">How it works</a><a href="#hs-sectors">Sectors</a><a href="#hs-board">Every name</a><a href="/threat#rumours">Is RSA broken?</a>';
     right.parentNode.insertBefore(n, right);
     // The depth dial lives in the footer here; it is the same element, so it keeps working.
     var dial = $("#i-dial"), foot = $(".i-foot-in");
@@ -452,6 +497,7 @@
       var say = $("#hs-now-say"); if (say) say.textContent = "This week’s share could not be read just now. The domain box above still works.";
     });
     loadNames();
+    I().getJSON("/api/public/threat/rumours", { timeout: 15000 }).then(paintRumour).catch(function () { /* the section stays hidden */ });
     I().getJSON("/api/public/league", { timeout: 20000 }).then(paintSectors).catch(function () {
       $("#hs-bars").innerHTML = '<li class="hs-fine">The sector averages could not be read just now. <a href="/league">Open the league</a>.</li>';
     });
