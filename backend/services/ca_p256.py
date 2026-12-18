@@ -69,7 +69,7 @@ LETSENCRYPT_URL = "https://letsencrypt.org/certificates/"
 SOURCES: List[Dict[str, str]] = [
     {"who": "Chrome", "url": CHROME_URL, "published": "2026-12-04", "checked": CHECKED,
      "says": "From 00:00 UTC on 15 March 2027 (Chrome 164+), a chain to a Chrome Root Store root that "
-             "includes any P-256 CA key -- root, subordinate or cross-certificate -- is rejected. "
+             "includes any P-256 CA key (root, subordinate or cross-certificate) is rejected. "
              "Subscriber keys are not affected. No grandfathering."},
     {"who": "Chrome (blog)", "url": "https://blog.google/security/keeping-https-connections-safe-in-chrome/",
      "published": "2026-12-03", "checked": CHECKED,
@@ -337,8 +337,8 @@ def _long(d: date) -> str:
 
 
 def fix_text(platform: str = "") -> str:
-    text = ("Ask your certificate provider for a certificate whose whole chain -- every intermediate and "
-            "the root -- uses ECDSA P-384 or RSA (3072-bit or more) CA keys, then install it with the new "
+    text = ("Ask your certificate provider for a certificate whose whole chain, every intermediate and "
+            "the root, uses ECDSA P-384 or RSA (3072-bit or more) CA keys, then install it with the new "
             "intermediates. Let's Encrypt's chains already qualify: all its ECDSA roots and intermediates are "
             "P-384.")
     if str(platform or "").lower() == "cloudflare":
@@ -401,8 +401,8 @@ def view(info: Optional[Dict[str, Any]], now: Optional[datetime] = None, platfor
         extra = " Its own key is P-256, which is fine." if info.get("leaf_p256") else ""
         return {**base, "state": state, "affected": False, "broken": False, "severity": "info",
                 "headline": "Not affected by the March 2027 deadline: no P-256 certificate authority in its chain.",
-                "detail": "Checked every CA in the chain it serves, up to its root "
-                          f"({(info.get('root') or {}).get('subject')}, {(info.get('root') or {}).get('key')})." + extra,
+                "detail": "Checked every certificate authority in the chain it serves, up to its root: "
+                          f"{(info.get('root') or {}).get('subject')}, {(info.get('root') or {}).get('key')}." + extra,
                 "deadlines": [], "fix": ""}
     if state == STATE_PRIVATE:
         return {**base, "state": state, "affected": False, "broken": False, "severity": "info",
