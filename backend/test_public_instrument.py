@@ -346,6 +346,41 @@ def test_the_league_list_is_every_explicit_domain_once():
     assert set(domains) == explicit and len(domains) >= 800
 
 
+def test_no_domain_is_listed_in_two_sectors():
+    seen = {}
+    for s in league.load_spec()["sectors"]:
+        for d in s["domains"]:
+            key = d.lower()
+            assert key not in seen, f"{key} is in both {seen[key]} and {s['id']}"
+            seen[key] = s["id"]
+
+
+def test_the_space_sector_is_named_organisations_and_says_what_is_not_checked():
+    spec = league.load_spec()
+    space = next(s for s in spec["sectors"] if s["id"] == "space")
+    assert space["name"] == "Space & satellites" and 30 <= len(space["domains"]) <= 80
+    c = league.Classifier(spec)
+    for domain in ("nasa.gov", "esa.int", "space.gov.ae", "asc-csa.gc.ca"):  # exact beats the government suffixes
+        assert c.classify(domain) == "space", domain
+    for domain in ("starlink.com", "www.spacex.com", "eutelsat.com", "planet.com", "ksat.no"):
+        assert c.classify(domain) == "space", domain
+    assert c.classify("noaa.gov") == "government" and c.classify("satellite-example.com") == "unclassified"
+    # One short, factual line: why space matters for harvest-now-decrypt-later, and that only the
+    # public website is graded. No number is claimed.
+    context = space["context"]
+    assert len(context) <= 400 and not any(ch.isdigit() for ch in context)
+    assert "public website" in context and "never contacts satellites" in context
+    assert all(not s.get("context") for s in spec["sectors"] if s["id"] != "space")
+
+
+def test_the_weekly_budget_covers_the_named_list():
+    """Every named domain is due at most once a week, and a day of default ticks (every 15 minutes,
+    DEFAULT_TICK each) grades the whole named list, never-tried domains first; Tranco fills the rest."""
+    per_day = league.DEFAULT_TICK * (24 * 60 // 15)
+    assert len(league.league_list()) <= per_day
+    assert league.REFRESH_DAYS == 7 and league.MAX_THREADS <= 4
+
+
 @pytest.fixture
 def small_league(monkeypatch):
     spec = {"sectors": [
