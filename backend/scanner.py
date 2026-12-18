@@ -907,12 +907,14 @@ def _pk_info(cert: x509.Certificate) -> Tuple[str, str]:
 def _name_string(cert: x509.Certificate, which: str) -> str:
     """RFC 4514 subject or issuer, or "" when the name does not parse.
 
-    cryptography parses names lazily, so a certificate that loads can still raise ValueError
-    here; that failed the whole scan of an endpoint presenting it.
+    cryptography parses names lazily, so a certificate that loads can still raise here: ValueError
+    for a malformed name, TypeError for an attribute whose ASN.1 type does not fit its OID (a BIT
+    STRING anywhere but x500UniqueIdentifier, found by the nightly x509 fuzz job). Either failed the
+    whole scan of an endpoint presenting such a certificate.
     """
     try:
         return getattr(cert, which).rfc4514_string()
-    except ValueError:
+    except (ValueError, TypeError):
         return ""
 
 
