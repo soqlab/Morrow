@@ -105,7 +105,7 @@ services:
       # legal review in docs/LAUNCH_CHECKLIST.md part 3 exist.
       - key: MORROW_PUBLIC_CHECK_ENABLED
         value: "0"
-      # Email (invitations, password reset, new trial request notices) through Resend's SMTP
+      # Email (invitations, account recovery, team sign-in links, new trial request notices) through Resend's SMTP
       # relay; soqlab.com is already verified there. MORROW_SMTP_PASSWORD is a Resend API key.
       # Plain address only: the sender is also the SMTP envelope sender.
       - key: MORROW_SMTP_HOST
@@ -129,9 +129,52 @@ services:
         value: "1"
       - key: MORROW_SELF_SIGNUP
         value: "1"
-      # Customer sign-in screen: email and password only, no developer token options.
+      # Customer sign-in screen: no developer token options.
       - key: MORROW_SIGNIN_SIMPLE
         value: "1"
+      # Passkeys only (services/passkeys.py; the relying party is MORROW_PUBLIC_BASE_URL's host). No
+      # password sign-in for an account with a passkey, no new passwords anywhere, and nothing that
+      # signs anyone in or gets anyone back in is emailed: no reset or recovery emails, no emailed
+      # team sign-in links. Lost passkey: a recovery code, or a recovery link an admin of the
+      # organization makes and hands over. Joining: an invite link an admin makes and hands over.
+      # An account that still has a password signs in with it once and must add a passkey before it
+      # gets a session; the passkey deletes the password.
+      - key: MORROW_PASSKEYS_ONLY
+        value: "1"
+      # AI assistants over MCP (tools/morrow_mcp, services/mcp_access.py) are for self-hosted installs
+      # at first: the hosted service refuses every request marked X-Client: mcp/... while this is not 1.
+      - key: MORROW_MCP_ENABLED
+        value: "0"
+      # Public sign-up at /signup (services/signup.py): one passkey makes a new organization and its
+      # admin; no email. Unset it follows MORROW_PASSKEYS_ONLY. Stays closed unless passkeys work and
+      # MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=1. Budgets: MORROW_SIGNUP_PER_IP_PER_HOUR (3),
+      # MORROW_SIGNUP_PER_IP_PER_DAY (10), MORROW_SIGNUP_GLOBAL_PER_HOUR (60),
+      # MORROW_SIGNUP_GLOBAL_PER_DAY (500); 0 switches one off. New organizations get the caps below.
+      # Sign in with SOQLAB (services/soqlab_id.py): one passkey for Morrow and Q-Lab, held at
+      # id.soqlab.com. Off unless all four are set. Register this redirect URI at the service:
+      # <MORROW_PUBLIC_BASE_URL>/auth/soqlab/callback. LINK_KEY is Morrow's EC P-256 private key (PEM)
+      # from the service's new_client.py; the service keeps only its public half.
+      - key: MORROW_SOQLAB_ID_ISSUER
+        sync: false
+      - key: MORROW_SOQLAB_ID_CLIENT_ID
+        sync: false
+      - key: MORROW_SOQLAB_ID_CLIENT_SECRET
+        sync: false
+      - key: MORROW_SOQLAB_ID_LINK_KEY
+        sync: false
+      - key: MORROW_PASSKEY_SIGNUP
+        value: "1"
+      - key: MORROW_SIGNUP_API_CALLS_PER_MIN
+        value: "60"
+      - key: MORROW_SIGNUP_SCANS_PER_HOUR
+        value: "10"
       # Admin dashboard figures are precomputed snapshots; at this size a minute is cheap.
       - key: MORROW_ANALYTICS_SNAPSHOT_INTERVAL_SECONDS
         value: "60"
+      # Browser push for watched domains (services/web_push.py). Set in the dashboard: the output of
+      # `npx web-push generate-vapid-keys`. Unset, push is off and the page says so; the feed and
+      # webhooks still work.
+      - key: MORROW_VAPID_PRIVATE_KEY
+        sync: false
+      - key: MORROW_VAPID_PUBLIC_KEY
+        sync: false

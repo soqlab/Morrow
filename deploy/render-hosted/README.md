@@ -64,25 +64,34 @@ Mail goes through Resend's SMTP relay (`smtp.resend.com`, user `resend`), sendin
 | Variable | What to enter |
 |---|---|
 | `MORROW_SMTP_PASSWORD` | A Resend API key with sending access (resend.com → API Keys). |
-| `MORROW_TRIAL_NOTIFY_EMAIL` | Where to announce new trial requests: your own address. |
+| `MORROW_TRIAL_NOTIFY_EMAIL` | No longer used: the emailed trial request is retired. |
 
-With mail configured: approving a trial request emails the invitation, the sign-in screen offers
-"Forgot password?" (`/reset-password`, a single-use link valid for 30 minutes that signs the
-account out everywhere when used), and each new trial request is emailed to you. Without it,
-those fall back to copying links by hand, and password reset is not offered.
+With mail configured: approving a trial request emails the invitation, and the sign-in screen
+offers "Forgot password?" (`/reset-password`, a single-use link valid for 30 minutes that signs the
+account out everywhere when used). Without it, those fall back to copying links by hand, and
+password reset is not offered.
 
-`MORROW_SIGNIN_SIMPLE=1` keeps the customer sign-in screen to email, password, "Forgot password?"
-and "Request access"; the token fields and server switcher are for self-hosted operators.
+`MORROW_SIGNIN_SIMPLE=1` keeps the customer sign-in screen to the sign-in itself, "Lost your
+passkey?" and a line saying an administrator sets accounts up; the token fields and server switcher
+are for self-hosted operators.
 
-## Customer sign-up: self-serve, limited to verified domains
+Customers sign in with passkeys (services/passkeys.py; relying party `morrow.soqlab.com`, from
+`MORROW_PUBLIC_BASE_URL`). `MORROW_PASSKEYS_ONLY=1` is set here: there are no new passwords, an
+account that still has one signs in with it once and must create a passkey before it gets a
+session (the passkey deletes the password), and "forgot password" emails an account-recovery link
+that registers a new passkey. Organizations can also let colleagues join by work email
+(`/join`, team sign-in on `/ui/domains.html`). docs/AUTH_AND_ACCESS_POLICY.md has the details.
 
-With `MORROW_SELF_SIGNUP=1`, the form at `/trial` creates the organization at once and emails the
-invitation; opening it, the person chooses a password (`POST /auth/invite/register`). The email
-is the address check. Self sign-up turns itself off, and requests wait for approval in
-**Customers → Trial requests** as before, unless all of these hold: mail is configured,
-`MORROW_PUBLIC_BASE_URL` is set, and `MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=1`.
+## Customer accounts: passkeys, limited to verified domains
 
-That last one is what makes open sign-up safe. An organization scans only hosts under domains it
+There is no sign-up by email. The trial form at `/trial` is retired: the page redirects to `/signup`,
+`POST /trial-request` and `POST /api/trial-request` answer 410 and record nothing, and
+`MORROW_SELF_SIGNUP` no longer does anything. An administrator creates an account with a setup link
+(`POST /auth/accounts`) or an invitation, and the person creates a passkey
+(`POST /auth/passkey/register/*`). Requests made before the form was retired stay in
+**Customers → Trial requests**, where they can still be approved or declined.
+
+`MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=1` keeps every account safe to hand out. An organization scans only hosts under domains it
 has verified (services/domain_verification.py): on `/ui/domains.html` it adds a domain, publishes
 `_morrow-verify.<domain> TXT "morrow-verify=<token>"`, and presses Check now. Verifying
 `example.com` covers every name under it. IP addresses are refused, since a DNS record cannot show

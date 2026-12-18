@@ -123,6 +123,44 @@ try:
         },
     }
 
+    # The public quantum-readiness league (services/league.py): grades up to MORROW_LEAGUE_TICK_MAX
+    # (default 20) well-known domains whose last attempt is over a week old. On by default; set
+    # MORROW_LEAGUE_SCAN=0 to stop it. Without a worker: python -m services.league --tick.
+    if _env_str("MORROW_LEAGUE_SCAN", "1").lower() not in ("0", "false", "no", "off"):
+        _beat["league-tick-every-15m"] = {
+            "task": "morrow.league_tick",
+            "schedule": 900.0,
+            "args": (),
+        }
+
+    # Saved vendor lists (services/vendor_check.py): each re-checked every interval_days (default 7)
+    # under the same link, a few lists per hourly tick. MORROW_VENDOR_RECHECK=0 stops it. Without a
+    # worker: python -m services.vendor_check --recheck.
+    if _env_str("MORROW_VENDOR_RECHECK", "1").lower() not in ("0", "false", "no", "off"):
+        _beat["vendor-recheck-hourly"] = {
+            "task": "morrow.vendor_recheck",
+            "schedule": 3600.0,
+            "args": (),
+        }
+
+    # Watch mode (services/watch.py): re-checks watched domains whose last check is older than
+    # MORROW_WATCH_INTERVAL_HOURS (default 24), at most MORROW_WATCH_TICK_MAX (default 10) a tick, and
+    # tells their watchers what changed. On by default; MORROW_WATCH_SCAN=0 stops it.
+    if _env_str("MORROW_WATCH_SCAN", "1").lower() not in ("0", "false", "no", "off"):
+        _beat["watch-tick-every-15m"] = {
+            "task": "morrow.watch_tick",
+            "schedule": 900.0,
+            "args": (),
+        }
+
+    # Quantum fire drills (services/fire_drill.py): runs the drills whose organization picked a
+    # monthly or quarterly cadence and are due. Off for every organization until an admin picks one.
+    _beat["fire-drill-due-hourly"] = {
+        "task": "morrow.fire_drill_due",
+        "schedule": 3600.0,
+        "args": (),
+    }
+
     # Optional: daily GitHub repo sync
     _gh_cred = _env_str("GITHUB_SYNC_CREDENTIAL_ID")
     if _gh_cred:
@@ -317,6 +355,59 @@ def sync_due_cert_sources_task() -> Dict[str, Any]:
         return cert_inventory.run_due_syncs()
     except Exception as exc:
         capture_exception(exc, {"task": "morrow.sync_due_cert_sources"})
+        raise
+
+
+@celery_app.task(name="morrow.league_tick")
+def league_tick_task(max_domains: int | None = None) -> Dict[str, Any]:
+    """Grade the league's due domains (services/league.py). A no-op when MORROW_LEAGUE_SCAN=0."""
+    from services import league
+
+    if not league.enabled():
+        return {"disabled": True}
+    try:
+        limit = int(max_domains or _env_int("MORROW_LEAGUE_TICK_MAX", league.DEFAULT_TICK))
+        return league.tick(max(1, min(100, limit)))
+    except Exception as exc:
+        capture_exception(exc, {"task": "morrow.league_tick"})
+        raise
+
+
+@celery_app.task(name="morrow.vendor_recheck")
+def vendor_recheck_task(max_lists: int | None = None) -> Dict[str, Any]:
+    """Re-check the saved vendor lists that are due (services/vendor_check.py) and wait for them."""
+    from services import vendor_check
+
+    try:
+        return vendor_check.recheck_due_and_wait(int(max_lists or _env_int("MORROW_VENDOR_RECHECK_MAX", 5)))
+    except Exception as exc:
+        capture_exception(exc, {"task": "morrow.vendor_recheck"})
+        raise
+
+
+@celery_app.task(name="morrow.fire_drill_due")
+def fire_drill_due_task() -> Dict[str, Any]:
+    """Run the scheduled quantum fire drills that are due (services/fire_drill.py). Always dry run."""
+    from services import fire_drill
+
+    try:
+        return fire_drill.run_due()
+    except Exception as exc:
+        capture_exception(exc, {"task": "morrow.fire_drill_due"})
+        raise
+
+
+@celery_app.task(name="morrow.watch_tick")
+def watch_tick_task(max_domains: int | None = None) -> Dict[str, Any]:
+    """Re-check due watched domains and notify their watchers (services/watch.py)."""
+    from services import watch
+
+    if not watch.enabled():
+        return {"disabled": True}
+    try:
+        return watch.tick(max_domains)
+    except Exception as exc:
+        capture_exception(exc, {"task": "morrow.watch_tick"})
         raise
 
 

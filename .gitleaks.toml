@@ -47,13 +47,8 @@ regexes = [
 
 [[allowlists]]
 description = """TLS key-exchange group names (X25519MLKEM768, X25519Kyber768) next to the word "key". \
-They are algorithm identifiers, which this product reports on, not key material."""
+They are algorithm identifiers, which this product reports on, not key material. Not scoped to files: the regex matches only these exact names, and every new test or service that names the group would otherwise need its own entry."""
 targetRules = ["generic-api-key"]
-condition = "AND"
-paths = [
-    '''^backend/test_(crypto_switch|migration_proof|public_checker|scan_pipeline_accuracy)\.py$''',
-    '''^backend/services/(knowledge_base|remediation_playbooks)\.py$''',
-]
 regexes = ['''(?i)^x25519_?(mlkem|kyber)768$''']
 
 [[allowlists]]
@@ -65,10 +60,10 @@ regexes = ['''^p95_latency_ms$''']
 
 [[allowlists]]
 description = """The sample Sec-WebSocket-Key nonce from RFC 6455 section 1.3 ("the sample nonce"), used \
-by the gateway's WebSocket upgrade test."""
+by the WebSocket upgrade tests of the gateway and of Morrow Shield (shield/)."""
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''^(gateway/)?main_test\.go$''']
+paths = ['''^((gateway|shield)/)?main_test\.go$''']
 regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
 
 [[allowlists]]
@@ -106,3 +101,12 @@ regexes = [
     '''^-----BEGIN PRIVATE KEY-----AAA-----END PRIVATE KEY-----''',
     '''^-----BEGIN RSA PRIVATE KEY-----\\nMIIBOgIBAAJBAK\\n-----END RSA PRIVATE KEY-----''',
 ]
+
+[[allowlists]]
+description = """Made-up Cloudflare API token in the Done tests (test_make_safe_done.py): the fake Cloudflare API \
+accepts only this value, and the tests prove it never reaches a response, a log line or the database. It was \
+never issued by Cloudflare."""
+targetRules = ["generic-api-key", "cloudflare-api-key"]
+condition = "AND"
+paths = ['''^backend/test_make_safe_done\.py$''']
+regexes = ['''^Tq8rZ1x9VbN4mK2pLw7sYd3fHj6gQe5cRt0uIo-_$''']

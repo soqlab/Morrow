@@ -378,6 +378,12 @@ pre.out{
 .banner.info{background:var(--infobg);border-color:color-mix(in srgb,var(--info) 30%,transparent);color:var(--info)}
 .banner.ok{background:var(--okbg);border-color:color-mix(in srgb,var(--ok) 30%,transparent);color:var(--ok)}
 .banner b{font-weight:670;display:block;margin-bottom:2px}
+.riskTop{border-left:3px solid var(--brand);padding:2px 0 2px 14px;margin:0 0 16px;max-width:76ch}
+.riskSay{font-size:clamp(17px,2vw,21px);line-height:1.35;font-weight:560;margin:0 0 8px;color:var(--ink);overflow-wrap:anywhere}
+.riskPick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.riskPick label{flex:1 0 100%;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink3)}
+.riskPick select{min-width:0;max-width:100%;font:inherit;font-size:12.5px;padding:5px 8px;color:var(--ink);background:var(--surface2);border:1px solid var(--line);border-radius:var(--r-sm)}
+.riskWhy{font-size:11.5px;color:var(--ink2);margin:8px 0 0;line-height:1.5;overflow-wrap:anywhere}
 .banner .bx{color:var(--ink2)}
 
 /* ---------- hero (overview) ---------- */
@@ -769,11 +775,21 @@ pre.out{
 
 /* ---------- responsive ---------- */
 @media(max-width:1200px){.g5,.g6{grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* No permanent sidebar at any width: the old navigation is a drawer of places (see setConsoleNav). */
+.app{grid-template-columns:1fr}
+.side{position:fixed;left:0;top:0;width:272px;transform:translateX(-100%);transition:transform .24s cubic-bezier(.2,.8,.3,1)}
+.app.navOpen .side{transform:none}
+.app.navOpen::after{content:"";position:fixed;inset:0;background:rgba(4,8,16,.5);z-index:35}
+html[data-depth="plain"] .sub, html[data-depth="plain"] pre.out, html[data-depth="plain"] .workspaceFold,
+html[data-depth="plain"] .metricRow span, html[data-depth="plain"] .cardHead p, html[data-depth="plain"] .mono.small { display:none !important }
+html[data-depth="standard"] pre.out { display:none !important }
+.depthDial{display:inline-flex;border:1px solid var(--line2);font:12px var(--mono)}
+.depthDial button{padding:6px 9px;background:none;border:0;color:var(--ink3);cursor:pointer}
+.depthDial button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.homeLink{font:600 12px var(--mono);letter-spacing:.2em;color:var(--ink);text-decoration:none;white-space:nowrap}
+@media(max-width:760px){.homeLink{display:none}.depthDial button{padding:5px 6px;font-size:11px}}
+@media(max-width:480px){.depthDial{display:none}}
 @media(max-width:1024px){
-  .app{grid-template-columns:1fr}
-  .side{position:fixed;left:0;top:0;width:272px;transform:translateX(-100%);transition:transform .24s cubic-bezier(.2,.8,.3,1)}
-  .app.navOpen .side{transform:none}
-  .app.navOpen::after{content:"";position:fixed;inset:0;background:rgba(4,8,16,.5);z-index:35;backdrop-filter:blur(2px)}
   .heroIn{grid-template-columns:1fr}
   .ring{margin-inline:auto}
   .g-2-1,.g-1-2,.g-3-2,.g3{grid-template-columns:1fr}
@@ -1151,19 +1167,14 @@ body.supportMode [data-support-locked] { opacity: .45; cursor: not-allowed }
 .supportEnded p { margin: 0 0 16px; color: var(--ink2); line-height: 1.55 }
 </style>
 <link rel="stylesheet" href="/ui/design.css?v=20260918-idle">
-<link rel="stylesheet" href="/ui/console.css?v=20260920-nohint">
-<script src="/ui/fabric.js?v=20260915-perf2" defer></script>
-<script src="/ui/motion.js?v=20260918-idle" defer></script>
-<script src="/ui/console-motion.js?v=20260918-idle" defer></script>
-<link rel="stylesheet" href="/ui/ops-motion.css?v=20260915-perf3">
-<script src="/ui/space3d.js?v=20260917-perf4" defer></script>
-<script src="/ui/charts3d.js?v=20260920-nohint" defer></script>
-<script src="/ui/ops-motion.js?v=20260917-perf4" defer></script>
-<link rel="stylesheet" href="/ui/oops.css?v=20260913b">
-<script src="/ui/oops.js?v=20260914-3d" defer></script>
+<link rel="stylesheet" href="/ui/console.css?v=20261115-focus">
+<link rel="stylesheet" href="/ui/oops.css?v=20261113-instrument">
+<link rel="stylesheet" href="/ui/console-instrument.css?v=20261113-still">
+<script src="/ui/oops.js?v=20261113-retire" defer></script>
+<script src="/ui/passkey.js?v=20261112-passkeys" defer></script>
+<script src="/ui/soqlab-id.js?v=20261115-soqlab" defer></script>
 </head>
 <body>
-<div class="bgfx" data-fabric="ambient" data-fabric-pointer="off" aria-hidden="true"></div>
 <div class="supportBar" id="supportBar" role="region" aria-label="Vendor support session" hidden></div>
 
 <div class="app" id="app">
@@ -1194,19 +1205,22 @@ body.supportMode [data-support-locked] { opacity: .45; cursor: not-allowed }
   <!-- ============ MAIN ============ -->
   <div class="main">
     <header class="top">
-      <button class="iconBtn" id="navToggle" type="button" title="Toggle navigation" aria-label="Toggle navigation" aria-controls="consoleSidebar" aria-expanded="true">
+      <a class="homeLink" href="/" title="Back to the one input">MORROW</a>
+      <button class="iconBtn" id="navToggle" type="button" title="Places: every view of the console" aria-label="Places" aria-controls="consoleSidebar" aria-expanded="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
       </button>
       <div class="crumb"><span class="workspaceCrumb">Workspace /</span><h1 id="vTitle">Overview</h1><p id="vSub"></p></div>
       <button class="cmdBtn" id="cmdOpen" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <span>Search the workspace</span><kbd>Ctrl K</kbd>
+        <span>A view, a domain, a command</span><kbd>Ctrl K</kbd>
       </button>
+      <div class="depthDial" id="depthDial" role="group" aria-label="How technical"></div>
       <button class="copilotBtn" data-act="openCopilot" type="button" title="Open CipherLens">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8Z"/></svg>
         <span>CipherLens</span>
       </button>
       <div class="healthDot" id="healthPill" title="API health"><i class="dot" id="hDot"></i><span id="hTxt">checking...</span></div>
+      <a class="healthDot" id="connPill" href="/" hidden title="The key exchange your browser negotiated with this server"><i class="dot" id="cDot"></i><span id="cTxt"></span></a>
       <button class="iconBtn" id="refreshBtn" type="button" title="Refresh view (R)" aria-label="Refresh view">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>
       </button>
@@ -1214,12 +1228,8 @@ body.supportMode [data-support-locked] { opacity: .45; cursor: not-allowed }
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.7 9.7 0 0 1-2.8-.4L3 21l1.6-4.6A8.2 8.2 0 0 1 3.6 11.5C3.6 6.9 7.5 3 12.3 3S21 6.9 21 11.5Z"/></svg>
       </button>
       <button class="iconBtn" id="themeBtn" type="button" title="Toggle theme" aria-label="Toggle theme"></button>
-      <button class="iconBtn motionBtn" type="button" data-motion-toggle title="Pause the background fabric" hidden>
-        <span class="motionGlyph" aria-hidden="true"></span>
-        <span class="srOnly" data-motion-label>Pause motion</span>
-      </button>
     </header>
-    <div id="dataControlStrip" class="dc-strip" aria-live="polite"><strong>Data Control</strong><span>State not checked</span><a href="#data-control">Review boundary &amp; access</a></div>
+    <div id="dataControlStrip" class="dc-strip" aria-live="polite" hidden><strong>Data Control</strong><span>State not checked</span><a href="#data-control">Review boundary &amp; access</a></div>
     <div id="notices" class="notices" aria-live="polite" hidden></div>
     <main id="view" class="view" role="main" tabindex="-1"></main>
   </div>
@@ -1406,6 +1416,7 @@ const S = {
   actor:   LS.get("pq_actor", ""),
   role:    LS.get("morrow_role", ""),
   theme:   LS.get("morrow_theme", "dark"),
+  enterprise: LS.get("morrow_enterprise", "") === "1",   // the Enterprise switch in Settings
   route:   "",
   poll:    null,
   scan:    { id: LS.get("pq_scan", ""), data: null, results: null },
@@ -1691,12 +1702,11 @@ const ok  = (m, t) => toast(m, "ok", t);
 const err = (m, t = "Request failed") => toast(m, "bad", t);
 
 /* ---------------------------------------------------------------- charts (inline SVG) */
-/* charts3d.js takes over each [data-c3d] block and draws it in 3D with drag
- * and hover. The flat markup stays inside it: screen readers read it, and it is
- * what shows when canvas or the space kit is unavailable. cfg carries only
- * values already computed from the data passed to the helper. */
+/* Charts are drawn flat, from the data passed to each helper. The 3D layer that
+ * used to take over these blocks (charts3d.js) was decoration and is gone; the
+ * helpers still pass their cfg here, which is now unused. */
 function c3dWrap(type, cfg, inner) {
-  return cfg ? `<div class="c3d" data-c3d="${type}" data-c3d-cfg="${H(JSON.stringify(cfg))}">${inner}</div>` : inner;
+  return inner;
 }
 /* Modelled or reference output says so, with its date, sources and assumptions
  * one hover or focus away. Endpoints mark themselves with `model_basis`. */
@@ -2074,20 +2084,45 @@ const actBtn = (label, act, { cls = "btn sm", icon = "", data = {} } = {}) =>
 
 /* ---------------------------------------------------------------- nav registry */
 const NAV = [
-  { g: "Command", items: [
+  { g: "Command", ch: "grade", items: [
     { id: "overview",   n: "Overview",         i: I.grid,      d: "Executive posture, Q-Day horizon and evidence signals" },
     { id: "scans",      n: "TLS Scanner",      i: I.radar,     d: "Run external TLS posture scans and diff against baseline" },
     { id: "assets",     n: "Asset Inventory",  i: I.server,    d: "Cryptographic asset registry, owners, tags and collections" },
     { id: "cbom",       n: "CBOM / SBOM",      i: I.layers,    d: "CycloneDX cryptographic bill of materials" },
   ]},
-  { g: "Quantum Risk", items: [
+  /* Quantum Risk is folded into the "Why it matters" panel on Overview: not in the sidebar, each
+     view still opens from that panel and at its own address (/ui/#hndl and so on). */
+  { g: "Quantum Risk", ch: "league", fold: true, items: [
     { id: "hndl",       n: "HNDL Exposure",    i: I.hourglass, d: "Harvest-now-decrypt-later exposure and priority queue" },
-    { id: "qday",       n: "Q-Day Forecast",   i: I.clock,     d: "CRQC trajectory, milestones and quantum intelligence" },
+    { id: "qday",       n: "Quantum threat board", i: I.clock, d: "How close Q-Day is, with every source: opens /threat" },
     { id: "graph",      n: "Blast Radius",     i: I.network,   d: "Security graph, certificate blast radius and CA contagion" },
     { id: "canaries",   n: "Canaries & QTISN", i: I.bird,      d: "Cryptographic canary tokens and threat-intel network" },
   ]},
-  { g: "Enterprise Airlock", items: [
-    { id: "g-airlock", n: "Airlock Guide", i: I.lock, body: `
+  /* ent: an enterprise view. Hidden until the Enterprise switch in Settings is on (S.enterprise);
+     nothing is removed, and each one still opens at its own address. */
+  { g: "Act", ch: "conn", items: [
+    { id: "data-control", n: "Data Control", i: I.lock, ent: true, d: "AI permissions, data boundary, support access and signed processing receipts" },
+    { id: "airlock",    n: "Quantum Airlock",  i: I.lock,      ent: true, d: "Privacy wall, Trust Passports, proof packages and sovereign AI controls" },
+    { id: "gateway",    n: "Website Gateway", i: I.shield,    ent: true, d: "Domain ownership, compatibility, filtering policies and verified gateway observations" },
+    { id: "signing",    n: "Signing",          i: I.lock,      d: "Post-quantum signatures for your releases and pages: keys, signatures, revocations" },
+    { id: "remediation",n: "Remediation",      i: I.wrench,    d: "Fix queue, autopilot, playbooks and code generation" },
+    { id: "scanners",   n: "Deep Scanners",    i: I.bug,       ent: true, d: "SAST, secrets, dependencies, binary, mobile and IaC" },
+    { id: "operations", n: "Operations",       i: I.activity,  ent: true, d: "Observatory, drift, SLA, schedules and telemetry" },
+  ]},
+  { g: "Assure", ch: "atlas", items: [
+    { id: "governance", n: "Governance",       i: I.scale,     ent: true, d: "Policies, enforcement, compliance evidence and maturity" },
+    { id: "board",      n: "Board & ROI",      i: I.briefcase, ent: true, d: "Board risk weather, ROI modelling and actuarial models" },
+    { id: "vendors",    n: "Third Party",      i: I.truck,     ent: true, d: "Vendor assessments, scorecards and attestations" },
+  ]},
+  { g: "Settings", ch: "tools", items: [
+    { id: "integrations",n: "Integrations",    i: I.plug,      d: "GitHub, Cloudflare, Slack, Jira, webhooks and CI/CD gates" },
+    { id: "admin",      n: "Administration",   i: I.shield,    d: "Launch readiness, users, organizations, audit trail and platform control" },
+    { id: "api",        n: "API Explorer",     i: I.terminal,  d: "Browse the endpoint catalog or call any backend route directly" },
+  ]},
+  { g: "Help", ch: "ref", items: [
+    { id: "guide",      n: "Guide & Tutorial", i: I.book,      d: "What every screen does, how to use it, and a first-run walkthrough" },
+    { id: "knowledge",  n: "Knowledge",        i: I.book,      d: "Post-quantum knowledge base, provider capabilities and search" },
+    { id: "g-airlock", n: "Airlock Guide", i: I.lock, ent: true, body: `
       <p><b>What it is:</b> the minimum-access customer onboarding path. Airlock lets a customer run
       a reviewed collector inside their own boundary and send signed cryptographic evidence without
       default upload of source code, private keys, secrets, packet payloads or broad system data.</p>
@@ -2097,16 +2132,16 @@ const NAV = [
       <p><b>Outputs:</b> onboarding status, flight-recorder proof, privacy CBOM fingerprint,
       remediation proof package, firmware provenance proof, compliance ledger credential and Trust
       Passport share.</p>` },
-    { id: "g-trust-passport", n: "Passport Guide", i: I.file, body: `
+    { id: "g-trust-passport", n: "Passport Guide", i: I.file, ent: true, body: `
       <p><b>What it is:</b> the buyer-readable proof artifact. It summarizes what evidence was
       collected, whether signatures verified, which privacy boundary applied, what is ready, and
       what remains blocked.</p>
-      <p><b>How to produce one:</b> the public page <code>/trust-passport-demo</code> explains the contents; use
-      <b>Quantum Airlock</b> inside the console to generate a real passport and optional share token.</p>
+      <p><b>How to produce one:</b> use <b>Quantum Airlock</b> inside the console to generate a real
+      passport and optional share token.</p>
       <p><b>Rule:</b> only share a Trust Passport publicly when the evidence is approved by the
       customer or clearly marked as demo data.</p>` },
     // operator: shown only once the server accepts this tab's platform key.
-    { id: "g-admin-page", n: "Administrator Guide", i: I.shield, operator: true, body: `
+    { id: "g-admin-page", n: "Administrator Guide", i: I.shield, operator: true, ent: true, body: `
       <p>For vendor operators: the staff who run Morrow for customers. Customers never see this console or this guide.</p>
       <p>The operator console lives at <code>/vendor-admin/</code>. It is deliberately not linked from the public website. Your deployment team publishes its address behind your SSO or VPN gateway.</p>
       <p>What this guide does not claim: SSO was tested against a mocked identity provider and has not been run end to end against a real Okta, Entra ID or Google Workspace account. Section 21 lists what to configure and test before you rely on it.</p>
@@ -2225,7 +2260,7 @@ const NAV = [
       <p>Each area comes back <b>CONFIGURED</b>, <b>MISSING</b> or <b>ERROR</b> with a one-line fix, and it exits <code>0</code> when nothing is broken, <code>1</code> when something configured is failing, <code>2</code> when a required production setting is missing. It never prints a secret value, and nothing is sent to a customer: the alert test message is the only outbound write, it needs <code>-SendTest</code>, and it is labelled as a test. Section 1a of [PRODUCTION_DEPLOYMENT_RUNBOOK.md](PRODUCTION_DEPLOYMENT_RUNBOOK.md) lists what each area checks.</p>
       </details>
       <details class="faq"><summary>15. Runbook: onboard a new customer</summary>
-      <div class="stepList"><div class="stepItem"><div><b>Create the organization.</b> <b>Customers › Organizations › New customer</b>: <b>Organization id</b> (for example <code>acme-bank</code>), <b>Display name</b>, <b>Plan</b>, <b>Initial status</b> (active or trial), <b>Reason</b> (for example the order form reference), <b>Create customer</b>.</div></div><div class="stepItem"><div><b>Invite the customer admin.</b> <b>Customers › Invitations</b>: organization, role <b>org admin (admin)</b>, their email, expiry, reason, <b>Create invitation</b>. Copy the link and send it over a trusted channel, or use <b>Email the invite</b>. The person must be able to sign in with that email (through the customer's configured SSO or JWT identity, or a built-in account): there is no self sign-up.</div></div><div class="stepItem"><div><b>Set limits.</b> If this organization needs limits other than the platform default, <b>Access Rate limits</b>: choose the organization, <b>API calls per minute</b>, <b>Scans per hour</b>, reason, <b>Save overrides</b>. Leave it alone to use the plan or platform default.</div></div><div class="stepItem"><div><b>Verify in Customer 360.</b> Refresh the organization: <b>Members</b> shows the admin once they accept; <b>Manage… › Users &amp; access</b> shows the rate-limit enforcement state; <b>Onboarding checklist</b> shows the next activation steps; <b>Recent activity</b> shows your admin changes.</div></div><div class="stepItem"><div><b>Tell the customer</b> that support access requires their explicit approval and where to control it (<b>Administration › Support access</b>).</div></div></div>
+      <div class="stepList"><div class="stepItem"><div><b>Create the organization.</b> <b>Customers › Organizations › New customer</b>: <b>Organization id</b> (for example <code>acme-bank</code>), <b>Display name</b>, <b>Plan</b>, <b>Initial status</b> (normally active), <b>Reason</b> (for example the order form reference), <b>Create customer</b>.</div></div><div class="stepItem"><div><b>Invite the customer admin.</b> <b>Customers › Invitations</b>: organization, role <b>org admin (admin)</b>, their email, expiry, reason, <b>Create invitation</b>. Copy the link and send it over a trusted channel, or use <b>Email the invite</b>. The person must be able to sign in with that email (through the customer's configured SSO or JWT identity, or a built-in account): there is no self sign-up.</div></div><div class="stepItem"><div><b>Set limits.</b> If this organization needs limits other than the platform default, <b>Access Rate limits</b>: choose the organization, <b>API calls per minute</b>, <b>Scans per hour</b>, reason, <b>Save overrides</b>. Leave it alone to use the plan or platform default.</div></div><div class="stepItem"><div><b>Verify in Customer 360.</b> Refresh the organization: <b>Members</b> shows the admin once they accept; <b>Manage… › Users &amp; access</b> shows the rate-limit enforcement state; <b>Onboarding checklist</b> shows the next activation steps; <b>Recent activity</b> shows your admin changes.</div></div><div class="stepItem"><div><b>Tell the customer</b> that support access requires their explicit approval and where to control it (<b>Administration › Support access</b>).</div></div></div>
       </details>
       <details class="faq"><summary>16. Runbook: an alert arrives</summary>
       <div class="stepList"><div class="stepItem"><div><b>Acknowledge</b> in your on-call tool so nobody else starts the same work. A message beginning "Still open:" is a 24-hour reminder, not a new problem.</div></div><div class="stepItem"><div><b>Open the console</b> and the bell or <b>Operations › Notifications</b>. Each item links to the page that deals with it.</div></div><div class="stepItem"><div><b>Triage by kind:</b><ul><li><code>incident</code>: <b>Operations › Incidents &amp; abuse</b> and <b>Service health</b> (request observability shows recent errors and slow requests); check <b>Background jobs</b> for failing jobs.</li><li><code>abuse</code> or 429s: <b>Incidents &amp; abuse</b> and <b>Access › Rate limits › Rate-limit pressure</b>; decide whether a limit is too low or a client misbehaves. Use <b>Traffic Lens</b> for source IPs and routes.</li><li><code>failed_login_spike</code>: <b>Security › Audit log › Authentication events</b>; consider <b>Access › Sessions › Revoke access</b> for affected users or organizations.</li><li><code>maintenance_overdue</code>: finish the work or <b>Turn maintenance off</b>.</li><li><code>go_live_blockers</code>: <b>Security › Launch readiness</b>.</li><li><code>security_finding</code>: <b>Security › Security truth</b>.</li><li><code>api_key_expiring</code>: <b>Access › API keys</b>; rotate with a grace period.</li><li><code>org_suspended</code>, <code>sla_breach</code>, <code>feedback</code>, <code>autopatch_pending</code>: open the linked customer, remediation, feedback or autopatch.</li><li><b>Break-glass platform key used</b> (bell): confirm the emergency is real; when over, remove <code>MORROW_ALLOW_BREAK_GLASS_KEY</code>, restart and rotate the shared key.</li></ul></div></div><div class="stepItem"><div><b>Communicate</b> if customers are affected: publish an announcement, and use maintenance mode if writes must stop.</div></div><div class="stepItem"><div><b>Resolve</b> the cause. The item clears from notifications on its own; PagerDuty incidents resolve automatically for the kinds in section 7. Resolve other incidents in PagerDuty yourself.</div></div><div class="stepItem"><div><b>Check delivery</b> if an expected alert never came: <b>Alert routing › Delivery log</b> (failed, suppressed during quiet hours, or rate limited) and the <b>Alert routing dispatcher</b> job.</div></div><div class="stepItem"><div><b>Record</b> what happened; admin changes are already in <b>Admin Audit</b>.</div></div></div>
@@ -2271,31 +2306,9 @@ const NAV = [
       <ul><li>Fixed since the first edition: vault key rotation now covers alert channel targets; break-glass and support-session notifications are selectable kinds and auto-resolve in PagerDuty; Traffic Lens accepts SSO sessions; the console shows the vendor portal link to operators only; CipherLens answers without an AI key; customers see every page a support session requested; deleting or disabling a PagerDuty channel resolves the incidents it left open.</li></ul>
       </details>` },
   ]},
-  { g: "Act", items: [
-    { id: "data-control", n: "Data Control", i: I.lock, d: "AI permissions, data boundary, support access and signed processing receipts" },
-    { id: "airlock",    n: "Quantum Airlock",  i: I.lock,      d: "Privacy wall, Trust Passports, proof packages and sovereign AI controls" },
-    { id: "gateway",    n: "Website Gateway", i: I.shield,    d: "Domain ownership, compatibility, filtering policies and verified gateway observations" },
-    { id: "remediation",n: "Remediation",      i: I.wrench,    d: "Fix queue, autopilot, playbooks and code generation" },
-    { id: "scanners",   n: "Deep Scanners",    i: I.bug,       d: "SAST, secrets, dependencies, binary, mobile and IaC" },
-    { id: "operations", n: "Operations",       i: I.activity,  d: "Observatory, drift, SLA, schedules and telemetry" },
-  ]},
-  { g: "Assure", items: [
-    { id: "governance", n: "Governance",       i: I.scale,     d: "Policies, enforcement, compliance evidence and maturity" },
-    { id: "board",      n: "Board & ROI",      i: I.briefcase, d: "Board risk weather, ROI modelling and actuarial models" },
-    { id: "vendors",    n: "Third Party",      i: I.truck,     d: "Vendor assessments, scorecards and attestations" },
-  ]},
-  { g: "System", items: [
-    { id: "integrations",n: "Integrations",    i: I.plug,      d: "GitHub, Cloudflare, Slack, Jira, webhooks and CI/CD gates" },
-    { id: "knowledge",  n: "Knowledge",        i: I.book,      d: "Post-quantum knowledge base, provider capabilities and search" },
-    { id: "admin",      n: "Administration",   i: I.shield,    d: "Launch readiness, users, organizations, audit trail and platform control" },
-    { id: "api",        n: "API Explorer",     i: I.terminal,  d: "Browse the endpoint catalog or call any backend route directly" },
-  ]},
-  { g: "Help", items: [
-    { id: "guide",      n: "Guide & Tutorial", i: I.book,      d: "What every screen does, how to use it, and a first-run walkthrough" },
-  ]},
 ];
 const VIEWS = {};                                  // id ? async render(host)
-const FLAT = NAV.flatMap(g => g.items.map(x => ({ ...x, g: g.g })));
+const FLAT = NAV.flatMap(g => g.items.map(x => ({ ...x, g: g.g, ch: g.ch })));
 const META = Object.fromEntries(FLAT.map(v => [v.id, v]));
 for (const item of FLAT.filter(x => x.body)) {
   VIEWS[item.id] = async (host) => {
@@ -2303,7 +2316,6 @@ for (const item of FLAT.filter(x => x.body)) {
       ${card(item.n, `<div class="doc">${item.body}</div>`, { icon: item.i, sub: item.g })}
       ${card("Operational links", `<div class="stack">
         <a class="btn sm block" href="/launch">Launch page</a>
-        <a class="btn sm block" href="/trust-passport-demo">Trust Passport overview</a>
         <a class="btn sm block" href="/enterprise-admin">Enterprise Admin overview</a>
         ${S.operator ? `<a class="btn sm block" href="/vendor-admin/">Vendor Admin portal</a>` : ""}
       </div>`, { icon: I.link, sub: "Public and operator surfaces" })}
@@ -2324,14 +2336,35 @@ async function verifyOperator() {
   if (!S.operator && META[S.route]?.operator) go("overview");
   return S.operator;
 }
+/** Whether a view is listed in the sidebar and the command palette. Hidden views still open at
+ *  their own address: operator views need a verified key there too, the others do not. */
+const navShown = x => Boolean(x) && !x.fold && (!x.operator || S.operator) && (!x.ent || S.enterprise);
 function paintNav() {
   $("#nav").innerHTML = NAV.map(g => {
-    const items = g.items.filter(x => !x.operator || S.operator);
-    return items.length ? `<div class="navGroup"><div class="navLabel">${H(g.g)}</div>
+    if (g.fold) return "";
+    const items = g.items.filter(navShown);
+    // The Enterprise switch lives in Settings, after the views it sits beside.
+    const sw = g.g === "Settings" ? `<button class="nav navSwitch" type="button" role="switch" aria-checked="${S.enterprise}"
+      data-act="toggleEnterprise" title="Airlock, Data Control, Gateway, Deep Scanners, Operations, Governance">${I.layers}<span>Enterprise views</span><i class="sw" aria-hidden="true"></i></button>` : "";
+    return items.length || sw ? `<div class="navGroup" data-ch="${H(g.ch || "tools")}"><div class="navLabel">${H(g.g)}</div>
     ${items.map(x => `<button class="nav" type="button" data-go="${x.id}" title="${H(x.n)}">${x.i}<span>${H(x.n)}</span>
-      <i class="cnt" id="cnt-${x.id}" hidden></i></button>`).join("")}</div>` : "";
+      <i class="cnt" id="cnt-${x.id}" hidden></i></button>`).join("")}${sw}</div>` : "";
   }).join("");
+  const strip = $("#dataControlStrip");
+  if (strip) strip.hidden = !S.enterprise;
   wire($("#nav"));
+  $$(".nav[data-go]").forEach(b => b.classList.toggle("on", b.dataset.go === S.route));
+}
+/* One switch for the enterprise views (Airlock, Data Control, Website Gateway, Deep Scanners,
+   Operations, Governance, Board & ROI, Third Party and their guides). Off by default; remembered
+   in this browser. It changes what is listed, never what is reachable. */
+function setEnterprise(on) {
+  S.enterprise = Boolean(on);
+  LS.set("morrow_enterprise", S.enterprise ? "1" : "");
+  paintNav();
+  if (S.enterprise && S.route !== "data-control") window.refreshDataControlStrip?.();
+  $(".navSwitch")?.focus();
+  ok(S.enterprise ? "Enterprise views shown" : "Enterprise views hidden");
 }
 function navBadge(id, text) {
   const el = $("#cnt-" + id);
@@ -2383,7 +2416,7 @@ async function go(id, { push = true } = {}) {
   // would leave another poller behind, each re-fetching ten endpoints forever.
   if (S.livePoll) { clearInterval(S.livePoll); S.livePoll = null; }
   S.route = id;
-  if (id !== "data-control") window.refreshDataControlStrip?.();
+  if (id !== "data-control" && S.enterprise) window.refreshDataControlStrip?.();
   const m = META[id];
   $("#vTitle").textContent = m.n;
   $("#vSub").textContent = m.d;
@@ -2391,6 +2424,7 @@ async function go(id, { push = true } = {}) {
   $$(".nav[data-go]").forEach(b => b.classList.toggle("on", b.dataset.go === id));
   setConsoleNav(false);
   $("#view").dataset.route = id;
+  $("#view").dataset.ch = m.ch || "tools";
   if (push && location.hash.slice(1) !== id) history.pushState({}, "", "#" + id);
   const host = $("#view");
   host.innerHTML = skel(4, 66);
@@ -2409,9 +2443,7 @@ async function go(id, { push = true } = {}) {
   }
   if (token !== S.navToken) return;
   wire(host);
-  window.airlockOps?.scan(host);
   balanceRows(host);
-  window.consoleMotion?.(host);
 }
 const retry = () => go(S.route, { push: false });
 
@@ -2547,6 +2579,7 @@ function wire(root) {
 ACTIONS.retry = retry;
 ACTIONS.cfg   = () => openConfig();
 ACTIONS.nav   = (b) => go(b.dataset.to);
+ACTIONS.toggleEnterprise = () => setEnterprise(!S.enterprise);
 
 /* ---------------------------------------------------------------- overlay host (drawer / modal) */
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])';
@@ -2602,13 +2635,14 @@ function drawer(title, sub, body) {
       <div class="drawerBody">${body}</div>
     </aside></div>`);
 }
-function modal(title, body, foot = "") {
+function modal(title, body, foot = "", sticky = false) {
+  /* sticky: the dialog can't be dismissed (Escape, scrim, close button); used for passkey enrollment. */
   return overlay(`<div class="scrim"><div class="cmd" role="dialog" aria-modal="true" aria-label="${H(title)}" style="width:min(560px,100%)">
     <div class="cmdIn" style="justify-content:space-between"><b style="font-size:14.5px">${H(title)}</b>
       <button class="iconBtn" data-close type="button" aria-label="Close">${I.x}</button></div>
     <div style="padding:18px;max-height:66vh;overflow:auto">${body}</div>
-    ${foot ? `<div class="cmdFoot" style="justify-content:flex-end;gap:8px;padding:12px 16px">${foot}</div>` : ""}
-  </div></div>`);
+    ${foot ? `<div class="cmdFoot" style="justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:12px 16px">${foot}</div>` : ""}
+  </div></div>`, sticky ? { onClose: () => { if (S.pkEnroll) setTimeout(() => passkeyEnrollModal(S.pkEnroll), 0); } } : {});
 }
 
 /* ---------------------------------------------------------------- authentication
@@ -2648,15 +2682,18 @@ function demoGateHtml() {
         <p class="dgLede">Morrow maps the RSA and elliptic-curve cryptography across your endpoints,
           certificates and code, ranks it by what it protects and for how long, and tracks every
           fix through to post-quantum algorithms.</p>
-        <figure class="dgRadar" style="margin:0">
-          <canvas id="dgCanvas" role="img" aria-label="Radar of the sample bank's ${DEMO_ESTATE.length} endpoints, coloured by cryptographic status"></canvas>
-          <figcaption class="dgLegend">
+        <div class="dgRadar dgEstate">
+          <div class="dgLegend">
             <div><i style="background:var(--bad)"></i><span>Below policy</span><b>${n("w")}</b><small>RSA-2048 or TLS 1.2 on data that must stay secret for years</small></div>
             <div><i style="background:var(--warn)"></i><span>Quantum-vulnerable</span><b>${n("v")}</b><small>Compliant today, broken by a large quantum computer</small></div>
             <div><i style="background:var(--ok)"></i><span>Hybrid post-quantum</span><b>${n("p")}</b><small>Already negotiating a hybrid key exchange</small></div>
-            <div class="dgReadout" id="dgReadout" aria-hidden="true" style="display:block"></div>
-          </figcaption>
-        </figure>
+          </div>
+          <div class="dgList" tabindex="0" role="region" aria-label="The sample bank's ${DEMO_ESTATE.length} endpoints">
+            <table><thead><tr><th>Endpoint</th><th>Env</th><th>Key</th><th>Status</th></tr></thead>
+            <tbody>${DEMO_ESTATE.map(([host, env, st, key]) => `<tr><td>${H(host)}</td><td>${H({ p: "prod", s: "staging", d: "dev" }[env] || env)}</td><td>${H(key)}</td>
+              <td><span class="dgSt dgSt-${H(st)}">${H({ w: "below policy", v: "quantum-vulnerable", p: "hybrid PQ" }[st] || st)}</span></td></tr>`).join("")}</tbody></table>
+          </div>
+        </div>
       </section>
 
       <div class="gateCard" aria-labelledby="gateTitle">
@@ -2684,96 +2721,9 @@ function demoGateHtml() {
    [host, environment p/s/d, status w=below policy · v=quantum-vulnerable · p=hybrid PQ, key]. */
 const DEMO_ESTATE = [["www.example.com","p","v","EC-256"],["secure.example.com","p","v","EC-384"],["payments.example.com","p","v","RSA-3072"],["api.example.com","p","v","EC-256"],["openbanking.example.com","p","v","EC-384"],["mobile-gw.example.com","p","p","EC-256"],["auth.example.com","p","v","RSA-3072"],["statements.example.com","p","w","RSA-2048"],["treasury.example.com","p","v","RSA-3072"],["cards.example.com","p","v","EC-256"],["fx.example.com","p","w","RSA-2048"],["docs.example.com","p","v","EC-256"],["partner.example.com","p","w","RSA-2048"],["payments-hub.internal.example","p","v","RSA-3072"],["ledger.internal.example","p","v","RSA-3072"],["kyc.internal.example","p","v","EC-256"],["reporting.internal.example","p","v","RSA-3072"],["ldap.internal.example","p","w","RSA-2048"],["mq.internal.example","p","w","RSA-2048"],["vault.internal.example","p","v","EC-256"],["staging-www.example.com","s","v","EC-256"],["staging-api.example.com","s","v","EC-256"],["staging-payments.example.com","s","w","RSA-2048"],["staging-auth.example.com","s","w","RSA-2048"],["staging-mobile-gw.example.com","s","v","EC-256"],["staging-cards.example.com","s","v","EC-256"],["staging-partner.example.com","s","w","RSA-2048"],["staging-ledger.internal.example","s","w","RSA-2048"],["staging-kyc.internal.example","s","v","EC-256"],["staging-reporting.internal.example","s","w","RSA-2048"],["dev-api.example.com","d","v","EC-256"],["dev-payments.example.com","d","w","RSA-2048"],["dev-auth.example.com","d","w","RSA-2048"],["dev-mobile-gw.example.com","d","v","EC-256"],["dev-portal.example.com","d","w","RSA-2048"],["sandbox-api.example.com","d","v","EC-256"],["sandbox-partner.example.com","d","w","RSA-2048"],["lab-ledger.internal.example","d","w","RSA-2048"]];
 let demoRadarStop = null;
-/** Rings are environments (production innermost); a sweep lights each endpoint in its status colour. */
-function startDemoRadar() {
-  const cv = $("#dgCanvas");
-  if (!cv) return;
-  const ctx2 = cv.getContext("2d");
-  const out = $("#dgReadout");
-  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-  const ring = { p: 0.42, s: 0.68, d: 0.9 };
-  const envName = { p: "production", s: "staging", d: "development" };
-  const pts = [], GAP = 0.8;
-  for (const env of ["p", "s", "d"]) {
-    const list = DEMO_ESTATE.filter((e) => e[1] === env);
-    list.forEach((e, i) => {
-      // Spread round the ring but leave a gap at 12 o'clock for the ring labels.
-      const a = -Math.PI / 2 + GAP / 2 + ((i + (env === "s" ? 0.5 : env === "d" ? 0.25 : 0)) / list.length) * (Math.PI * 2 - GAP);
-      const jitter = ((e[0].length * 37) % 11 - 5) / 220;   // stable, so nodes never jump between frames
-      pts.push({ e, a, r: ring[env] + jitter, lit: -1e9 });
-    });
-  }
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let raf = 0, t0 = performance.now(), lastShown = null;
-  const draw = (now) => {
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    const w = cv.clientWidth, h = cv.clientHeight;
-    if (!w || !h) { raf = requestAnimationFrame(draw); return; }
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-    const c = ctx2, R = Math.min(w, h) / 2 - 6, cx = w / 2, cy = h / 2;
-    const col = { w: css("--bad"), v: css("--warn"), p: css("--ok") }, line = css("--line2"), brand = css("--brand"), ink3 = css("--ink3");
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, w, h);
-    c.lineWidth = 1;
-    c.strokeStyle = line;
-    for (const k of ["p", "s", "d"]) { c.beginPath(); c.arc(cx, cy, ring[k] * R, 0, Math.PI * 2); c.stroke(); }
-    c.setLineDash([2, 4]);
-    for (const i of [0, 1, 3]) { const a = i * Math.PI / 4; /* no vertical axis: the ring labels sit there */ c.beginPath(); c.moveTo(cx - Math.cos(a) * R, cy - Math.sin(a) * R); c.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); c.stroke(); }
-    c.setLineDash([]);
-    c.fillStyle = ink3;
-    c.font = `600 9px ${css("--mono") || "monospace"}`;
-    c.textAlign = "center";
-    for (const k of ["p", "s", "d"]) c.fillText(envName[k].toUpperCase(), cx, cy - ring[k] * R + 12);
-
-    const sweep = still ? null : (((now - t0) / 5200) * Math.PI * 2) % (Math.PI * 2);
-    if (sweep !== null) {
-      const g = c.createConicGradient ? c.createConicGradient(sweep - 0.9, cx, cy) : null;
-      if (g) {
-        g.addColorStop(0, "transparent");
-        g.addColorStop(0.9 / (Math.PI * 2), brand + "38");
-        g.addColorStop(0.9 / (Math.PI * 2) + 0.0001, "transparent");
-        c.fillStyle = g;
-        c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, R, sweep - 0.9, sweep); c.closePath(); c.fill();
-      }
-      c.strokeStyle = brand; c.lineWidth = 1.5;
-      c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(sweep) * R, cy + Math.sin(sweep) * R); c.stroke();
-    }
-    let newest = null;
-    for (const p of pts) {
-      const ang = ((p.a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      if (sweep !== null) {
-        const d = (sweep - ang + Math.PI * 2) % (Math.PI * 2);
-        if (d < 0.05 && now - p.lit > 1000) { p.lit = now; newest = p; }
-      }
-      const age = still ? 0 : (now - p.lit) / 1000;
-      const glow = still ? 1 : Math.max(0, 1 - age / 4.5);
-      const x = cx + Math.cos(p.a) * p.r * R, y = cy + Math.sin(p.a) * p.r * R;
-      const k = col[p.e[2]];
-      c.globalAlpha = 0.28 + 0.72 * glow;
-      c.fillStyle = k;
-      const s = p.e[2] === "p" ? 7 : 5;
-      c.fillRect(x - s / 2, y - s / 2, s, s);
-      if (!still && age < 1.2) {
-        c.globalAlpha = 1 - age / 1.2;
-        c.strokeStyle = k; c.lineWidth = 1;
-        const rr = s + age * 14;
-        c.strokeRect(x - rr / 2, y - rr / 2, rr, rr);
-      }
-    }
-    c.globalAlpha = 1;
-    if (newest && out && newest !== lastShown) {
-      lastShown = newest;
-      const label = { w: "below policy", v: "quantum-vulnerable", p: "hybrid post-quantum" }[newest.e[2]];
-      out.innerHTML = `<b>${H(newest.e[0])}</b><br>${H(newest.e[3])} · ${label}`;
-    }
-    if (!still) raf = requestAnimationFrame(draw);
-  };
-  if (still && out) out.innerHTML = `<b>${DEMO_ESTATE.length} endpoints</b><br>across three environments`;
-  raf = requestAnimationFrame(draw);
-  const onResize = () => { if (still) requestAnimationFrame(draw); };
-  addEventListener("resize", onResize);
-  demoRadarStop = () => { cancelAnimationFrame(raf); removeEventListener("resize", onResize); demoRadarStop = null; };
-}
+/* The demo gate used to draw the sample estate as a sweeping radar. It is a table now (demoGateHtml);
+   the gate still calls these, so they stay as no-ops. */
+function startDemoRadar() {}
 ACTIONS.demoStart = async (b) => {
   b.disabled = true;
   const label = b.innerHTML;
@@ -2810,6 +2760,19 @@ function authGateHtml() {
      paste, the server switcher and "retry without signing in" are for operators and developers, and
      on a hosted site they only lead customers to "missing bearer token". */
   const simple = !!c.simple_sign_in && pw;
+  /* Passkeys (MORROW_PUBLIC_BASE_URL set): one "Sign in with a passkey" button and no username: the
+     browser offers this site's passkeys itself (an empty allowCredentials), including one on a phone
+     by QR code. "Lost your passkey?" opens the recovery-code box (and links to emailed recovery when
+     the server can send mail). Password sign-in stays behind a link for accounts that haven't added
+     a passkey yet; its email field also carries the browser's passkey autofill
+     (autocomplete="username webauthn"). Signing in with a password leads straight to adding a
+     passkey, which deletes the password. */
+  const pk = !!c.passkeys_enabled && pw;
+  const pkOk = pk && !!window.MorrowPasskey && MorrowPasskey.supported();
+  const codes = pk && !!c.recovery_codes_enabled;
+  /* Sign in with SOQLAB (services/soqlab_id.py, only when the server turns it on): one passkey for
+     Morrow and Q-Lab, kept at id.soqlab.com. It comes first; this site's own passkeys still work. */
+  const sq = pk && !!c.soqlab_id_enabled && !!window.MorrowSoqlab;
   return `<div class="gate" id="gate">
     <div class="gateCard" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
       <div class="gateBrand">
@@ -2819,18 +2782,43 @@ function authGateHtml() {
         <div><b>Morrow</b><small>Quantum Mesh</small></div>
       </div>
       <h2 id="gateTitle">Sign in</h2>
-      ${simple ? `<p class="gsub">Sign in with the email address your invitation was sent to.</p>`
+      ${pk ? `<p class="gsub">Use the passkey on this device, on your phone, or on a security key. No email or password needed.</p>`
+        : simple ? `<p class="gsub">Sign in with the email address your invitation was sent to.</p>`
         : `<p class="gsub">This server requires authentication. Signing in with
         <b>${H(provider)}</b> (${H(TITLE(c.mode || "unknown"))} mode).</p>`}
       <div id="gateErr" role="alert" aria-live="assertive"></div>
 
-      ${pw ? `<div class="col">
+      ${pk ? `<div class="col">
+        ${sq ? `<button class="btn pri block" data-act="gateSoqlab" type="button" style="height:42px">${I.lock}Sign in with SOQLAB</button>
+        <span class="gsub" style="margin:0">One passkey for Morrow and Q-Lab, kept at id.soqlab.com.</span>` : ""}
+        <button class="btn ${sq ? "" : "pri "}block" data-act="gatePasskey" type="button" style="height:${sq ? 38 : 42}px" ${pkOk ? "" : "disabled"}>${I.lock}${sq ? "Use my older Morrow passkey" : "Sign in with a passkey"}</button>
+        ${pkOk ? "" : `<span class="gsub" style="margin:0">This browser can't use passkeys. Open this page in a current browser, or on your phone.</span>`}
+        ${c.signup_enabled ? `<a class="btn block" href="/signup" style="height:42px">${I.plus}Create an account</a>` : ""}
+        <span style="display:flex;justify-content:space-between;gap:10px;font-size:12px;flex-wrap:wrap">
+          ${codes ? `<a href="#" data-act="gateShowRecovery" style="color:var(--ink2)">Lost your passkey?</a>` : "<span></span>"}
+          <a href="#" data-act="gateShowPassword" style="color:var(--ink2)">${c.passkeys_only ? "Still have a password? Sign in once to add a passkey" : "Sign in with a password"}</a></span>
+        ${codes ? `<div class="col" id="gCodeBox" hidden>
+          <div class="field"><label for="gCode">Recovery code</label>
+            <input class="inp mono" id="gCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" placeholder="XXXX-XXXX-XXXX-XXXX"></div>
+          <label style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink2)">
+            <input id="gCodeRevoke" type="checkbox"> Also remove my other passkeys (a lost or stolen device)</label>
+          ${sq ? `<button class="btn pri block" data-act="gateRecoverySoqlab" type="button" style="white-space:normal;height:auto;min-height:38px">Use code and create a SOQLAB passkey</button>` : ""}
+          <button class="btn block" data-act="gateRecoveryCode" type="button" style="white-space:normal;height:auto;min-height:38px" ${pkOk ? "" : "disabled"}>${sq ? "Use code and create a Morrow passkey" : "Use recovery code"}</button>
+          <span class="gsub" style="margin:0">Each code works once. You'll create a new passkey on this device, and you'll be signed out everywhere else. No code left? Ask an admin of your organization for a recovery link.</span>
+        </div>` : ""}
+        <div class="col" id="gPwBox" hidden>
+          <div class="field"><label for="gEmail">Email</label>
+            <input class="inp" id="gEmail" type="email" autocomplete="username webauthn" placeholder="you@example.com"></div>
+          <div class="field"><label for="gPass">Password</label>
+            <input class="inp" id="gPass" type="password" autocomplete="current-password" placeholder="••••••••••"></div>
+          <button class="btn block" data-act="gateLogin" type="button">Sign in with password</button>
+        </div>
+      </div>` : pw ? `<div class="col">
         <div class="field"><label for="gEmail">Email</label>
           <input class="inp" id="gEmail" type="email" data-autofocus autocomplete="username" placeholder="you@example.com"></div>
         <div class="field"><label for="gPass">Password</label>
           <input class="inp" id="gPass" type="password" autocomplete="current-password" placeholder="••••••••••"></div>
         <button class="btn pri block" data-act="gateLogin" type="button" style="height:38px">${I.lock}Sign in</button>
-        ${c.password_reset_enabled ? `<a class="forgotLink" href="/reset-password" style="font-size:12px;color:var(--ink2);align-self:flex-end">Forgot password?</a>` : ""}
       </div>` : `<div class="banner info">${I.info}<div><span class="bx">This server does not offer
         password sign-in. Use single sign-on or a token issued by your identity provider.</span></div></div>`}
 
@@ -2838,7 +2826,7 @@ function authGateHtml() {
       ${saml ? `<button class="btn block" data-act="loginSaml" type="button">${I.shield}Continue with single sign-on</button>` : ""}
       ${ext ? `<a class="btn block" href="${H(c.login_url)}">${I.link}Sign in with ${H(provider)}</a>` : ""}
 
-      ${simple ? `<div class="gateFoot"><span>No account yet? <a href="/trial">Request access</a></span></div>` : `<div class="orDiv"><i></i><span>or use a token</span><i></i></div>
+      ${simple ? `<div class="gateFoot"><span>${c.signup_enabled ? `No account yet? <a href="/signup">Create one</a>, free.` : "No account yet? Ask an admin of your organization for an invite link."}${c.team_join_enabled ? ` · <a href="/join">Join your team</a>` : ""}</span></div>` : `<div class="orDiv"><i></i><span>or use a token</span><i></i></div>
       <div class="col">
         <div class="field"><label for="gTok">Bearer token</label>
           <input class="inp mono" id="gTok" placeholder="paste an access token" spellcheck="false"></div>
@@ -2866,14 +2854,231 @@ async function showAuthGate() {
   $("#overlay").innerHTML = authGateHtml();
   wire($("#overlay"));
   if (S.demo) startDemoRadar();
+  const pk = !!authCfg().passkeys_enabled && !!$("[data-act=gatePasskey]");
   const submit = (e) => { if (e.key === "Enter") { e.preventDefault(); ACTIONS.gateLogin(e.target); } };
   $("#gEmail")?.addEventListener("keydown", submit);
   $("#gPass")?.addEventListener("keydown", submit);
-  ($("#gEmail") || $("#gTok"))?.focus();
+  $("#gCode")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ACTIONS.gateRecoveryCode(); } });
+  if (pk) { ($("[data-act=gateSoqlab]") || $("[data-act=gatePasskey]"))?.focus(); startPasskeyAutofill(); }
+  if (S.soqlabNotice) { showLoginError("SOQLAB sign-in", S.soqlabNotice); S.soqlabNotice = ""; }
+  else ($("#gEmail") || $("#gTok"))?.focus();
 }
+/* ---- passkeys ---- */
+let passkeyAutofill = null;
+function stopPasskeyAutofill() { try { passkeyAutofill?.abort(); } catch { /* already done */ } passkeyAutofill = null; }
+/** Conditional UI: the browser lists this site's passkeys in the (password sign-in) email field's autofill. */
+async function startPasskeyAutofill() {
+  if (!window.MorrowPasskey || !(await MorrowPasskey.conditionalAvailable())) return;
+  stopPasskeyAutofill();
+  const ctl = new AbortController();
+  passkeyAutofill = ctl;
+  const begin = await safe("/auth/passkey/login/begin", { method: "POST", body: {} });
+  if (!begin.ok || ctl.signal.aborted) return;
+  let credential;
+  try { credential = await MorrowPasskey.get(begin.data.options, { conditional: true, signal: ctl.signal }); }
+  catch { return; }   // aborted (the button was pressed) or dismissed
+  await finishPasskeyLogin(begin.data.challenge_id, credential);
+}
+async function finishPasskeyLogin(challengeId, credential) {
+  const r = await safe("/auth/passkey/login/finish", { method: "POST", body: { challenge_id: challengeId, credential } });
+  if (!r.ok) {
+    if (r.status === 401) return showLoginError("Passkey not accepted", (r.err || "").replace(/^\d{3} · /, "") || "This passkey isn't registered here.");
+    return reportLoginFailure(r);
+  }
+  stopPasskeyAutofill();
+  applyLoginResult(r.data, "");
+  if (authCfg().soqlab_id_enabled) { try { sessionStorage.setItem("morrow_soqlab_offer", "1"); } catch { /* storage blocked */ } }
+  if (gateOpen) await afterGateAuth();
+  else { $("#overlay").innerHTML = ""; await afterAuthChange(); }
+}
+/* Usernameless: no email is sent, so the browser offers whichever passkeys it has for this site,
+   or "use a phone or tablet" (a QR code) when this device has none. */
+ACTIONS.gatePasskey = async () => {
+  stopPasskeyAutofill();
+  if (!window.MorrowPasskey || !MorrowPasskey.supported()) return showLoginError("Passkeys unavailable", "This browser can't use passkeys.");
+  const begin = await safe("/auth/passkey/login/begin", { method: "POST", body: {} });
+  if (!begin.ok) return showLoginError("Passkey sign-in unavailable", begin.err || "The server refused to start a passkey sign-in.");
+  let credential;
+  try { credential = await MorrowPasskey.get(begin.data.options); }
+  catch (e) {
+    const m = MorrowPasskey.message(e);
+    showLoginError("No passkey used", m || "No passkey was chosen. Try again. If your passkey is on your phone, pick the option to use another device and scan the QR code.");
+    startPasskeyAutofill();
+    return;
+  }
+  await finishPasskeyLogin(begin.data.challenge_id, credential);
+};
+ACTIONS.gateShowPassword = () => {
+  const box = $("#gPwBox"); if (!box) return;
+  box.hidden = false;
+  if ($("#gCodeBox")) $("#gCodeBox").hidden = true;
+  $("#gEmail")?.focus();
+};
+ACTIONS.gateShowRecovery = () => {
+  const box = $("#gCodeBox"); if (!box) return;
+  box.hidden = false;
+  if ($("#gPwBox")) $("#gPwBox").hidden = true;
+  $("#gCode")?.focus();
+};
+/** A recovery code buys a ticket (not a session) that can only register a new passkey; registering it
+    signs in. Same ceremony as an emailed recovery link (kind "recover"). */
+ACTIONS.gateRecoveryCode = async () => {
+  stopPasskeyAutofill();
+  const code = $("#gCode")?.value.trim() || "";
+  if (!code) return showLoginError("Missing code", "Enter one of your recovery codes.");
+  if (!window.MorrowPasskey || !MorrowPasskey.supported()) return showLoginError("Passkeys unavailable", "This browser can't create a passkey.");
+  const redeemed = await safe("/auth/recovery-codes/redeem", { method: "POST", body: { code } });
+  if (!redeemed.ok) {
+    if (redeemed.status === 429) return showLoginError("Too many attempts", "Wait a minute, then try again.");
+    return showLoginError("Code not accepted", (redeemed.err || "").replace(/^\d{3} · /, "") || "That recovery code didn't work.");
+  }
+  const token = redeemed.data.recovery_token;
+  const begin = await safe("/auth/passkey/register/begin", { method: "POST", body: { kind: "recover", token } });
+  if (!begin.ok) return showLoginError("Recovery didn't start", (begin.err || "").replace(/^\d{3} · /, "") || "Try again.");
+  let credential;
+  try { credential = await MorrowPasskey.create(begin.data.options); }
+  catch (e) {
+    return showLoginError("No passkey created", (MorrowPasskey.message(e) || "No passkey was created.") +
+      ` Your code is used up, but you can press the button again with the same code for the next ${Math.round((redeemed.data.expires_in || 600) / 60)} minutes.`);
+  }
+  const r = await safe("/auth/passkey/register/finish", { method: "POST",
+    body: { challenge_id: begin.data.challenge_id, credential, token, revoke_other_passkeys: !!$("#gCodeRevoke")?.checked } });
+  if (!r.ok) return showLoginError("Passkey not saved", (r.err || "").replace(/^\d{3} · /, "") || "The passkey wasn't saved.");
+  applyLoginResult(r.data, redeemed.data.account || "");
+  const left = redeemed.data.recovery_codes_remaining;
+  ok(`New passkey saved. You have ${left} recovery code${left === 1 ? "" : "s"} left${left < 4 ? ": make new ones under Sign-in & recovery" : ""}.`, "You're back in");
+  if (gateOpen) await afterGateAuth(); else { $("#overlay").innerHTML = ""; await afterAuthChange(); }
+};
+/* ---- Sign in with SOQLAB (/ui/soqlab-id.js; services/soqlab_id.py) ---- */
+const soqlabText = (r, fallback) => String(r?.detail || r?.err || "").replace(/^\d{3} · /, "") || fallback;
+ACTIONS.gateSoqlab = async () => {
+  stopPasskeyAutofill();
+  const r = await MorrowSoqlab.start("login", { return_to: "console" }, { keep: { hash: location.hash } });
+  if (!r.ok) showLoginError("SOQLAB sign-in unavailable", soqlabText(r, "Try again in a minute, or use your Morrow passkey."));
+};
+/** A recovery code buys a recovery ticket; here it links a new SOQLAB passkey instead of a Morrow one. */
+ACTIONS.gateRecoverySoqlab = async () => {
+  stopPasskeyAutofill();
+  const code = $("#gCode")?.value.trim() || "";
+  if (!code) return showLoginError("Missing code", "Enter one of your recovery codes.");
+  const redeemed = await safe("/auth/recovery-codes/redeem", { method: "POST", body: { code } });
+  if (!redeemed.ok) {
+    if (redeemed.status === 429) return showLoginError("Too many attempts", "Wait a minute, then try again.");
+    return showLoginError("Code not accepted", soqlabText(redeemed, "That recovery code didn't work."));
+  }
+  const token = redeemed.data.recovery_token;
+  const r = await MorrowSoqlab.start("recover", { token, revoke_other_passkeys: !!$("#gCodeRevoke")?.checked, return_to: "console" }, { token });
+  if (!r.ok) showLoginError("Recovery didn't start", soqlabText(r, "Try again."));
+};
+ACTIONS.soqlabLink = async () => {
+  const box = $("#pkErr");
+  const r = await MorrowSoqlab.start("link", { return_to: "console" }, { bearer: S.token, keep: { hash: location.hash || "#overview", settings: true } });
+  if (r.ok) return;
+  const m = r.status === 401 ? "For your security, sign out and sign in again, then link SOQLAB within 10 minutes." : soqlabText(r, "Linking didn't start. Try again.");
+  if (box) box.innerHTML = `<div class="banner bad">${I.alert}<div><span class="bx">${H(m)}</span></div></div>`;
+  else err(m, "SOQLAB");
+};
+ACTIONS.soqlabUnlink = async () => {
+  if (!confirm("Unlink SOQLAB? Its passkey won't sign in to Morrow any more. Your Morrow passkeys keep working.")) return;
+  const r = await safe("/auth/soqlab/link", { method: "DELETE" });
+  if (!r.ok) return err(soqlabText(r, "SOQLAB wasn't unlinked."), "SOQLAB");
+  ok(r.data.forgotten_by_soqlab ? "Unlinked. SOQLAB has forgotten this link too." : "Unlinked from Morrow. To remove it at SOQLAB too, open id.soqlab.com.", "SOQLAB");
+  await ACTIONS.passkeys();
+};
+ACTIONS.soqlabCardDismiss = () => { $("#overlay").innerHTML = ""; };
+/** Coming back from id.soqlab.com: finish the round trip this tab started. Never throws. */
+async function handleSoqlabReturn() {
+  if (!window.MorrowSoqlab) return;
+  const answer = MorrowSoqlab.pending();
+  if (!answer) return;
+  if (answer.error) { S.soqlabNotice = MorrowSoqlab.message(answer); return; }
+  const r = await MorrowSoqlab.finish(answer, { bearer: S.token });
+  if (r.keep?.hash && /^#[A-Za-z0-9_=&.\/-]{1,200}$/.test(r.keep.hash)) history.replaceState(null, "", location.pathname + location.search + r.keep.hash);
+  if (!r.ok || !r.data) { S.soqlabNotice = soqlabText(r, "SOQLAB couldn't finish the sign-in. Try again."); if (S.token) toast(S.soqlabNotice, "bad", "SOQLAB"); return; }
+  if (r.data.access_token) {
+    applyLoginResult(r.data, "");
+    await loadAuth();
+    paintIdentity();
+    if (r.data.purpose === "recover") ok("You're back in, with a SOQLAB passkey.", "Account recovered");
+  } else if (r.data.linked) {
+    ok("Linked. Sign in with SOQLAB from now on; your Morrow passkeys keep working.", "SOQLAB");
+    if (r.keep?.settings) S.soqlabOpenSettings = true;
+  }
+}
+/** After a sign-in with this site's own passkey: offer SOQLAB once (per browser), never again after. */
+async function maybeOfferSoqlab() {
+  if (S.soqlabOpenSettings) { S.soqlabOpenSettings = false; return ACTIONS.passkeys(); }
+  let offer = false, seen = false;
+  try {
+    offer = sessionStorage.getItem("morrow_soqlab_offer") === "1";
+    sessionStorage.removeItem("morrow_soqlab_offer");
+    seen = localStorage.getItem("morrow_soqlab_card_seen") === "1";
+  } catch { return; }
+  if (!offer || seen || !authCfg().soqlab_id_enabled || !S.token || !window.MorrowSoqlab) return;
+  const st = await safe("/auth/soqlab/link");
+  if (!st.ok || st.data.linked) return;
+  try { localStorage.setItem("morrow_soqlab_card_seen", "1"); } catch { /* shown once anyway this session */ }
+  modal("One passkey for Morrow and Q-Lab", `<div class="col">
+    <p style="margin:0;line-height:1.6">You can sign in to Morrow with a SOQLAB passkey, and use the same one for Q-Lab if you choose to.
+      It's kept at id.soqlab.com. Each product gets a different ID for you, and neither sees the other's data.</p>
+    <p style="margin:0;line-height:1.6;color:var(--ink2)">Your Morrow passkeys keep working. You can unlink any time under Sign-in &amp; recovery.</p>
+    <div id="pkErr" role="alert"></div>
+  </div>`, `<button class="btn" data-act="soqlabCardDismiss" type="button">Not now</button>
+    <button class="btn pri" data-act="soqlabLink" type="button">${I.lock}Create a SOQLAB passkey</button>`);
+}
+/** After a password sign-in: the account must add a passkey. With MORROW_PASSKEYS_ONLY=1 there is no
+    session yet, only an enrollment ticket; otherwise the session is already there. Either way the
+    first passkey deletes the password. */
+function passkeyEnrollModal(data) {
+  stopPasskeyAutofill();
+  const forced = !!data.enrollment_token;
+  const supported = !!window.MorrowPasskey && MorrowPasskey.supported();
+  S.pkEnroll = data;
+  /* Not dismissable: closing it (Escape, the scrim) would leave a password-only session behind, so it
+     comes straight back. "Sign out" (or "Back", before there is a session) is the way out. */
+  const html = modal("Add a passkey to continue", `<div class="col">
+    <p style="margin:0;line-height:1.6">Morrow signs in with passkeys now. Create one for <b>${H(data.user?.email || "your account")}</b>
+      on this device; you'll use your fingerprint, face or device PIN instead of a password.</p>
+    <p style="margin:0;line-height:1.6;color:var(--ink2)">Your password is deleted as soon as the passkey is saved.${forced ? "" : " You can't skip this step."}</p>
+    ${supported ? "" : `<div class="banner bad">${I.alert}<div><span class="bx">This browser can't create passkeys. Open the console in a current browser, or on your phone.</span></div></div>`}
+    <div id="pkEnrollErr" role="alert"></div></div>`,
+    `<button class="btn ${forced ? "" : "danger"}" data-act="pkEnrollLeave" type="button">${forced ? "Back" : "Sign out"}</button><span style="flex:1"></span>
+     <button class="btn pri" data-act="pkEnrollGo" type="button" ${supported ? "" : "disabled"}>${I.lock}Create passkey</button>`, true);
+  return html;
+}
+ACTIONS.pkEnrollLeave = async () => {
+  const forced = !!S.pkEnroll?.enrollment_token;
+  S.pkEnroll = null;
+  $("#overlay").innerHTML = "";
+  if (forced) { gateOpen = false; await showAuthGate(); return; }
+  await ACTIONS.logout();
+};
+ACTIONS.pkEnrollGo = async () => {
+  const data = S.pkEnroll || {};
+  const forced = !!data.enrollment_token;
+  const box = $("#pkEnrollErr");
+  const fail = (m) => { if (box) box.innerHTML = `<div class="banner bad">${I.alert}<div><span class="bx">${H(m)}</span></div></div>`; };
+  const begin = await safe("/auth/passkey/register/begin", { method: "POST",
+    body: forced ? { kind: "enroll", token: data.enrollment_token } : { kind: "account" } });
+  if (!begin.ok) return fail((begin.err || "").replace(/^\d{3} · /, "") || "The server refused to start.");
+  let credential;
+  try { credential = await MorrowPasskey.create(begin.data.options); }
+  catch (e) { return fail(MorrowPasskey.message(e) || "No passkey was created. Press Create passkey to try again."); }
+  const r = await safe("/auth/passkey/register/finish", { method: "POST",
+    body: { challenge_id: begin.data.challenge_id, credential, token: forced ? data.enrollment_token : "" } });
+  if (!r.ok) return fail((r.err || "").replace(/^\d{3} · /, "") || "The passkey wasn't saved.");
+  S.pkEnroll = null;
+  $("#overlay").innerHTML = "";
+  ok("Passkey saved. Your password was deleted; sign in with the passkey from now on.", "Passkey added");
+  if (forced) {
+    applyLoginResult(r.data, data.user?.email || "");
+    if (gateOpen) await afterGateAuth(); else await afterAuthChange();
+  }
+};
 function hideAuthGate() {
   if (!gateOpen) return;
   gateOpen = false;
+  stopPasskeyAutofill();
   demoRadarStop?.();
   $("#overlay").innerHTML = "";
   $("#app").style.display = "";
@@ -2883,8 +3088,10 @@ ACTIONS.gateLogin = async () => {
   if (!email || !password) return showLoginError("Missing details", "Enter both an email and a password.");
   const r = await safe("/auth/login", { method: "POST", body: { email, password } });
   if (!r.ok) return reportLoginFailure(r);
+  if (r.data.passkey_enrollment_required && !r.data.access_token) return passkeyEnrollModal(r.data);
   applyLoginResult(r.data, email);
   await afterGateAuth();
+  if (r.data.passkey_enrollment_required) passkeyEnrollModal(r.data);
 };
 ACTIONS.gateToken = async () => {
   const tok = $("#gTok")?.value.trim(), key = $("#gKey")?.value.trim();
@@ -2913,16 +3120,18 @@ async function afterGateAuth() {
   const invitePath = inviteReturnPath(true);
   if (invitePath) { location.replace(invitePath); return; }
   hideAuthGate();
+  if (!location.hash.slice(1)) { location.replace("/"); return; }   // home is the instrument
   paintIdentity();          // reflect the new session immediately, before the slower reloads
   ok("Signed in");
   await afterAuthChange();
+  await maybeOfferSoqlab();
 }
 function applyLoginResult(d, email) {
   S.token = d.access_token || ""; S.refresh = d.refresh_token || "";
   if (d.user?.id) S.actor = d.user.id;
   S.role = "";   // a real token carries the role; stop sending a spoofed header
   saveAuth();
-  ok(`Signed in as ${d.user?.email || email}`, "Welcome");
+  ok(`Signed in as ${d.user?.email || d.user?.full_name || email || "your account"}`, "Welcome");
 }
 /** Show a sign-in error where the user is looking: inline in the gate, and as a toast elsewhere. */
 function showLoginError(title, detail) {
@@ -2969,12 +3178,12 @@ function openLogin() {
           ? "This server requires authenticated requests."
           : "This server accepts unauthenticated requests. Anything you set here is optional."}</span></div></div>
 
-      ${pw ? `<div class="field"><label for="lgEmail">Email</label>
+      ${pw && c.passkeys_enabled ? `<button class="btn pri block" data-act="gatePasskey" type="button">${I.lock}Sign in with a passkey</button>` : ""}
+      ${pw && !c.passkeys_only ? `<div class="field"><label for="lgEmail">Email</label>
           <input class="inp" id="lgEmail" type="email" data-autofocus autocomplete="username" placeholder="you@example.com"></div>
         <div class="field"><label for="lgPass">Password</label>
           <input class="inp" id="lgPass" type="password" autocomplete="current-password"></div>
-        <button class="btn pri block" data-act="loginPw" type="button">${I.lock}Sign in</button>
-        ${c.password_reset_enabled ? `<a href="/reset-password" style="font-size:12px;color:var(--ink2);align-self:flex-end">Forgot password?</a>` : ""}` : ""}
+        <button class="btn pri block" data-act="loginPw" type="button">${I.lock}Sign in</button>` : ""}
 
       ${saml ? `<button class="btn block" data-act="loginSaml" type="button">${I.shield}Continue with SAML single sign-on</button>` : ""}
       ${ext ? `<a class="btn block" href="${H(c.login_url)}">${I.link}Sign in with ${H(provider)}</a>` : ""}
@@ -3019,9 +3228,11 @@ ACTIONS.loginPw = async () => {
   if (!email || !password) return err("Enter both an email and a password");
   const r = await safe("/auth/login", { method: "POST", body: { email, password } });
   if (!r.ok) return reportLoginFailure(r);
+  if (r.data.passkey_enrollment_required && !r.data.access_token) return passkeyEnrollModal(r.data);
   applyLoginResult(r.data, email);
   $("#overlay").innerHTML = "";
   await afterAuthChange();
+  if (r.data.passkey_enrollment_required) passkeyEnrollModal(r.data);
 };
 ACTIONS.loginSaml = async () => {
   const url = authCfg().saml_login_url || `${S.base}/auth/saml/login`;
@@ -3045,6 +3256,120 @@ ACTIONS.logout = async () => {
   S.token = ""; S.refresh = ""; S.role = ""; saveAuth();
   ok("Signed out");
   await afterAuthChange();
+};
+/** Sign-in & recovery for the signed-in account: its passkeys (add, rename, remove, never the last),
+    its one-time recovery codes, and whether a recovery link may be emailed to it. */
+ACTIONS.passkeys = async () => {
+  const r = await safe("/auth/passkeys");
+  if (!r.ok) return err(r.err, "Passkeys");
+  const rc = authCfg().recovery_codes_enabled ? await safe("/auth/recovery-codes") : { ok: false };
+  const rec = rc.ok ? rc.data : null;
+  const sqr = authCfg().soqlab_id_enabled ? await safe("/auth/soqlab/link") : { ok: false };
+  const sq = sqr.ok ? sqr.data : null;
+  const list = r.data.passkeys || [];
+  const when = (t) => t ? new Date(t * 1000).toLocaleString() : "never";
+  modal("Sign-in & recovery", `<div class="col">
+    <p style="margin:0;color:var(--ink2);line-height:1.6">You sign in with these. Keep at least two, on different devices, so losing one doesn't lock you out.
+      ${r.data.has_password ? " Adding the first one deletes your password." : ""}</p>
+    ${list.map(p => `<div class="row" style="gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+      <div class="grow"><b>${H(p.name || "Passkey")}</b>${p.clone_suspected ? ` <span class="pill bad">blocked: may have been copied</span>` : ""}
+        <div style="font-size:11.5px;color:var(--ink3)">${p.backed_up ? "Synced" : "This device or key"} · added ${H(when(p.created_at))} · last used ${H(when(p.last_used_at))}</div></div>
+      <button class="btn ghost" data-act="passkeyRename" data-id="${H(p.id)}" data-name="${H(p.name || "")}" type="button">Rename</button>
+      <button class="btn ghost" data-act="passkeyRemove" data-id="${H(p.id)}" type="button" ${list.length < 2 ? "disabled title=\"Your last passkey can't be removed\"" : ""}>Remove</button>
+    </div>`).join("") || `<p style="margin:0">No passkeys yet.</p>`}
+    ${sq ? `<div class="col" style="gap:6px;border:1px solid var(--line);border-radius:10px;padding:10px 12px">
+      <b>SOQLAB passkey</b>
+      <span style="font-size:12.5px;line-height:1.6">${sq.linked
+        ? `Linked${sq.linked_at ? ` on ${H(new Date(sq.linked_at * 1000).toLocaleDateString())}` : ""}. You can sign in with SOQLAB, the same passkey you may use for Q-Lab. Morrow knows only a SOQLAB ID made for Morrow, nothing else.`
+        : "Not linked. Link one to sign in to Morrow and Q-Lab with the same passkey. It's kept at id.soqlab.com, and each product gets a different ID for you."}</span>
+      <div class="row" style="gap:8px;flex-wrap:wrap">${sq.linked
+        ? `<button class="btn" data-act="soqlabUnlink" type="button" ${sq.can_unlink ? "" : "disabled"}>Unlink</button>
+           ${sq.can_unlink ? "" : `<span style="font-size:11.5px;color:var(--ink3)">SOQLAB is your only way in: add a Morrow passkey before you unlink.</span>`}`
+        : `<button class="btn" data-act="soqlabLink" type="button">${I.lock}Create or use a SOQLAB passkey</button>`}</div>
+    </div>` : ""}
+    <div id="pkErr" role="alert"></div>
+    <p style="margin:0;font-size:12px;color:var(--ink2);line-height:1.6">To add a passkey on your phone or another computer: press <b>Add a passkey</b> and choose your phone when the browser offers it (it shows a QR code), or sign in on that device and add one there.</p>
+    ${rec ? `<hr style="border:0;border-top:1px solid var(--line);margin:4px 0">
+    <div class="col" style="gap:6px">
+      <b>Recovery codes</b>
+      <span style="font-size:12.5px;line-height:1.6">${rec.recovery_codes.total
+        ? `${rec.recovery_codes.remaining} of ${rec.recovery_codes.total} unused. Each one lets you create a new passkey once if you lose yours.`
+        : "You have none yet. Make a set and keep it somewhere safe: it's how you get back in without email if you lose your passkeys."}</span>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="recoveryCodesNew" data-had="${rec.recovery_codes.total ? "1" : ""}" type="button">${rec.recovery_codes.total ? "Make new codes" : "Make recovery codes"}</button>
+      ${rec.recovery_codes.total ? `<span style="font-size:11.5px;color:var(--ink3)">Making new codes cancels the old ones.</span>` : ""}</div>
+    </div>
+    ${rec.has_email && rec.email_recovery_available ? `<div class="col" style="gap:6px">
+      <b>Recovery by email</b>
+      <span style="font-size:12.5px;line-height:1.6">${rec.email_recovery ? "On: if you lose your passkeys, you can ask for a recovery link at this account's email address."
+        : "Off: no recovery link is ever emailed for this account. You get back in with a recovery code."}</span>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="emailRecoveryToggle" data-enable="${rec.email_recovery ? "0" : "1"}" type="button" ${!rec.email_recovery || rec.recovery_codes.remaining ? "" : "disabled"}>${rec.email_recovery ? "Turn off" : "Turn on"}</button>
+      ${!rec.recovery_codes.remaining && rec.email_recovery ? `<span style="font-size:11.5px;color:var(--ink3)">Make recovery codes before you turn this off.</span>` : ""}</div>
+    </div>` : ""}` : ""}
+    </div>`,
+    `<button class="btn" data-close type="button">Close</button>
+     <button class="btn pri" data-act="passkeyAdd" type="button">${I.lock}Add a passkey</button>`);
+};
+/** A new set of recovery codes, shown this once (the server keeps only keyed hashes of them). */
+ACTIONS.recoveryCodesNew = async (btn) => {
+  const replaced = btn?.dataset?.had === "1";
+  const box = $("#pkErr");
+  const fail = (m) => { if (box) box.innerHTML = `<div class="banner bad">${I.alert}<div><span class="bx">${H(m)}</span></div></div>`; };
+  const r = await safe("/auth/recovery-codes", { method: "POST", body: {} });
+  if (!r.ok) return fail((r.err || "").replace(/^\d{3} · /, "") || "No codes were made.");
+  const codes = r.data.codes || [];
+  const text = `Morrow recovery codes\nEach code works once. Keep them somewhere safe and private.\n\n${codes.join("\n")}\n`;
+  modal("Your recovery codes", `<div class="col">
+    <div class="banner warn">${I.alert}<div><span class="bx">This is the only time these codes are shown. Save them now: print them, or keep them in a password manager.${replaced ? " Your old codes no longer work." : ""}</span></div></div>
+    <div class="mono" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px 14px;font-size:14px;padding:12px;border:1px solid var(--line);border-radius:10px;user-select:all">
+      ${codes.map(c => `<span>${H(c)}</span>`).join("")}</div>
+    <p style="margin:0;font-size:12.5px;color:var(--ink2);line-height:1.6">If you lose your passkeys, choose <b>Lost your passkey?</b> on the sign-in screen and enter one code. It lets you create a new passkey; each code works once.</p>
+  </div>`, `<button class="btn" data-copy="${H(text)}" type="button">Copy</button>
+    <button class="btn" data-act="recoveryCodesSave" data-text="${H(text)}" type="button">Download</button>
+    <span style="flex:1"></span>
+    <button class="btn pri" data-act="passkeys" type="button">I've saved them</button>`);
+};
+ACTIONS.recoveryCodesSave = (b) => {
+  const blob = new Blob([b?.dataset?.text || ""], { type: "text/plain" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "morrow-recovery-codes.txt";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+ACTIONS.emailRecoveryToggle = async (el) => {
+  const enabled = el?.dataset?.enable === "1";
+  const r = await safe("/auth/email-recovery", { method: "PUT", body: { enabled } });
+  if (!r.ok) return err((r.err || "").replace(/^\d{3} · /, ""), "Recovery by email");
+  ok(enabled ? "A recovery link can be emailed to you." : "Recovery links won't be emailed. Use your recovery codes if you lose your passkeys.", "Recovery by email");
+  await ACTIONS.passkeys();
+};
+ACTIONS.passkeyAdd = async () => {
+  const box = $("#pkErr");
+  const fail = (m) => { if (box) box.innerHTML = `<div class="banner bad">${I.alert}<div><span class="bx">${H(m)}</span></div></div>`; };
+  if (!window.MorrowPasskey || !MorrowPasskey.supported()) return fail("This browser can't create passkeys.");
+  const begin = await safe("/auth/passkey/register/begin", { method: "POST", body: { kind: "account" } });
+  if (!begin.ok) return fail((begin.err || "").replace(/^\d{3} · /, "") || "The server refused to start.");
+  let credential;
+  try { credential = await MorrowPasskey.create(begin.data.options); }
+  catch (e) { return fail(MorrowPasskey.message(e) || "No passkey was created."); }
+  const name = (prompt("Name this passkey (for example: Work laptop, Phone, YubiKey)", "") || "").trim();
+  const r = await safe("/auth/passkey/register/finish", { method: "POST", body: { challenge_id: begin.data.challenge_id, credential, name } });
+  if (!r.ok) return fail((r.err || "").replace(/^\d{3} · /, "") || "The passkey wasn't saved.");
+  ok(r.data.password_removed ? "Passkey added. Your password was deleted." : "Passkey added.", "Passkeys");
+  await ACTIONS.passkeys();
+};
+ACTIONS.passkeyRename = async (el) => {
+  const name = (prompt("New name for this passkey", el?.dataset?.name || "") || "").trim();
+  if (!name) return;
+  const r = await safe(`/auth/passkeys/${encodeURIComponent(el.dataset.id)}`, { method: "PATCH", body: { name } });
+  if (!r.ok) return err(r.err, "Passkeys");
+  await ACTIONS.passkeys();
+};
+ACTIONS.passkeyRemove = async (el) => {
+  if (!confirm("Remove this passkey? It won't be able to sign in to Morrow any more.")) return;
+  const r = await safe(`/auth/passkeys/${encodeURIComponent(el.dataset.id)}`, { method: "DELETE" });
+  if (!r.ok) return err(r.err, "Passkeys");
+  ok("Passkey removed.", "Passkeys");
+  await ACTIONS.passkeys();
 };
 ACTIONS.changePw = () => modal("Change password", `<div class="col">
   <div class="field"><label for="cpOld">Current password</label><input class="inp" id="cpOld" type="password" autocomplete="current-password"></div>
@@ -3159,7 +3484,8 @@ const openConfig = openConn;
 
 /* ---------------------------------------------------------------- command palette */
 const CMDS = () => [
-  ...FLAT.filter(v => !v.operator || S.operator).map(v => ({ label: v.n, hint: v.g, icon: v.i, run: () => go(v.id) })),
+  ...FLAT.filter(navShown).map(v => ({ label: v.n, hint: v.g, icon: v.i, run: () => go(v.id) })),
+  { label: S.enterprise ? "Hide enterprise views" : "Show enterprise views", hint: "Settings", icon: I.layers, run: () => setEnterprise(!S.enterprise) },
   { label: "Toggle theme", hint: "Appearance", icon: I.sun, run: toggleTheme },
   { label: signedIn() ? "Identity & session" : "Sign in", hint: "Auth", icon: I.lock, run: openIdentityMenu },
   ...(signedIn() ? [{ label: "Sign out", hint: "Auth", icon: I.x, run: () => ACTIONS.logout({ classList: { add() {}, remove() {}, contains: () => false } }) }] : []),
@@ -3168,25 +3494,53 @@ const CMDS = () => [
   { label: "Open CipherLens", hint: "AI guidance", icon: I.zap, run: () => ACTIONS.openCopilot() },
   { label: "Executive story mode", hint: "Board narrative", icon: I.briefcase, run: () => ACTIONS.execStory() },
   { label: "Find go-live blockers", hint: "AI guidance", icon: I.alert, run: () => ACTIONS.openCopilot(null, "List the concrete blockers that stop this platform from going live today. Prioritize security, reliability, and deployment readiness.") },
-  { label: "Quantum Airlock", hint: "Moat", icon: I.lock, run: () => go("airlock") },
-  { label: "Trust Passport", hint: "Moat", icon: I.shield, run: () => go("airlock") },
-  { label: "Privacy-preserving CBOM", hint: "Moat", icon: I.layers, run: () => go("airlock") },
-  { label: "HNDL honeypot network", hint: "Strategic capability", icon: I.bird, run: () => go("canaries") },
+  { label: "Quantum Airlock", hint: "Moat", to: "airlock", icon: I.lock, run: () => go("airlock") },
+  { label: "Trust Passport", hint: "Moat", to: "airlock", icon: I.shield, run: () => go("airlock") },
+  { label: "Privacy-preserving CBOM", hint: "Moat", to: "airlock", icon: I.layers, run: () => go("airlock") },
+  { label: "HNDL honeypot network", hint: "Strategic capability", to: "canaries", icon: I.bird, run: () => go("canaries") },
   { label: "CAM/API transparent proxy", hint: "Strategic capability", icon: I.zap, run: () => go("integrations") },
   { label: "CI/CD quantum buzzer", hint: "Strategic capability", icon: I.bell, run: () => go("integrations") },
-  { label: "ZK firmware provenance", hint: "Strategic capability", icon: I.lock, run: () => go("scanners") },
-  { label: "Compliance ledger", hint: "Strategic capability", icon: I.scale, run: () => go("governance") },
+  { label: "ZK firmware provenance", hint: "Strategic capability", to: "scanners", icon: I.lock, run: () => go("scanners") },
+  { label: "Compliance ledger", hint: "Strategic capability", to: "governance", icon: I.scale, run: () => go("governance") },
   { label: "Refresh current view", hint: "System", icon: I.activity, run: retry },
   { label: "Check API health", hint: "System", icon: I.shield, run: async () => { await health(); ok("Health re-checked"); } },
   { label: "Start a new TLS scan", hint: "Action", icon: I.play, run: () => go("scans") },
   { label: "Export CBOM (CycloneDX)", hint: "Action", icon: I.dl, run: () => { location.href = S.base + "/cbom"; } },
   { label: "Download audit log CSV", hint: "Action", icon: I.dl, run: () => { location.href = S.base + "/audit/logs/export.csv"; } },
-];
+].filter(c => !c.to || navShown(META[c.to]));
+/* What a typed query means, before it is matched against view names: a domain opens its public
+   grade, an algorithm its reference page, a CVE the NVD record, a hex string the commit check. */
+const CMD_ALGOS = { "ml-kem": "ml-kem", kyber: "ml-kem", "ml-dsa": "ml-dsa", dilithium: "ml-dsa", "slh-dsa": "slh-dsa",
+  sphincs: "slh-dsa", falcon: "fn-dsa", "fn-dsa": "fn-dsa", hqc: "hqc", x25519mlkem768: "x25519mlkem768", x25519: "x25519",
+  rsa: "rsa-2048", "rsa-2048": "rsa-2048", "rsa-3072": "rsa-3072", "rsa-4096": "rsa-4096", ecdsa: "ecdsa-p256", "p-256": "ecdsa-p256",
+  secp256r1: "ecdsa-p256", "p-384": "ecdsa-p384", ed25519: "ed25519", ecdh: "ecdh-p256", ecdhe: "ecdh-p256", aes: "aes-128",
+  "aes-128": "aes-128", "aes-256": "aes-256", "sha-256": "sha-256", sha256: "sha-256", lms: "lms", xmss: "xmss" };
+function recognizeCmd(raw) {
+  const q = String(raw || "").trim().toLowerCase();
+  if (!q) return [];
+  const out = [];
+  const algo = CMD_ALGOS[q.replace(/\s+/g, "-")];
+  if (algo) out.push({ label: `${raw.trim()}: algorithm reference`, hint: "Reference", icon: I.book || I.search, run: () => { location.href = "/algorithms/" + algo; } });
+  if (/^cve-\d{4}-\d{4,}$/.test(q)) out.push({ label: `${q.toUpperCase()} in the NVD`, hint: "Opens nvd.nist.gov", icon: I.link || I.search, run: () => window.open("https://nvd.nist.gov/vuln/detail/" + q.toUpperCase(), "_blank", "noopener") });
+  const command = /^(scan|rescan)\s+/.test(q);
+  const host = q.replace(/^(scan|rescan)\s+/, "").replace(/^[a-z][a-z0-9+.-]*:\/\//, "").split(/[/?#]/)[0].replace(/:\d+$/, "").replace(/\.$/, "");
+  if (!algo && /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(host)) {
+    const grade = { label: `Grade ${host}`, hint: "Public grade, decrypt year and fix", icon: I.shield, run: () => { location.href = "/" + host; } };
+    const scan = { label: `Scan ${host} in this workspace`, hint: "Starts now; the result opens when it lands", icon: I.play, run: async () => {
+      const r = await safe("/scans", { method: "POST", body: { targets: [host] } });
+      if (r.ok && r.data?.id) location.href = "/estate/scan/" + encodeURIComponent(r.data.id);
+      else err(r.err || "The scan did not start");
+    } };
+    if (command) out.push(scan, grade); else out.push(grade, scan);
+  }
+  if (/^[0-9a-f]{7,40}$/.test(q) && /\d/.test(q)) out.push({ label: `Is commit ${q.slice(0, 12)} running here?`, hint: "Trust", icon: I.lock, run: () => { location.href = "/trust?commit=" + q; } });
+  return out;
+}
 function openCmd() {
   const items = CMDS();
   let sel = 0, view = items;
   const close = overlay(`<div class="scrim"><div class="cmd" role="dialog" aria-modal="true" aria-label="Command palette">
-    <div class="cmdIn">${I.search}<input id="cmdQ" placeholder="Search views, actions, exports…" autocomplete="off" spellcheck="false" aria-label="Command search"></div>
+    <div class="cmdIn">${I.search}<input id="cmdQ" placeholder="A view, an action, a domain, an algorithm, a CVE…" autocomplete="off" spellcheck="false" aria-label="Command search"></div>
     <div class="cmdList" id="cmdL" role="listbox"></div>
     <div class="cmdFoot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> navigate</span><span><kbd>&crarr;</kbd> open</span><span><kbd>esc</kbd> close</span></div>
   </div></div>`);
@@ -3204,7 +3558,7 @@ function openCmd() {
   const q = $("#cmdQ");
   q.oninput = () => {
     const s = q.value.trim().toLowerCase();
-    view = s ? items.filter(c => (c.label + " " + c.hint).toLowerCase().includes(s)) : items;
+    view = s ? recognizeCmd(q.value).concat(items.filter(c => (c.label + " " + c.hint).toLowerCase().includes(s))) : items;
     sel = 0; paint();
   };
   q.onkeydown = (e) => {
@@ -3336,7 +3690,8 @@ function openIdentityMenu() {
       ])}
     </div>`,
     `${S.token || S.key ? `<button class="btn danger" data-act="logout" type="button">Sign out</button>` : ""}
-     ${cfg.mode === "jwt" ? `<button class="btn ghost" data-act="changePw" type="button">Change password…</button>` : ""}
+     ${cfg.mode === "jwt" && cfg.passkeys_enabled && S.token ? `<button class="btn ghost" data-act="passkeys" type="button">Sign-in &amp; recovery…</button>` : ""}
+     ${cfg.mode === "jwt" && !cfg.passkeys_only ? `<button class="btn ghost" data-act="changePw" type="button">Change password…</button>` : ""}
      <span style="flex:1"></span>
      <button class="btn" data-close type="button">Close</button>
      <button class="btn pri" data-act="openLogin" type="button">${S.token ? "Switch account" : "Sign in"}</button>`);
@@ -3362,7 +3717,9 @@ async function loadOrgs() {
 
 /* ---------------------------------------------------------------- boot */
 function setConsoleNav(open, restoreFocus = true) {
-  const app = $("#app"), mobile = matchMedia("(max-width:1024px)").matches;
+  // The navigation is a drawer at every width now (no permanent sidebar), so it always behaves the
+  // way it used to on a phone: open over the page, focus trapped, Escape closes.
+  const app = $("#app"), mobile = true;
   const wasOpen = app.classList.contains("navOpen");
   app.classList.toggle("navOpen", Boolean(open && mobile));
   $("#navBackdrop").hidden = !(open && mobile);
@@ -3372,7 +3729,46 @@ function setConsoleNav(open, restoreFocus = true) {
   if (open && mobile) $("#navClose").focus();
   else if (wasOpen && restoreFocus) $("#navToggle").focus();
 }
+/* Cloudflare in front of the hosted service answers /cdn-cgi/trace on this origin with kex=, the key
+   exchange this browser negotiated. Elsewhere the path does not exist and the pill stays hidden. */
+function connectionPill() {
+  fetch("/cdn-cgi/trace", { cache: "no-store", credentials: "omit" })
+    .then(r => (r.ok && (r.headers.get("content-type") || "").startsWith("text/plain")) ? r.text() : Promise.reject())
+    .then(t => {
+      const kex = (t.match(/^kex=(.+)$/m) || [])[1];
+      if (!kex) return;
+      const pq = /mlkem|kyber/i.test(kex);
+      $("#cDot").className = "dot " + (pq ? "ok" : "warn");
+      $("#cTxt").textContent = (pq ? "PQ link " : "Classical link ") + kex.trim();
+      $("#connPill").title = pq ? "Your connection to Morrow uses a post-quantum key exchange." : "Your connection to Morrow uses a classical key exchange: a recording of it could be read by a future quantum computer.";
+      $("#connPill").hidden = false;
+    }).catch(() => {});
+}
+/* How technical: plain hides the fine print, standard hides raw JSON, expert shows everything.
+   Shared with the instrument at / (localStorage morrow_depth, ?depth= in the address). */
+function depthDial() {
+  const depths = ["plain", "standard", "expert"];
+  const fromUrl = new URLSearchParams(location.search).get("depth");
+  let depth = depths.includes(fromUrl) ? fromUrl : LS.get("morrow_depth", "standard");
+  if (!depths.includes(depth)) depth = "standard";
+  const box = $("#depthDial");
+  const paint = () => {
+    document.documentElement.dataset.depth = depth;
+    box.innerHTML = depths.map(d => `<button type="button" data-d="${d}" aria-pressed="${d === depth}">${d}</button>`).join("");
+  };
+  box.onclick = (e) => {
+    const b = e.target.closest("button[data-d]"); if (!b) return;
+    depth = b.dataset.d; LS.set("morrow_depth", depth);
+    const u = new URL(location.href);
+    if (depth === "standard") u.searchParams.delete("depth"); else u.searchParams.set("depth", depth);
+    history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+    paint();
+  };
+  paint();
+}
 function boot() {
+  depthDial();
+  connectionPill();
   applyTheme();
   paintNav();
   verifyOperator();
@@ -3382,8 +3778,7 @@ function boot() {
   $("#refreshBtn").onclick = retry;
   $("#navToggle").onclick = () => {
     const a = $("#app");
-    if (matchMedia("(max-width:1024px)").matches) setConsoleNav(!a.classList.contains("navOpen"));
-    else { a.classList.toggle("collapsed"); setConsoleNav(false); }
+    setConsoleNav(!a.classList.contains("navOpen"));
   };
   $("#navClose").onclick = () => setConsoleNav(false);
   $("#navBackdrop").onclick = () => setConsoleNav(false);
@@ -3419,6 +3814,7 @@ function boot() {
     if (SUPPORT.active && !(await supportBoot())) return;   // vendor support view: exchange the launch code first
     await loadAuth();
     paintIdentity();
+    await handleSoqlabReturn();   // back from id.soqlab.com (only when this tab started a round trip)
     try {   // a one-time message handed over by another page (e.g. /invite after accepting)
       const flash = JSON.parse(sessionStorage.getItem("pq_flash") || "null");
       sessionStorage.removeItem("pq_flash");
@@ -3436,8 +3832,10 @@ function boot() {
         return;                       // nothing to render behind the gate
       }
     }
+    if (!location.hash.slice(1)) { location.replace("/" + location.search); return; }
     await Promise.all([health(), loadOrgs(), loadNotices()]);
-    go(location.hash.slice(1) || "overview", { push: false });
+    go(location.hash.slice(1), { push: false });
+    await maybeOfferSoqlab();
   })();
   setInterval(() => { health(); loadNotices(); }, 60000);
 }
@@ -3449,11 +3847,12 @@ function boot() {
    VIEW: OVERVIEW — executive posture
    ========================================================================== */
 VIEWS.overview = async (host) => {
-  const [exec, qday, weather, kpis, obs, agility, velocity, hndl, board, assets, repos, rem, fix, scans, canaries, gate, mobileStats, zkProofs, reg, compliance] = await all([
+  const [exec, qday, weather, kpis, obs, agility, velocity, hndl, board, assets, repos, rem, fix, scans, canaries, gate, mobileStats, zkProofs, reg, compliance, threat] = await all([
     "/executive-dashboard", "/qday/countdown", "/board-risk/weather", "/telemetry/kpis",
     "/observatory/dashboard", "/crypto-agility", "/migration-velocity", "/hndl/dashboard", "/board-risk",
     "/assets", "/repositories", "/remediations", "/fix-next", "/scans?limit=12",
     "/hndl-canaries", "/cicd-gate/scans", "/mobile-iot/stats", "/zk-compliance/proofs", "/regulatory/frameworks", "/compliance-mapping",
+    "/api/public/threat",
   ]);
   const readiness = S.platKey ? await safe("/platform/readiness") : { ok: false, data: null };
   const E = exec.ok ? exec.data : {};
@@ -3477,7 +3876,7 @@ VIEWS.overview = async (host) => {
   const ZK = zkProofs.ok ? rows(zkProofs.data, "proofs") : [];
   const RG = reg.ok ? rows(reg.data, "frameworks") : [];
   const CM = compliance.ok ? rows(compliance.data, "mappings", "controls") : [];
-  const missionCtx = { E, Q, W, K, O, A, V, HN, B, assets: AS, repos: RP, rems: RM, fixes: FX, scans: SC, readiness: RD, canaries: CN, cicdScans: CI, mobileStats: MS, zkProofs: ZK, regulatory: RG, compliance: CM };
+  const missionCtx = { TB: threat.ok ? threat.data : null, E, Q, W, K, O, A, V, HN, B, assets: AS, repos: RP, rems: RM, fixes: FX, scans: SC, readiness: RD, canaries: CN, cicdScans: CI, mobileStats: MS, zkProofs: ZK, regulatory: RG, compliance: CM };
   S.lastMissionContext = missionCtx;
   missionCtx.sources = { assets: assets.ok, remediations: rem.ok, cicd: gate.ok };
 
@@ -3485,14 +3884,33 @@ VIEWS.overview = async (host) => {
   const med = Q?.estimates?.median, secs = Q?.countdown_seconds?.median;
   const days = Number.isFinite(secs) ? Math.floor(secs / 86400) : null;
   const snapshot = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  /* The opening line is a reading, not a slogan: what the evidence says now, and the one thing to
+     do next. An empty inventory says so instead of reporting clear skies over nothing. */
+  const nothingYet = assets.ok && !AS.length && !SC.length;
+  const nextFix = FX[0];
+  const reading = nothingYet ? "Nothing measured yet"
+    : W ? weatherHeadline(W) : "Risk reading unavailable";
+  const nextLine = nothingYet ? "Scan a host you run to get the first reading: TLS version, key exchange and certificate, with what to change."
+    : nextFix ? `Next fix: ${nextFix.asset_key || nextFix.host || nextFix.repository || "top of the queue"}${nextFix.priority_score != null ? ` (priority ${NUM(nextFix.priority_score)})` : ""}`
+    : `${NUM(AS.length)} assets in inventory, ${NUM(SC.length)} recent scans.`;
+  /* Make it safe is the first thing on the console: a domain, then its record at /r/<domain>, whose
+     primary action is Make it safe (the fix for its own stack, a watched re-check, a signed proof). Pre-filled with the host
+     at the top of the fix queue when that is a plain hostname. */
+  const queued = safeDomain(String(nextFix?.host || nextFix?.asset_key || "").split(":")[0]);
   const hero = `<section class="consoleHero">
-    <div class="overviewEyebrow"><span>Intelligence / Overview</span><span>Overview snapshot · ${H(snapshot)}</span></div>
-    <div class="overviewHeading"><h2>Your security.<br>In perspective.</h2>
-      <p>${H(W ? weatherHeadline(W) : "Connect your evidence. Understand your exposure. Decide what comes next.")}</p>
+    <div class="overviewEyebrow"><span>Overview</span><span>Read at ${H(snapshot)}</span></div>
+    <form class="safeForm" id="safeForm" novalidate>
+      <label for="safeQ">Make a domain quantum-safe</label>
+      <div class="safeRow"><input class="inp mono" id="safeQ" type="text" inputmode="url" autocomplete="url" autocapitalize="none"
+        spellcheck="false" placeholder="your-domain.com" value="${H(queued || "")}" aria-describedby="safeNote">
+        <button class="btn pri" type="submit">${I.shield}Make it safe</button></div>
+      <span class="safeNote" id="safeNote" aria-live="polite">The exact change for what serves it, a re-check once it is live, and a signed proof.</span>
+    </form>
+    <div class="overviewHeading"><h2>${H(reading)}</h2>
+      <p>${H(nextLine)}</p>
       <div class="overviewActions">
-        ${actBtn("Start a TLS scan", "nav", { cls: "btn pri", icon: I.radar, data: { to: "scans" } })}
-        ${actBtn("Open Quantum Airlock", "nav", { cls: "btn", icon: I.lock, data: { to: "airlock" } })}
-        <span>Discover. Prioritize. Act with evidence.</span>
+        ${actBtn("Start a TLS scan", "nav", { cls: "btn", icon: I.radar, data: { to: "scans" } })}
+        ${S.enterprise ? actBtn("Open Quantum Airlock", "nav", { cls: "btn", icon: I.lock, data: { to: "airlock" } }) : ""}
       </div>
     </div>
   </section>`;
@@ -3582,11 +4000,7 @@ VIEWS.overview = async (host) => {
   /* --- subsystem runway: long-form rows instead of small square tiles --- */
   const tiles = exec.ok ? subsystemRunway(E, O) : errBox(exec.err, "/executive-dashboard");
 
-  // The estate panel replays the latest completed scan against the inventory.
-  const latestScanRow = SC.find(s => /complete/i.test(String(s.status || "")));
-  const latestScan = latestScanRow ? await safe(`/scans/${encodeURIComponent(latestScanRow.id)}/results`) : null;
-  host.innerHTML = advis + hero + kpiRow
-    + opsPanel("scanLive", scanLiveData(latestScanRow, latestScan?.ok ? latestScan.data.results : [], AS), "live · latest scan")
+  host.innerHTML = advis + hero + kpiRow + whyItMatters(missionCtx)
     + sec("Your risk landscape", `<div class="warRoom" id="missionLive">${missionRiskMapCard(AS, RP, RM, FX, SC)}${evidenceTelemetryCard(missionCtx)}</div>`,
       `<span class="liveMeta" id="missionFreshness">Risk panels refresh every ${MISSION_LIVE_MS / 1000}s</span>`)
     + sec("Move the work forward", `<div class="warRoom">${nextBestActionsCard(FX, RM, RD)}${evidenceTimelineCard(SC, RM, RD)}</div>`)
@@ -3598,6 +4012,19 @@ VIEWS.overview = async (host) => {
     </div></details>`
     + `<details class="workspaceFold"><summary><span>Platform capabilities</span><small>Collectors, gateways, pipelines, and evidence</small></summary><div class="foldContent">${strategicCapabilityPanel(missionCtx)}</div></details>`
     + `<details class="workspaceFold"><summary><span>Operating runway</span><small>Regulation, monitoring, and maturity</small></summary><div class="foldContent">${tiles}</div></details>`;
+
+  $("#safeForm", host)?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const field = $("#safeQ", host), note = $("#safeNote", host);
+    const d = safeDomain(field.value);
+    if (!d) {
+      note.dataset.tone = "bad";
+      note.textContent = field.value.trim() ? "That isn't a domain. Type one like example.com." : "Type a domain first, like example.com.";
+      field.focus();
+      return;
+    }
+    location.href = "/r/" + d;
+  });
 
   /* Live mission control.
 
@@ -3754,6 +4181,63 @@ async function startMissionLive(seed) {
   };
   S.livePoll = setInterval(tick, MISSION_LIVE_MS);
 }
+/** A hostname from what someone typed or pasted (a URL, a host:port), or "" when it is not one. */
+function safeDomain(raw) {
+  const host = String(raw || "").trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .split(/[/?#]/)[0].replace(/:\d+$/, "").replace(/\.$/, "").replace(/^\*\./, "");
+  return /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(host) ? host : "";
+}
+/* Why it matters: the four Quantum Risk views folded into one panel. Each line is one reading from
+   data Overview already loaded, and a button to the view that explains it. A reading that is not
+   there says so; nothing is filled in. */
+function whyItMatters({ TB, HN, canaries }) {
+  // The quantum year is the threat board's (services/threat_board.py): the cited expert survey the
+  // risk sentence and the harvest clock use too, not a model of this console's own.
+  const est = TB?.estimate;
+  const modeled = HN && Number(HN.measured_asset_count ?? HN.asset_count) > 0;
+  const lines = [
+    ["hndl", I.hourglass, "Recorded today, readable later",
+      modeled ? `${USD(HN.total_exposure_usd)} of modelled exposure across ${NUM(HN.asset_count)} assets. A model, not a measurement.`
+        : "Nothing modelled yet. Scan a host you run to see what someone could record from it now.", "Exposure"],
+    ["qday", I.clock, "When it could be read",
+      est ? `${TB.headline.sentence} Recorded traffic is dated from about ${est.low}. An estimate, with its sources.`
+        : "The threat board could not be read just now.", "Evidence"],
+    ["graph", I.network, "What breaks together",
+      "If one certificate authority or key falls, see everything that depends on it.", "Blast radius"],
+    ["canaries", I.bird, "Knowing if it is opened",
+      canaries.length ? `${NUM(canaries.length)} canary token${canaries.length === 1 ? "" : "s"} in place.`
+        : "No canary tokens yet. A canary tells you if recorded data is ever opened.", "Canaries"],
+  ];
+  return sec("Why it matters", `<div class="whyPanel">${lines.map(([id, icon, title, body, label]) =>
+    `<div class="whyRow">${icon}<div class="grow"><b>${H(title)}</b><span>${H(body)}</span></div>
+      ${actBtn(label, "nav", { cls: "btn xs", data: { to: id } })}</div>`).join("")}</div>`, boardSlideBtns());
+}
+/* Board slide in one click (services/board_slide.py): one 16:9 slide for a board pack with the risk
+   sentence, the deadline, the trend and the next actions, every figure with its source and date.
+   PowerPoint (editable text) or PDF. The kind of data picked for the risk sentence goes with it.
+   A support view cannot download exports, so it shows no button. */
+const boardSlideBtns = () => SUPPORT.active ? "" : `<span class="row tight boardSlide">
+  <button class="btn xs" type="button" data-act="boardSlide" data-fmt="pptx" aria-label="Download the board slide as PowerPoint">${I.dl}Board slide</button>
+  <button class="btn xs ghost" type="button" data-act="boardSlide" data-fmt="pdf" aria-label="Download the board slide as PDF">PDF</button></span>`;
+ACTIONS.boardSlide = async (b) => {
+  const fmt = b?.dataset?.fmt === "pdf" ? "pdf" : "pptx";
+  const q = [["data", LS.get("morrow_data", "")], ["jur", LS.get("morrow_jur", "")]]
+    .filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  const path = `/board-slide/export.${fmt}${q ? `?${q}` : ""}`;
+  let res = await rawFetch(path, { method: "GET", timeout: 60000 });
+  if (res.status === 401 && !SUPPORT.active && await refreshAccess()) res = await rawFetch(path, { method: "GET", timeout: 60000 });
+  if (!res.ok) {
+    const d = await res.json().catch(() => null);
+    throw new Error(`${res.status} · ${d?.detail || "Morrow could not make the board slide just now."}`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || `board-slide.${fmt}`;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  ok(`Board slide saved as ${name}`);
+};
 const heroStat = (label, value, sub) =>
   `<div class="heroStat"><small>${H(label)}</small><b>${H(String(value))}</b>
    <div style="font-size:11px;color:var(--ink3);margin-top:2px">${H(sub)}</div></div>`;
@@ -3803,10 +4287,10 @@ function subsystemRunway(E, O) {
 function weatherHeadline(w) {
   const st = String(w.state || "").toLowerCase();
   const crit = w.summary?.critical_signals_total ?? 0, high = w.summary?.high_signals_total ?? 0;
-  if (crit) return `${crit} critical cryptographic risk front${crit > 1 ? "s" : ""} require board attention`;
-  if (high) return `${high} elevated risk signal${high > 1 ? "s" : ""} developing across the estate`;
-  if (st === "clear") return "Skies clear — no board-level cryptographic risk signals active";
-  return `Risk weather: ${TITLE(st)}`;
+  if (crit) return `${crit} critical risk signal${crit > 1 ? "s" : ""} open`;
+  if (high) return `${high} high risk signal${high > 1 ? "s" : ""} open`;
+  if (st === "clear") return "No board-level risk signals open";
+  return `Risk state: ${TITLE(st)}`;
 }
 function hndlMini(hndl) {
   return bind(hndl, (h) => {
@@ -3908,19 +4392,20 @@ function missionPulsePanel(ctx) {
     /* $0 across zero modelled assets is not a finding; it reads as one. */
     ["Modeled exposure", (ctx.HN && Number(ctx.HN.measured_asset_count ?? ctx.HN.asset_count) > 0) ? USD(ctx.HN.total_exposure_usd) : "—",
       !ctx.HN ? "Exposure model unavailable"
-        : Number(ctx.HN.measured_asset_count ?? ctx.HN.asset_count) > 0 ? `${NUM(ctx.HN.asset_count)} HNDL-modeled assets`
-        : "Not enough data yet — run a scan"],
+        : Number(ctx.HN.measured_asset_count ?? ctx.HN.asset_count) > 0 ? `Model, not a measurement: ${NUM(ctx.HN.asset_count)} assets, each: a fixed yearly data value for its port's service × criticality × years already recordable (at most 5) × a planning probability that its algorithm is broken. Inputs per asset: HNDL Exposure.`
+        : "Not enough data yet — run a scan", "modelled"],
     /* Reads "—" and "Not enough data yet" on an empty workspace: an unscored
        estate must never appear on the Overview as a percentage. */
     ["Crypto-agility",
       (ctx.A && ctx.A.cryptoflex_score != null) ? PCT(ctx.A.cryptoflex_score, 0) : "—",
       !ctx.A ? "Agility model unavailable"
         : ctx.A.cryptoflex_score == null ? "Not enough data yet — run a scan"
-        : (ctx.A.classification || "measured agility score")],
+        : `${ctx.A.classification || "agility score"}: a weighted score over scanned evidence (TLS versions, provider, key types); dimensions and weights in the CryptoFlex card.`, "modelled"],
     ["Pipeline checks", source.cicd ? (ci.length ? `${NUM(passing)}/${NUM(ci.length)}` : "No runs") : "—", source.cicd ? (ci.length ? "recorded checks passing" : "No pipeline scans recorded") : "Pipeline source unavailable"],
   ];
-  return `<div class="metricRiver overviewMetrics">${metrics.map(([label, value, detail]) =>
-    `<div class="metricRow"><small>${H(label)}</small><b>${H(String(value))}</b><p>${H(detail)}</p></div>`).join("")}</div>`;
+  // Modelled figures (money, scores) show only at expert depth, with their basis beside them.
+  return `<div class="metricRiver overviewMetrics">${metrics.map(([label, value, detail, kind]) =>
+    `<div class="metricRow${kind ? " " + kind : ""}"><small>${H(label)}</small><b>${H(String(value))}</b><p>${H(detail)}</p></div>`).join("")}</div>`;
 }
 function strategicCapabilityPanel(ctx) {
   const canaryHits = (ctx.canaries || []).filter(x => x.hit_count || x.triggered).length;
@@ -4174,7 +4659,7 @@ function missionRiskMapCard(assets, repos, rems, fixes, scans) {
     // Motion that encodes data is only useful if the reader knows it does, so the
     // rule is stated rather than left to be inferred from watching.
     { icon: I.map, sub: `${NUM(nodes.length)} nodes and ${NUM(edges.length)} links from scans, assets, repos and fixes `
-      + `- the riskiest links move, faster the higher the score; refreshes every ${MISSION_LIVE_MS / 1000}s` });
+      + `- links in the accent colour carry the highest risk scores; the map is redrawn from new data every ${MISSION_LIVE_MS / 1000}s` });
 }
 function evidenceTimelineCard(scans, rems, readiness) {
   const events = [];
@@ -4883,41 +5368,11 @@ function scanLiveData(scanRow, results, assets) {
     score: scanRow?.summary?.quantum_risk_score ?? null, level: scanRow?.summary?.quantum_risk_level || "",
   };
 }
-function blastLiveData(graph) {
-  const nodes = rows(graph || {}, "nodes").map(n => ({
-    id: n.id, label: lgLabel(n), type: n.type || "node", risk: lgRisk(n), usd: Number(n.exposure_usd) || 0,
-    key: n.key_type ? `${n.key_type}${Number(n.key_bits) ? ` ${n.key_bits}` : ""}` : "",
-  }));
-  const edges = (graph?.edges || []).map(e => ({ from: e.source ?? e.from, to: e.target ?? e.to }));
-  return { nodes, edges, exposure: nodes.reduce((s, n) => s + n.usd, 0) };
-}
-function hndlLiveData(dash) {
-  return {
-    qday: dash?.q_day_year ?? null,
-    assets: (dash?.priority_queue || []).map(r => ({
-      name: r.asset_key || `${r.host}:${r.port}`, usd: Number(r.exposure_usd) || 0, p: Number(r.p_broken) || 0,
-      cls: hndlClass(r.algo_class), pq: /pq/i.test(String(r.algo_class || "")),
-    })),
-  };
-}
-function pipelineLiveData(remediations, tasks, fixes) {
-  const stageOf = s => /verified|closed|done|complete|resolved/i.test(s) ? "done"
-    : /merged/i.test(s) ? "merged"
-    : /progress|review|pending|proposed|pr[_ ]?open|approved|in_pr/i.test(s) ? "progress" : "open";
-  const items = [
-    ...(tasks || []).map(x => ({ kind: "task", name: x.asset_key || x.repository_name || `task #${x.id}`, status: String(x.status || "open").replace(/_/g, " "), stage: stageOf(String(x.status || "")) })),
-    ...(remediations || []).map(x => ({ kind: "fix", name: x.asset_key || x.repository || `remediation #${x.id}`, status: String(x.status || "open").replace(/_/g, " "), stage: stageOf(String(x.status || "")) })),
-  ];
-  const next = (fixes || [])[0];
-  return { items, next: next ? { name: next.asset_key || next.host || "—", priority: next.priority_score ?? null } : null };
-}
-
-/** A live operational panel (ops-motion.js): a graph beside a log that plays in
- *  step with it. Everything in it is illustrative unless `data` carries real
- *  input, and `tag` says which the reader is looking at. */
-function opsPanel(scene, data, tag) {
-  const attr = s => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  return `<div class="opsPanel viewOps" data-ops="${attr(scene)}"${data ? ` data-ops-data="${attr(JSON.stringify(data))}"` : ""}${tag ? ` data-ops-tag="${attr(tag)}"` : ""}></div>`;
+/** The animated operational panel (ops-motion.js) was decoration: a scene that
+ *  replayed data the page already lists. It is gone; the TLS Scanner view still
+ *  calls this, so it renders nothing until that call is removed. */
+function opsPanel() {
+  return "";
 }
 const emptyCard = (title, msg, icon) => `<section class="card"><div class="cardBody">${emptyBox(msg, icon, title)}</div></section>`;
 const SCAN_OUTPUTS = [
@@ -5025,6 +5480,7 @@ function renderLiveResults(results) {
     <span class="bx">The scan ran, but the scan row could not be written. Downstream views (CBOM, HNDL, remediation) will not see these.</span></div></div>`
     + scanResultBlocks({ status: "completed", results, progress: { done: results.length, total: results.length, percent: 100 }, summary: {} }, null, null);
   wire(pane);
+  paintRisk(pane);
 }
 function pollScan(id) {
   if (S.poll) clearInterval(S.poll);
@@ -5062,6 +5518,69 @@ async function renderScanPane(id) {
   S.scan.results = res.data.results || [];
   pane.innerHTML = scanResultBlocks(res.data, diff, id);
   wire(pane);
+  paintRisk(pane);
+}
+/* Your quantum risk in one sentence (services/risk_sentence.py, GET /api/public/risk-sentence): the
+   harvest clock, the Shelf-Life kind of data and the fixable findings, the same words as the public
+   check. The kind of data is assumed until it is picked here; the pick is kept on this device. */
+function riskQ(list) {
+  const at = list.filter(r => r.decrypt_window?.status === "at_risk");
+  const safe = list.filter(r => r.decrypt_window?.status === "protected");
+  const r = at[0] || (safe.length === list.length ? safe[0] : list[0]);
+  if (!r) return null;
+  return {
+    host: String(rTarget(r) || "").replace(/:443$/, ""),
+    state: at.length ? "at_risk" : safe.length && safe.length === list.length ? "safe" : "unknown",
+    fixable: (r.findings || []).filter(f => f.remediation || f.recommendation).length,
+    observed: (r.decrypt_window?.notes || []).some(n => /could not be seen/.test(n)) ? "0" : "1",
+    others: Math.max(0, (at.length || list.length) - 1),
+  };
+}
+function riskTop(list) {
+  const q = riskQ(list);
+  if (!q) return "";
+  return `<section class="riskTop" data-risk="${H(JSON.stringify(q))}" aria-label="Your quantum risk">
+    <p class="riskSay" aria-live="polite">Working out what this means for your data…</p><div class="riskAs"></div></section>`;
+}
+async function paintRisk(root) {
+  const box = root?.querySelector(".riskTop");
+  if (!box) return;
+  let q;
+  try { q = JSON.parse(box.dataset.risk || "{}"); } catch { return; }
+  q.data = LS.get("morrow_data", "") || ""; q.jur = LS.get("morrow_jur", "") || "";
+  let built = false;
+  const say = box.querySelector(".riskSay"), as = box.querySelector(".riskAs");
+  const draw = async () => {
+    const qs = Object.entries(q).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+    let r;
+    try { r = await api(`/api/public/risk-sentence?${qs}`); }
+    catch (e) { say.textContent = `Morrow could not put this into one sentence just now: ${e.message}`; return; }
+    if (!document.body.contains(box)) return;
+    say.textContent = r.sentence;
+    const d = r.data, c = r.choices || {}, est = r.estimate || {};
+    const why = `${H(r.assumption)} The quantum year is an estimate from the <a href="${H(est.source_url || "")}" target="_blank" rel="noopener">Global Risk Institute expert survey</a>, not a date.`;
+    if (!d || !(c.categories || []).length) { as.innerHTML = `<p class="riskWhy">${why}</p>`; return; }
+    if (!built) {
+      const id = `rk${Math.random().toString(36).slice(2, 8)}`;
+      as.innerHTML = `<div class="riskPick"><label for="${id}" class="riskLbl"></label>
+        <select id="${id}" class="riskData">${c.categories.map(k => `<option value="${H(k.short)}">${H(k.label)}</option>`).join("")}</select>
+        <select class="riskJur" aria-label="Whose law">${c.jurisdictions.map(j => `<option value="${H(j.code)}">${H(j.short)}</option>`).join("")}</select></div>
+        <p class="riskWhy"></p>`;
+      built = true;
+      const pick = () => {
+        q.data = as.querySelector(".riskData").value; q.jur = as.querySelector(".riskJur").value;
+        LS.set("morrow_data", q.data); LS.set("morrow_jur", q.jur);
+        draw();
+      };
+      as.querySelector(".riskData").addEventListener("change", pick);
+      as.querySelector(".riskJur").addEventListener("change", pick);
+    }
+    as.querySelector(".riskLbl").textContent = d.assumed ? "Assumed kind of data (change it)" : "Kind of data";
+    as.querySelector(".riskData").value = d.short;
+    if (c.jurisdictions.some(j => j.code === d.requested_jurisdiction)) as.querySelector(".riskJur").value = d.requested_jurisdiction;
+    as.querySelector(".riskWhy").innerHTML = why;
+  };
+  draw();
 }
 /** Build the whole result panel. Works with or without a persisted scan id. */
 function scanResultBlocks(d, diff, id) {
@@ -5076,7 +5595,7 @@ function scanResultBlocks(d, diff, id) {
   const expiring = list.filter(r => r.days_until_expiry != null && r.days_until_expiry < 30).length;
   const hasId = !!id;
 
-  return `
+  return `${riskTop(list)}
     <div class="g g4">
       ${kpi("Assets scanned", NUM(list.length), { icon: I.server, tone: "var(--brand)",
         sub: `${NUM(findings.length)} finding${findings.length === 1 ? "" : "s"} raised` })}
@@ -5109,8 +5628,9 @@ function scanResultBlocks(d, diff, id) {
         { h: "Quantum", f: r => `${pill(r.quantum_risk_level || r.pq_relevance || "unknown")}${
             r.quantum_risk_score != null ? `<span class="sub mono">score ${NUM(r.quantum_risk_score)}</span>` : ""}` },
         { h: "HNDL", f: r => r.harvest_now_decrypt_later_risk ? pill(r.harvest_now_decrypt_later_risk) : "—" },
+        { h: "Readable from", f: r => decryptCell(r.decrypt_window) },
         { h: "Safe?", f: r => /not_quantum_proof|not_safe/i.test(String(r.quantum_safe_claim || ""))
-            ? `<span class="pill bad">Not PQ-safe</span>`
+            ? `<span class="pill bad">Not PQ-safe</span>${/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(String(r.host || r.hostname || "")) ? ` <a class="sub" href="/${encodeURIComponent(String(r.host || r.hostname).toLowerCase())}#make-safe">Make it safe</a>` : ""}`
             : r.quantum_safe_claim ? `<span class="pill ok">${H(TITLE(r.quantum_safe_claim))}</span>` : "—" },
         { h: "", w: "1%", f: r => actBtn("Detail", "scanDetail", { cls: "btn xs ghost", data: { k: rTarget(r) } }) },
       ], list, { max: "560px" }) : emptyBox("This scan returned no results.", I.radar), { flush: true, lift: false })}
@@ -5243,6 +5763,21 @@ ACTIONS.plan = async (b) => {
   ], items) : `<pre class="out">${H(typeof r.data === "string" ? r.data : JSON.stringify(r.data, null, 2))}</pre>`;
   wire(box);
 };
+/* services/decrypt_window.for_scan_result: the year traffic recorded today could be read back. */
+function decryptCell(w) {
+  if (!w || w.status === "unknown") return "—";
+  if (w.status === "protected") return `<span class="pill ok">not by a quantum computer</span>`;
+  return `<span class="pill warn mono">${H(w.readable_from)}–${H(w.readable_by)}</span>`;
+}
+function decryptDetail(w) {
+  if (!w) return "";
+  const src = w.source_url ? ` <a href="${H(w.source_url)}" target="_blank" rel="noopener">source</a>` : "";
+  const now = new Date().getUTCFullYear();
+  const life = w.status === "at_risk" && w.readable_from
+    ? `<div style="font-size:11.5px;color:var(--ink2);margin-top:4px">Anything sent to this endpoint that must stay secret past ${H(w.readable_from)} (${H(w.readable_from - now)} years from now) is already exposed to recording.</div>` : "";
+  const notes = (w.notes || []).map(n => `<div style="font-size:11.5px;color:var(--ink3);margin-top:4px">${H(n)}</div>`).join("");
+  return `${decryptCell(w)}<div style="font-size:11.5px;margin-top:4px">${H(w.basis || "")}${src}</div>${life}${notes}`;
+}
 ACTIONS.scanDetail = (b) => {
   const key = b.dataset.k;
   const r = (S.scan.results || []).find(x => rTarget(x) === key);
@@ -5301,6 +5836,7 @@ ACTIONS.scanDetail = (b) => {
       ["Post-quantum relevance", rawPill(r.pq_relevance)],
       ["Quantum risk", `${rawPill(r.quantum_risk_level)} ${r.quantum_risk_score != null ? `<span class="pill mono">${NUM(r.quantum_risk_score)}/100</span>` : ""}`],
       ["HNDL risk", rawPill(r.harvest_now_decrypt_later_risk)],
+      ["Recorded traffic readable from", decryptDetail(r.decrypt_window)],
       ["Readiness level", rawPill(r.quantum_readiness_level)],
       ["Migration status", rawPill(r.pq_migration_status)],
       ["Crypto agility", r.crypto_agility_score != null ? `<span class="mono">${NUM(r.crypto_agility_score)}/100</span>` : ""],
@@ -5324,8 +5860,8 @@ ACTIONS.scanDetail = (b) => {
    VIEW: ASSETS — inventory, tags, collections, repositories
    ========================================================================== */
 VIEWS.assets = async (host) => {
-  const [assets, tags, colls, repos, baselines, gov, chain, passive] = await all([
-    "/assets", "/tags", "/collections", "/repositories", "/baselines", "/governance/certificates", "/blast-radius/graph",
+  const [assets, tags, colls, repos, baselines, gov, passive] = await all([
+    "/assets", "/tags", "/collections", "/repositories", "/baselines", "/governance/certificates",
     "/v1/runtime/passive/endpoints",
   ]);
   const A = assets.ok ? rows(assets.data) : [];
@@ -5346,7 +5882,6 @@ VIEWS.assets = async (host) => {
       ${kpi("Healthy certs", NUM(G?.summary?.healthy ?? 0), { icon: I.check, tone: "var(--ok)" })}
       ${kpi("Baselines", NUM(baselines.ok ? rows(baselines.data, "baselines").length : 0), { icon: I.target, tone: "var(--accent)", sub: "assets pinned to a reference scan" })}
     </div>
-    ${opsPanel("blastLive", blastLiveData(chain.ok ? chain.data : null), "live · certificate graph")}
 
     ${sec("Inventory", `<div class="row" style="margin-bottom:12px">
       <input class="inp" id="aq" placeholder="Filter by asset, owner, team or environment…" style="max-width:340px">
@@ -5395,7 +5930,7 @@ VIEWS.assets = async (host) => {
         { h: "Status", f: r => pill(r.status || r.certificate_status || "unknown") },
         { h: "Expires", f: r => r.not_after ? `${DAY(r.not_after)}<span class="sub">${AGO(r.not_after)}</span>` : "—" },
         { h: "Algorithm", f: r => `<span class="m">${H(r.signature_algorithm || r.algorithm || "—")}</span>` },
-      ], rows(d), { max: "380px", empty: "No certificates discovered" }), { icon: I.lock, flush: true, sub: `${NUM(rows(d).length)} tracked` }), "/governance/certificates")}
+      ], rows(d), { max: "380px", empty: "No certificates discovered" }), { icon: I.lock, flush: true, sub: `${NUM((d && d.inventory_coverage && d.inventory_coverage.assets_in_report) || rows(d).length)} tracked` }), "/governance/certificates")}
       ${card("Shadow IT & unmanaged crypto", `<div id="shadowBox">${skel(2, 34)}</div>`,
         { icon: I.eye, sub: "Endpoints discovered outside the managed inventory", act: actBtn("Scan for shadow IT", "shadow", { cls: "btn xs" }) })}
     </div>`)}`;
@@ -5946,103 +6481,15 @@ ACTIONS.hcNew = async () => {
 };
 
 /* ==========================================================================
-   VIEW: Q-DAY — forecast, milestones, intelligence
+   VIEW: Q-DAY — moved. The quantum threat board at /threat (services/threat_board.py) is the one
+   place for how close Q-Day is: the machines, the attack cost, the deadlines, every source. The old
+   address /ui/#qday forwards there.
    ========================================================================== */
 VIEWS.qday = async (host) => {
-  const [cd, fc, ms, actors, feed, sim, hndlModel] = await all([
-    "/qday/countdown", "/qday-forecast", "/qday-forecast/milestones",
-    "/qday-forecast/threat-actors", "/q-intel/feed", "/quantum-sim/graph", "/hndl/dashboard",
-  ]);
-  const CD = cd.ok ? cd.data : null;
-  const F = fc.ok ? fc.data : null;
-  const nowY = new Date().getFullYear();
-
-  host.innerHTML = `${viewLead("Quantum Risk / Q-Day Forecast", "When a relevant quantum computer becomes credible.",
-    "CRQC trajectory, published milestones, and the quantum intelligence behind each estimate.")}
-    <div class="g g4">
-      ${kpi("Optimistic", CD?.estimates?.optimistic ?? "—", { icon: I.zap, tone: "var(--bad)",
-        sub: CD ? `${NUM(Math.floor((CD.countdown_seconds?.optimistic || 0) / 86400))} days` : "" })}
-      ${kpi("Median", CD?.estimates?.median ?? "—", { icon: I.clock, tone: "var(--warn)",
-        sub: CD ? `${NUM(Math.floor((CD.countdown_seconds?.median || 0) / 86400))} days` : "" })}
-      ${kpi("Conservative", CD?.estimates?.conservative ?? "—", { icon: I.shield, tone: "var(--ok)",
-        sub: CD ? `${NUM(Math.floor((CD.countdown_seconds?.conservative || 0) / 86400))} days` : "" })}
-      ${kpi("CRQC blended", F?.crqc_trajectory?.estimated_crqc_year ?? "—", { icon: I.atom, tone: "var(--brand2)",
-        sub: F ? `${NUM(F.crqc_trajectory.blended_estimate_years, 1)} years · ${H(F.crqc_trajectory.confidence)} confidence` : "" })}
-    </div>
-
-    ${opsPanel("hndlLive", hndlLiveData(hndlModel.ok ? hndlModel.data : null), "live · hndl model")}
-    ${sec("Probability distribution", bind(fc, (d) => {
-      const dist = (d.distribution || []).map(x => ({ k: x.year, v: x.cumulative_pct }));
-      return card("Cumulative probability of CRQC by year", areaChart(dist, { color: "var(--brand2)", yFmt: v => PCT(v), label: "CRQC probability" }), {
-        icon: I.chart,
-        sub: `Physical path ${NUM(d.crqc_trajectory?.physical_path_years, 1)}y · logical path ${NUM(d.crqc_trajectory?.logical_path_years, 1)}y · blended ${NUM(d.crqc_trajectory?.blended_estimate_years, 1)}y`,
-        act: `${basisBadge(d)}<span class="pill ${TONE(d.crqc_trajectory?.confidence)}">${H(TITLE(d.crqc_trajectory?.confidence || ""))} confidence</span>`,
-      });
-    }, "/qday-forecast"))}
-
-    <div class="g g-3-2">
-      ${bind(cd, (d) => card("Migration milestones", `<div class="tl">${(d.milestones || []).map(m => {
-        // Status says what the date is (a published rule, a passed or current target, or a model year), never "done".
-        const st = String(m.status || "").toLowerCase();
-        const cls = st === "published" || st === "target_date_passed" ? "done" : st === "target_year_current" || m.year === nowY ? "now" : "next";
-        const tag = { published: "published", target_date_passed: "target date passed", target_year_current: "this year", model_projection: "model" }[st] || "";
-        return `<div class="tli ${cls}"><div class="ty">${H(m.year)}${tag ? ` <small>${H(tag)}</small>` : ""}</div>
-          <div class="te">${H(m.event)}${m.source ? `<span class="sub">${H(m.source)}</span>` : ""}</div></div>`;
-      }).join("")}</div>`, { icon: I.flag, sub: "CNSA 2.0, NSM-10 and NIST IR 8547 target dates", act: basisBadge(d) }), "/qday/countdown")}
-      ${bind(actors, (d) => {
-        const list = rows(d, "threat_actors", "actors");
-        // The endpoint returns actor/strategy/attribution/known_targets; this panel
-        // used to read name/description, so every row rendered blank.
-        const named = list.filter(a => String(a.actor || a.name || a.id || "").trim());
-        // Actor intelligence is only shown when the source provides it; unsourced attribution is not.
-        if (!named.length) return card("Threat actors", `<div class="empty">${I.target}<b>Not provided</b>
-          <p>${H(d?.model_basis?.summary || "This workspace does not include attributed threat-actor intelligence.")}</p></div>`,
-          { icon: I.target, act: basisBadge(d) });
-        return card("Threat actors", named.length ? `<div class="stack">${named.map(a => {
-          const targets = Array.isArray(a.known_targets) ? a.known_targets : [];
-          const line = [a.strategy, a.attribution].filter(Boolean).join(" · ");
-          const tone = a.risk_to_your_data || a.capability || a.tier;
-          return `<div class="actorRow">
-            <div class="grow"><b>${H(a.actor || a.name || a.id)}</b>
-            ${line ? `<span class="actorLine">${H(line)}</span>` : ""}
-            ${targets.length ? `<span class="actorTargets">${H(targets.slice(0, 3).join(" / "))}</span>` : ""}
-            ${a.q_day_timeline_belief ? `<span class="actorBelief">${H(String(a.q_day_timeline_belief).slice(0, 120))}</span>` : ""}</div>
-            ${tone ? pill(tone) : ""}</div>`;
-        }).join("")}</div>`
-          : autoKV(d), { icon: I.target, sub: `${NUM(named.length)} actors with plausible harvest capability` });
-      }, "/qday-forecast/threat-actors")}
-    </div>
-
-    ${sec("Quantum intelligence feed", bind(feed, (d) => {
-      const list = rows(d, "milestones", "events");
-      return card("Hardware milestones", table([
-        { h: "Date", f: x => `<b class="m">${H(String(x.date || "").slice(0, 10))}</b>${x.is_seed ? `<span class="sub" title="Published milestone shipped with the platform; add your own with Ingest milestone">reference</span>` : ""}` },
-        { h: "Org", f: x => `<b>${H(x.org || "—")}</b><span class="sub">${H(x.system || "")}</span>` },
-        { h: "Qubits", num: true, f: x => NUM(x.qubit_count) },
-        { h: "Logical eq.", num: true, f: x => NUM(x.logical_qubits_eq, 1) },
-        { h: "Error rate", num: true, f: x => x.error_rate != null ? Number(x.error_rate).toExponential(1) : "—" },
-        { h: "Significance", f: x => pill(x.significance) },
-        { h: "Headline", f: x => `<span style="font-size:11.5px">${H(String(x.headline || "").slice(0, 110))}</span>${x.source_url ? ` <a href="${H(x.source_url)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}` },
-      ], list, { max: "440px", empty: "No intelligence records ingested" }), {
-        icon: I.atom, flush: true,
-        sub: `${NUM(list.length)} tracked milestones${d.seed_count ? ` · ${NUM(d.seed_count)} published reference` : ""}`,
-        act: `${basisBadge(d)}${actBtn("Ingest milestone", "qiNew", { cls: "btn sm", icon: I.plus })}`,
-      });
-    }, "/q-intel/feed"))}
-
-    ${sec("Simulation", `<div class="g g2">
-      ${bind(sim, (d) => card("Quantum attack simulation graph", forceGraph(rows(d, "nodes"), d.edges || [], { h: 330 }), {
-        icon: I.flask, sub: "Modelled attack surface under quantum capability",
-        act: actBtn("Detonate", "detonate", { cls: "btn sm danger", icon: I.zap }) }), "/quantum-sim/graph")}
-      ${card("Red team — Q-Day event", `
-        <p style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin:0 0 14px">
-          Simulate a Q-Day break against your live inventory to see which assets fail first, what the blast radius is,
-          and how long remediation would take at current velocity.</p>
-        <div class="row">${actBtn("Run Q-Day simulation", "redTeam", { cls: "btn sm pri", icon: I.play })}
-        ${actBtn("Emergency response plan", "emergency", { cls: "btn sm" })}</div>
-        <div id="rtOut" style="margin-top:14px"></div>`, { icon: I.fire, sub: "Adversary emulation" })}
-    </div>`)}`;
-  navBadge("qday", "");
+  host.innerHTML = `${viewLead("Quantum Risk / Quantum threat board", "How close Q-Day is, with every source.",
+    "This screen moved to the quantum threat board.")}
+    <p>Opening <a href="/threat">the quantum threat board</a>&hellip;</p>`;
+  location.replace("/threat");
 };
 ACTIONS.qiNew = () => modal("Ingest a quantum milestone", `<div class="col">
   ${[["date", "2026-01-15"], ["org", "IBM"], ["system", "Condor"], ["qubit_count", "1121"], ["headline", "Milestone description"], ["source_url", "https://…"]]
@@ -6817,6 +7264,7 @@ VIEWS.remediation = async (host) => {
   R.forEach(x => { const k = x.status || "unknown"; byStatus[k] = (byStatus[k] || 0) + 1; });
 
   host.innerHTML = `
+    <div id="fireDrill"></div>
     <div class="g g5">
       ${kpi("Open remediations", NUM(R.filter(x => !/merged|closed|rejected/i.test(x.status || "")).length), { icon: I.wrench, tone: "var(--brand)", sub: `${NUM(R.length)} total tracked` })}
       ${kpi("Awaiting approval", NUM(R.filter(x => /pending|proposed|review/i.test(x.status || "")).length), { icon: I.inbox, tone: "var(--warn)" })}
@@ -6824,7 +7272,6 @@ VIEWS.remediation = async (host) => {
       ${kpi("Migration tasks", NUM(T.length), { icon: I.flag, tone: "var(--accent)", sub: `${NUM(T.filter(x => /done|complete/i.test(x.status || "")).length)} complete` })}
       ${kpi("Next best fix", fix.ok && rows(fix.data).length ? NUM(rows(fix.data).length) : "0", { icon: I.zap, tone: "var(--brand2)", sub: "prioritized queue depth" })}
     </div>
-    ${opsPanel("pipeline", pipelineLiveData(R, T, fix.ok ? rows(fix.data) : []), "live · remediation queue")}
 
     <div class="row" style="margin:16px 0">
       <div class="tabs" data-tabs="rm">
@@ -6949,6 +7396,7 @@ VIEWS.remediation = async (host) => {
       ], rows(d, "feed", "events"), { max: "560px", empty: "No remediation activity recorded" }), { flush: true, lift: false }), "/remediation-feed")}
     </div>`;
 
+  if (window.fireDrillMount) fireDrillMount($("#fireDrill"));  /* fire-drill.js: the quantum fire drill */
   const sel = $("#cgTarget");
   if (sel) {
     const t = await safe("/pq-codegen/targets");
@@ -8194,11 +8642,12 @@ VIEWS.board = async (host) => {
         sub: "Not available: no other organization's posture is held, so no percentile or sector average exists" })}
     </div>
 
-    <div class="row" style="margin:16px 0">
+    <div class="row" style="margin:16px 0;flex-wrap:wrap;gap:10px">
       <div class="tabs" data-tabs="bd">
         ${[["score", "Risk score"], ["roi", "ROI model"], ["bench", "Peer benchmark"], ["act", "Actuarial"], ["report", "Board pack"]]
           .map(([k, l], i) => `<button class="tab ${i ? "" : "on"}" data-key="${k}">${l}</button>`).join("")}
       </div>
+      <span style="flex:1"></span>${boardSlideBtns()}
     </div>
 
     <div data-pane="bd" data-key="score">
@@ -9292,6 +9741,9 @@ VIEWS.admin = async (host) => {
   ]);
   const C = ctx.ok ? ctx.data : {};
   const U = users.ok ? rows(users.data, "users") : [];
+  /* Who owns the organization and who is asking: the server decides; this only hides what it would refuse. */
+  const OWNER = users.ok ? String(users.data.owner_id || "") : "";
+  const ME = users.ok ? String(users.data.you || "") : "";
   const O = orgs.ok ? rows(orgs.data) : [];
   const AL = audit.ok ? rows(audit.data) : [];
   const platOff = plat.ok === false || /disabled/i.test(JSON.stringify(plat.data || ""));
@@ -9324,7 +9776,7 @@ VIEWS.admin = async (host) => {
     <div class="row" style="margin:16px 0">
       <div class="tabs" data-tabs="ad">
         ${[["ready", "Launch readiness"], ["ident", "Users & access"], ["orgs", "Organizations"], ["invites", "Invitations"],
-           ["audit", "Audit trail"], ["support", "Support access"], ["plat", "Platform"], ["health", "Health"], ["data", "Data & isolation"]]
+           ["audit", "Audit trail"], ["support", "Support access"], ["wall", "Display links"], ["plat", "Platform"], ["health", "Health"], ["data", "Data & isolation"]]
           .map(([k, l], i) => `<button class="tab ${i ? "" : "on"}" data-key="${k}">${l}</button>`).join("")}
       </div>
     </div>
@@ -9352,15 +9804,17 @@ VIEWS.admin = async (host) => {
     <div data-pane="ad" data-key="ident">
       <div class="g g-2-1">
         ${bind(users, () => card("Users", table([
-          { h: "User", w: "26%", f: u => `<b>${H(u.email || u.username || u.id)}</b><span class="sub mono">${H(String(u.id || "").slice(0, 20))}</span>` },
-          { h: "Role", f: u => pill(u.role) },
+          { h: "User", w: "26%", f: u => `<b>${H(u.email || u.full_name || u.username || u.id)}</b><span class="sub mono">${H(String(u.id || "").slice(0, 20))}</span>` },
+          { h: "Role", f: u => `${pill(u.role)}${OWNER && u.id === OWNER ? ` <span class="pill ok">Owner</span>` : ""}` },
           { h: "Status", f: u => u.is_active === false || u.active === false ? `<span class="pill">Deactivated</span>` : `<span class="pill ok">Active</span>` },
           { h: "Created", f: u => `<span style="font-size:11px;color:var(--ink3)">${H(AGO(u.created_at))}</span>` },
-          { h: "", w: "1%", f: u => `<div class="row tight">
-            ${actBtn("Role", "userRole", { cls: "btn xs", data: { id: u.id } })}
-            ${actBtn("Disable", "userOff", { cls: "btn xs danger", data: { id: u.id } })}</div>` },
-        ], U, { max: "420px", empty: "No users — the server is running in header-auth mode." }), {
-          icon: I.users, flush: true, act: actBtn("Register user", "userNew", { cls: "btn sm pri", icon: I.plus }) }), "/auth/users")}
+          { h: "", w: "1%", f: u => { const no = memberLimits(u, OWNER, ME); return `<div class="row tight">
+            ${no.role ? offBtn("Role", no.role) : actBtn("Role", "userRole", { cls: "btn xs", data: { id: u.id, admin: OWNER && ME !== OWNER ? "" : "1" } })}
+            ${authCfg().passkeys_enabled ? (no.recover ? offBtn("Recovery link", no.recover) : actBtn("Recovery link", "userRecover", { cls: "btn xs", data: { id: u.id, name: u.full_name || u.email || "" } })) : ""}
+            ${no.owner ? "" : actBtn("Make owner", "userOwner", { cls: "btn xs", data: { id: u.id, name: u.full_name || u.email || "" } })}
+            ${no.off ? offBtn("Disable", no.off, "btn xs danger") : actBtn("Disable", "userOff", { cls: "btn xs danger", data: { id: u.id } })}</div>`; } },
+        ], U, { max: "420px", empty: "No users — the server is running in header-auth mode." }) + (users.ok && U.length ? `<p class="sub" style="margin:0;padding:10px 14px;font-size:11.5px;color:var(--ink3)">${H(ownerNote(OWNER, ME))}</p>` : ""), {
+          icon: I.users, flush: true, act: `${authCfg().invite_links_enabled ? actBtn("Invite link", "inviteLink", { cls: "btn sm pri", icon: I.link }) : ""}${authCfg().passkeys_enabled ? actBtn("Set up account", "userSetup", { cls: "btn sm", icon: I.link }) : ""}${authCfg().passkeys_only ? "" : actBtn("Register user", "userNew", { cls: "btn sm pri", icon: I.plus })}` }), "/auth/users")}
         <div class="col">
           ${card("Your context", kvList([
             ["Authenticated", C.authenticated ? `<span class="pill ok">Yes</span>` : `<span class="pill warn">No</span>`],
@@ -9514,9 +9968,14 @@ VIEWS.admin = async (host) => {
 
     <div data-pane="ad" data-key="support" hidden>
       <div id="supportAccessPane">${skel(3, 30)}</div>
+    </div>
+
+    <div data-pane="ad" data-key="wall" hidden>
+      <div id="wallLinks"></div>
     </div>`;
   ACTIONS.invLoad();
   ACTIONS.supportAccessLoad();
+  if (window.wallLinksMount) wallLinksMount($("#wallLinks"));  /* wall-links.js: display links for wall mode */
   navBadge("admin", (S.warns || []).length || "");
 };
 /* ---- Vendor support access: the customer's own control over "view as customer", and its history. ---- */
@@ -9701,6 +10160,63 @@ ACTIONS.platKeyClear = async () => {
 ACTIONS.platGet = async (b) => adOut("#platOut", await safe(`/platform/${b.dataset.p}`), `/platform/${b.dataset.p}`, TITLE(b.dataset.p.replace("/", " ")), I.shield);
 ACTIONS.rawGet  = async (b) => adOut("#diagOut", await safe(b.dataset.p), b.dataset.p, TITLE(b.dataset.p.replace(/\//g, " ")), I.terminal);
 ACTIONS.authGet = async (b) => adOut("#identOut", await safe(`/auth/${b.dataset.p}`), `/auth/${b.dataset.p}`, TITLE(b.dataset.p.replace("/", " ")), I.lock);
+/** An account with a display name only (email optional), set up by the person with a passkey from a
+    single-use link the admin hands over. Nothing is emailed. */
+ACTIONS.userSetup = () => modal("Set up an account", `<div class="col">
+  <p style="margin:0;font-size:12.5px;color:var(--ink2);line-height:1.6">You get a link to give to the person. They open it and create a passkey; they never need a password, and an email is optional.</p>
+  <div class="field"><label for="usName">Name</label><input class="inp" id="usName" maxlength="200" placeholder="Alice Martin"></div>
+  <div class="field"><label for="usEmail">Email <span style="color:var(--ink3);font-weight:400">(optional)</span></label><input class="inp" id="usEmail" type="email" placeholder="alice@acme.com"></div>
+  <div class="field"><label for="usRole">Role</label>
+    <select class="inp" id="usRole">${ROLES.map(r => `<option value="${r}">${TITLE(r)}</option>`).join("")}</select></div>
+</div>`, `<button class="btn" data-close type="button">Cancel</button><button class="btn pri" data-act="userSetupGo" type="button">Create setup link</button>`);
+ACTIONS.userSetupGo = async () => {
+  const r = await safe("/auth/accounts", { method: "POST", body: {
+    full_name: $("#usName").value, email: $("#usEmail").value, role: $("#usRole").value } });
+  if (!r.ok) return err(r.err);
+  const days = Math.round((r.data.expires_in || 0) / 86400);
+  modal("Setup link", `<div class="col">
+    <p style="margin:0;line-height:1.6">Give this link to <b>${H(r.data.user?.full_name || "the person")}</b>. It works once${days ? ` and expires in ${days} day${days === 1 ? "" : "s"}` : ""}. Anyone who has it can set up this account, so send it privately.</p>
+    <input class="inp mono" readonly value="${H(r.data.setup_link)}" onfocus="this.select()">
+  </div>`, `<button class="btn" data-copy="${H(r.data.setup_link)}" type="button">Copy link</button><span style="flex:1"></span><button class="btn pri" data-close type="button">Done</button>`);
+  retry();
+};
+/** A single-use invite link into this organization (POST /auth/invite-links). Nothing is emailed: the
+    admin hands it over. Whoever opens it creates a passkey and joins as a viewer. Open links are
+    listed below it and can be revoked. */
+const inviteLinkRows = (links) => links.length ? `<div class="col" style="gap:6px">${links.map(l => `<div class="row tight" style="justify-content:space-between;font-size:12px">
+    <span class="mono">${H(l.id)}</span><span style="color:var(--ink3)">expires ${H(new Date(l.expires_at * 1000).toLocaleDateString())}</span>
+    ${actBtn("Revoke", "inviteLinkRevoke", { cls: "btn xs danger", data: { id: l.id } })}</div>`).join("")}</div>`
+  : `<span style="font-size:12px;color:var(--ink3)">No other open invite links.</span>`;
+ACTIONS.inviteLink = async () => {
+  const r = await safe("/auth/invite-links", { method: "POST", body: {} });
+  if (!r.ok) return err(r.err);
+  const open = await safe("/auth/invite-links");
+  const others = (open.ok ? open.data.invite_links || [] : []).filter(l => l.id !== r.data.id);
+  const days = Math.round((r.data.expires_in || 0) / 86400);
+  modal("Invite link", `<div class="col">
+    <p style="margin:0;line-height:1.6">Give this link to the person who should join. It works once${days ? ` and expires in ${days} day${days === 1 ? "" : "s"}` : ""}. They create a passkey when they open it and join as a <b>viewer</b>; change their role here afterwards. Morrow sends nothing, so send it privately.</p>
+    <input class="inp mono" readonly value="${H(r.data.invite_link)}" onfocus="this.select()">
+    <b style="font-size:12px;margin-top:6px">Other open invite links</b>
+    <div id="inviteLinkList">${inviteLinkRows(others)}</div>
+  </div>`, `<button class="btn" data-copy="${H(r.data.invite_link)}" type="button">Copy link</button><span style="flex:1"></span><button class="btn pri" data-close type="button">Done</button>`);
+};
+ACTIONS.inviteLinkRevoke = async (b) => {
+  const r = await safe(`/auth/invite-links/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+  if (!r.ok) return err(r.err);
+  const list = $("#inviteLinkList");
+  if (list) list.innerHTML = inviteLinkRows(r.data.invite_links || []);
+  ok("Invite link revoked");
+};
+/** A member lost every passkey and recovery code: a single-use recovery link to hand over. */
+ACTIONS.userRecover = async (b) => {
+  const r = await safe(`/auth/accounts/${encodeURIComponent(b.dataset.id)}/recovery-link`, { method: "POST", body: {} });
+  if (!r.ok) return err(r.err);
+  const mins = Math.round((r.data.expires_in || 0) / 60);
+  modal("Recovery link", `<div class="col">
+    <p style="margin:0;line-height:1.6">Give this link to <b>${H(b.dataset.name || r.data.user?.full_name || "the person")}</b>, and only after you've checked it's really them. It works once${mins ? ` and expires in ${mins} minutes` : ""}: they create a new passkey, and every other session of the account is signed out. Morrow sends nothing.</p>
+    <input class="inp mono" readonly value="${H(r.data.recovery_link)}" onfocus="this.select()">
+  </div>`, `<button class="btn" data-copy="${H(r.data.recovery_link)}" type="button">Copy link</button><span style="flex:1"></span><button class="btn pri" data-close type="button">Done</button>`);
+};
 ACTIONS.userNew = () => modal("Register a user", `<div class="col">
   <div class="field"><label for="unEmail">Email</label><input class="inp" id="unEmail" type="email" placeholder="alice@acme.com"></div>
   <div class="field"><label for="unPass">Password</label><input class="inp" id="unPass" type="password"></div>
@@ -9713,9 +10229,41 @@ ACTIONS.userNewGo = async () => {
   if (!r.ok) return err(r.err);
   $("#overlay").innerHTML = ""; ok("User registered"); retry();
 };
+/** What the caller can't do to this member, each with its one-line reason ("" when they can).
+ *  Mirrors services/member_policy.py; the server still decides and refuses the rest. */
+function memberLimits(u, owner, me) {
+  const isMe = !!me && u.id === me, isOwner = !!owner && u.id === owner, iOwn = !!owner && me === owner;
+  const admin = isOwner || ["admin", "owner", "org_admin", "platform_admin"].includes(String(u.role || "").toLowerCase());
+  const active = !(u.is_active === false || u.active === false);
+  return {
+    role: isMe ? "You can't change your own role." + (iOwn ? " Make another admin the owner first." : "")
+      : isOwner ? "The owner keeps the admin role."
+      : owner && !iOwn && admin ? "Only the organization's owner can change an admin's role." : "",
+    off: isOwner ? "The owner can't be deactivated." + (iOwn ? " Make another admin the owner first." : "")
+      : owner && !iOwn && admin ? "Only the organization's owner can deactivate an admin." : "",
+    recover: isMe ? "Use one of your recovery codes."
+      : admin && !iOwn ? "Only the organization's owner can make a recovery link for an admin." : "",
+    owner: !(iOwn && !isMe && active && String(u.role || "").toLowerCase() === "admin") ? "not offered" : "",
+  };
+}
+function ownerNote(owner, me) {
+  if (!owner) return "No owner is recorded for this organization: admins manage each other, nobody changes their own role, and Morrow support can record an owner.";
+  if (me === owner) return "You own this organization. Only you change or remove admins. To step down, make another admin the owner first.";
+  return "Only the organization's owner changes or removes admins. You manage members who aren't admins.";
+}
+const offBtn = (label, why, cls = "btn xs") => `<button class="${cls}" type="button" disabled title="${H(why)}" aria-label="${H(label + ": " + why)}">${H(label)}</button>`;
+ACTIONS.userOwner = (b) => modal("Make owner", `<div class="col">
+  <p style="margin:0;line-height:1.6">Make <b>${H(b.dataset.name || "this admin")}</b> the owner of this organization? They will decide who is an admin, and you will stay an admin they can manage. Only they can hand it back. If you signed in a while ago, Morrow asks you to sign in again first.</p>
+</div>`, `<button class="btn" data-close type="button">Cancel</button><button class="btn pri" data-act="userOwnerGo" data-id="${H(b.dataset.id)}" type="button">Make owner</button>`);
+ACTIONS.userOwnerGo = async (b) => {
+  const r = await safe("/auth/organization/owner/transfer", { method: "POST", body: { user_id: b.dataset.id } });
+  if (!r.ok) return err(r.err);
+  $("#overlay").innerHTML = ""; ok("Ownership transferred"); retry();
+};
 ACTIONS.userRole = (b) => modal("Change user role", `
   <div class="field"><label for="urRole">New role</label>
-    <select class="inp" id="urRole">${ROLES.map(r => `<option value="${r}">${TITLE(r)}</option>`).join("")}</select></div>`,
+    <select class="inp" id="urRole">${ROLES.filter(r => b.dataset.admin || r !== "admin").map(r => `<option value="${r}">${TITLE(r)}</option>`).join("")}</select></div>
+  ${b.dataset.admin ? "" : `<p class="sub" style="margin:8px 0 0;font-size:11.5px">Only the organization's owner can make someone an admin.</p>`}`,
   `<button class="btn" data-close type="button">Cancel</button>
    <button class="btn pri" data-act="userRoleGo" data-id="${H(b.dataset.id)}" type="button">Update role</button>`);
 ACTIONS.userRoleGo = async (b) => {
@@ -9943,24 +10491,17 @@ const GUIDE = [
         <li><b>R</b> refreshes the current screen when you are not typing in a field.</li>
         <li>Tab groups are keyboard navigable: arrow keys, <code>Home</code>, <code>End</code>.</li>
         <li>The badge on a sidebar item is a live count: open findings, alerts, pending items.</li>
-        <li>The top bar holds <b>CipherLens</b> (the assistant), the API health dot, refresh, feedback,
-          the theme switch and <b>Pause motion</b>. The hamburger collapses the sidebar.</li>
-        <li><b>Pause motion</b> stops the animated background and the grow-in of charts. Your choice is
-          remembered in this browser. If your operating system asks for reduced motion, the button
-          reads <b>Reduced motion</b> and motion stays off.</li>
+        <li>The top bar holds <b>CipherLens</b> (the assistant), the API health dot, refresh, feedback
+          and the theme switch. The hamburger collapses the sidebar.</li>
+        <li>Nothing on screen moves on its own: no animated background and no looping effects. The
+          only motion is a loading indicator while data is on its way.</li>
       </ul>` },
     { id: "reading-charts", n: "Reading charts", i: I.chart, body: `
-      <p><b>What it is:</b> most charts in the console are drawn in 3D: bars, rings, gauges, radar
-      shapes, the risk map and the HNDL timelines. The numbers are the same as in the flat version;
-      the 3D view just makes comparisons easier to see.</p>
+      <p><b>What it is:</b> the console's charts are flat bars, rings, gauges, radar shapes, the risk
+      map and the HNDL timelines, drawn from the same figures the page lists beside them.</p>
       <ul>
-        <li><b>Drag</b> a chart to turn it. With a mouse, dragging up or down also tilts it.</li>
         <li><b>Hover</b> over a bar, slice or point to see its exact value.</li>
-        <li><b>Double-click</b> to put the chart back to its starting angle.</li>
-        <li><b>Keyboard:</b> press <code>Tab</code> until the chart is focused, then use the left and
-          right arrow keys to turn it.</li>
-        <li>Screen readers get the underlying flat chart. If your browser cannot draw the 3D view, you
-          see the flat chart instead.</li>
+        <li>A chart with fewer than two data points is not drawn; the panel says what data is missing instead.</li>
       </ul>
       <p><b>Model badges.</b> A small badge next to a figure tells you where it comes from:</p>
       <ul>
@@ -10116,8 +10657,8 @@ const GUIDE = [
       put in a budget request.</p>
       <p><b>How the model works:</b> exposure = data value × P(broken by Q-Day) × criticality
       multiplier × harvest-window factor. Press <b>Why</b> on any row to see the exact arithmetic for
-      that asset — no black box. The Q-Day year used here comes from the same quantum model as the
-      Q-Day Forecast screen, so the two screens agree.</p>
+      that asset — no black box. The Q-Day year used here comes from the console's own quantum model;
+      the expert estimate Morrow quotes elsewhere, with its sources, is on the quantum threat board.</p>
       <p><b>What you see:</b></p>
       <ul>
         <li><b>Risk tiers</b>: a ring showing how many assets are critical, high, medium or low.</li>
@@ -10142,24 +10683,17 @@ const GUIDE = [
       exposure.</p>
       <p><b>If it says nothing:</b> add data-lifetime and criticality metadata in Asset Inventory —
       the model has nothing to work with otherwise.</p>` },
-    { id: "g-qday", n: "Q-Day Forecast", i: I.clock, body: `
-      <p><b>What it is:</b> when cryptographically relevant quantum computing becomes plausible, and
-      the evidence behind that estimate.</p>
-      <p><b>What it shows:</b> optimistic / median / conservative estimates and a blended CRQC year, a
-      cumulative probability curve, migration milestones (CNSA 2.0, NSM-10 and NIST IR 8547 target
-      dates), a <b>Threat actors</b> panel, a feed of quantum hardware milestones with sources, and a
-      simulation area (<b>Run Q-Day simulation</b>, <b>Emergency response plan</b>).</p>
-      <p><b>Where the numbers come from:</b> every Q-Day year in the console comes from one quantum
-      model, so this screen, HNDL Exposure and the Overview agree. Panels carry a <b>Model</b> or
-      <b>Reference data</b> badge; hover it for the date, sources and assumptions. Milestones are tagged
-      <b>published</b>, <b>target date passed</b>, <b>this year</b> or <b>model</b>, so a projection is
-      never shown as a done deal. Milestones that ship with the platform are marked <b>reference</b>;
-      add your own with <b>Ingest milestone</b>.</p>
-      <p><b>Threat actors:</b> the panel only lists actors when the data source provides sourced
-      intelligence. Otherwise it says <b>Not provided</b>; the console does not invent attribution.</p>
-      <p><b>How to use it:</b> use the <em>conservative</em> date for planning and the
-      <em>optimistic</em> one for risk. Compare your migration deadline against the regulatory
-      milestones — those are contractual, not speculative.</p>` },
+    { id: "g-qday", n: "Quantum threat board", i: I.clock, body: `
+      <p><b>What it is:</b> the public page at <a href="/threat">/threat</a> that shows how close a
+      quantum computer able to break RSA is, and why Morrow says the year it does. It replaced the
+      Q-Day Forecast screen; the old address forwards there.</p>
+      <p><b>What it shows:</b> one headline estimate from a cited expert survey, then three sections:
+      the machines (physical and logical qubits over time), the attack cost (published estimates of
+      what breaking RSA-2048 and 256-bit elliptic curves would take) and the deadlines governments
+      have set. Every number links its primary source and quote; vendor figures are labelled as claims.</p>
+      <p><b>Where the numbers come from:</b> one reviewed, versioned dataset in git. Nothing is scraped;
+      the estimate changes only when that file is edited. The risk sentence, the harvest clock and the
+      public grade read their year from it.</p>` },
     { id: "g-graph", n: "Blast Radius", i: I.network, body: `
       <p><b>What it is:</b> the relationship map. Cryptographic risk is rarely isolated — one
       certificate authority can underpin hundreds of services.</p>
@@ -10204,6 +10738,21 @@ const GUIDE = [
       <b>Developer portal</b> (route findings to the team that owns the code).</p>
       <p><b>Use IaC checks in CI</b> — catching a weak TLS policy in review is far cheaper than
       finding it in production.</p>` },
+    { id: "g-signing", n: "Signing", i: I.lock, body: `
+      <p><b>What it is:</b> post-quantum signatures for your releases and your website. You sign on
+      your own machines with <code>morrow-sign</code>; each signature is ML-DSA-65 (FIPS 204) and
+      Ed25519 together, and is valid only when both verify. Morrow never sees your private keys or
+      your files.</p>
+      <p><b>Steps:</b> verify your domain under Domains · <code>morrow-sign keygen --domain
+      example.com</code> · <b>Register a key</b> with its <code>.morrow-pub.json</code> file ·
+      optionally <b>Upload keys › Create</b> for your CI (it can only upload signatures) ·
+      <code>morrow-sign sign FILE --upload</code> or <code>morrow-sign sign-site DIR --upload</code> ·
+      put the badge next to your downloads. Visitors drop a file at <code>/verify/&lt;domain&gt;</code>
+      and it is checked in their browser.</p>
+      <p><b>Rotate</b> registers a new key and retires the old one: what it signed before stays valid.
+      <b>Revoke</b> when a key may have leaked: from the time you name, only signatures already on
+      Morrow's record stay valid. <b>Withdraw</b> takes back one signature. Nothing is deleted, and
+      every key change is in the audit log. Details: docs/PQ_SIGNING.md.</p>` },
     { id: "g-operations", n: "Operations", i: I.activity, body: `
       <p><b>What it is:</b> the day-two screen. Posture decays unless something watches it.</p>
       <p><b>Tabs:</b> <b>Observatory</b> (continuous monitoring and alerts) · <b>Drift</b>
@@ -10434,6 +10983,195 @@ const GUIDE = [
         update the server.</p></details>` },
   ]},
 ];
+/* ---------------------------------------------------------------- Signing (routers/pq_signing.py)
+   Post-quantum signatures for the customer's releases and pages. The customer signs with
+   morrow-sign on their own machine (ML-DSA-65 + Ed25519); this view registers the public keys,
+   lists what was put on the public record, and handles rotation, revocation and withdrawals.
+   Answer first: the sentence comes from the server (pq_signing.summary_sentence). */
+const SIGN = { data: null };
+function signPill(status) {
+  const tone = status === "active" || status === "recorded" ? "ok" : status === "retired" ? "warn" : "bad";
+  return `<span class="pill ${tone}"><i class="pd"></i>${H(status)}</span>`;
+}
+function signKeyStatus(k) { return k.state.domain_verified ? k.state.status : "domain unverified"; }
+VIEWS.signing = async (host) => {
+  const r = await safe("/pq-signing");
+  if (!r.ok) { host.innerHTML = errBox(r.err, "/pq-signing"); return; }
+  const D = SIGN.data = r.data;
+  const keys = D.keys || [], sigs = D.signatures || [], base = D.public_base || location.origin;
+  const verified = (D.domains || []).filter(d => d.verified).map(d => d.domain);
+  const activeDomains = [...new Set(keys.filter(k => k.state.usable).map(k => k.domain))];
+  const firstDomain = activeDomains[0] || verified[0] || "your-domain.com";
+  const next = !verified.length ? "Verify a domain first, under Domains: Morrow accepts a signing key only for a domain you have shown you control."
+    : !keys.length ? `Make a key on your own machine with morrow-sign keygen --domain ${firstDomain}, then register its .morrow-pub.json file here.`
+    : activeDomains.length ? `Visitors check your files at ${base}/verify/${activeDomains[0]}${activeDomains.length > 1 ? ` and ${activeDomains.length - 1} more` : ""}.`
+    : "No key is active. Register a new one to sign again.";
+  const admin = !!D.can_admin;
+  const hero = `<section class="consoleHero">
+    <div class="overviewEyebrow"><span>Signing</span><span>Read at ${H(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</span></div>
+    <div class="overviewHeading"><h2>${H(D.summary)}</h2><p>${H(next)}</p>
+      <div class="overviewActions">
+        ${admin && verified.length ? actBtn("Register a key", "signRegister", { cls: "btn pri", icon: I.lock }) : ""}
+        ${activeDomains.length ? `<a class="btn" href="/verify/${encodeURIComponent(activeDomains[0])}" target="_blank" rel="noopener">${I.link || ""}Public page</a>` : ""}
+        ${!verified.length ? `<a class="btn pri" href="/ui/domains.html">Verify a domain</a>` : ""}
+      </div></div></section>`;
+
+  const keyRows = keys.map(k => ({ ...k, __attrs: "" }));
+  const keysCard = card("Keys", table([
+    { h: "Domain", f: k => `<b>${H(k.domain)}</b>` },
+    { h: "Key", f: k => `${H(k.label || "unnamed")}<div class="mono small">${H(k.key_id)}</div>
+        <pre class="out">ML-DSA-65 ${H(k.ml_dsa_65)}\nEd25519   ${H(k.ed25519)}</pre>` },
+    { h: "State", f: k => signPill(signKeyStatus(k)) + (k.state.status === "revoked" ? `<div class="sub">untrusted from ${H(DT(k.state.compromised_since))}</div>`
+        : k.state.status === "retired" ? `<div class="sub">retired ${H(DT(k.state.retired_at))}</div>` : "") },
+    { h: "Registered", f: k => `${H(DT(k.registered_at))}${k.registered_by && k.registered_by !== "unknown" ? `<div class="sub">${H(k.registered_by)}</div>` : ""}` },
+    { h: "", f: k => admin && k.state.status !== "revoked" ? `<div class="row" style="gap:6px;justify-content:flex-end">
+        ${k.state.status === "active" ? actBtn("Rotate", "signRegister", { cls: "btn xs", data: { rotates: k.key_id, domain: k.domain } }) : ""}
+        ${k.state.status === "active" ? actBtn("Retire", "signRetire", { cls: "btn xs", data: { key: k.key_id, domain: k.domain } }) : ""}
+        ${actBtn("Revoke", "signRevoke", { cls: "btn xs", data: { key: k.key_id, domain: k.domain } })}</div>` : "" },
+  ], keyRows, { empty: verified.length ? "No key registered yet." : "Verify a domain first." }),
+    { icon: I.lock, sub: "Public keys only: the private keys stay on your machines. Each key signs for one verified domain." });
+
+  const sigCard = card("Signatures on the public record", table([
+    { h: "File", f: s => `${H(s.name)}${s.type === "manifest" ? `<div class="sub">site manifest, ${NUM(s.entry_count)} files</div>` : ""}
+        <div class="mono small">sha512 ${H(s.sha512.slice(0, 32))}…</div>` },
+    { h: "Domain", f: s => H(s.domain) },
+    { h: "Size", num: true, f: s => H(signBytes(s.size)) },
+    { h: "Recorded", f: s => `${H(DT(s.recorded_at))}<div class="sub">signed ${H(DT(s.signed_at))}</div>` },
+    { h: "State", f: s => s.withdrawn ? `${signPill("withdrawn")}<div class="sub">${H(s.withdrawn.note)}</div>` : signPill("recorded") },
+    { h: "", f: s => `<div class="row" style="gap:6px;justify-content:flex-end">
+        <a class="btn xs" href="/verify/${encodeURIComponent(s.domain)}?sha512=${H(s.sha512)}&file=${encodeURIComponent(s.name)}" target="_blank" rel="noopener">Verify link</a>
+        ${admin && !s.withdrawn ? actBtn("Withdraw", "signWithdraw", { cls: "btn xs", data: { id: s.id, name: s.name } }) : ""}</div>` },
+  ], sigs, { empty: "Nothing on the record yet. Sign with morrow-sign sign FILE --upload, or check signature files without uploading them." }),
+    { icon: I.file, sub: `Signatures, hashes and manifest file lists only; never the files. At most ${NUM(D.daily_limit)} per 24 hours.` });
+
+  const events = keys.flatMap(k => (k.events || []).filter(e => e.event !== "registered")
+    .map(e => ({ at: e.created_at, what: `${e.event === "revoked" ? "Key revoked" : "Key retired"}: ${k.label || k.key_id}`, domain: k.domain, note: e.note,
+      detail: e.event === "revoked" ? `untrusted from ${DT(e.effective_at)}` : "" })))
+    .concat((D.withdrawals || []).map(w => ({ at: w.at, what: `Signature withdrawn: ${w.name || w.signature_id}`, domain: w.domain, note: w.note, detail: "" })))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const revCard = card("Revocations and withdrawals", table([
+    { h: "When", f: e => H(DT(e.at)) },
+    { h: "What", f: e => `${H(e.what)}${e.detail ? `<div class="sub">${H(e.detail)}</div>` : ""}` },
+    { h: "Domain", f: e => H(e.domain) },
+    { h: "Reason", f: e => H(e.note || "") },
+  ], events, { empty: "Nothing retired, revoked or withdrawn." }), { icon: I.alert, sub: "Kept for good: a revocation is a new record, nothing is deleted." });
+
+  const upload = Array.isArray(D.upload_keys) ? card("Upload keys", table([
+    { h: "Name", f: k => `${H(String(k.name).replace(/^morrow-sign: /, ""))}<div class="mono small">${H(k.prefix)}…</div>` },
+    { h: "State", f: k => signPill(k.status === "active" ? "active" : k.status) },
+    { h: "Expires", f: k => H(DT(k.expires_at)) },
+    { h: "Last used", f: k => H(k.last_used_at ? DT(k.last_used_at) : "never") },
+    { h: "", f: k => k.status === "active" ? actBtn("Revoke", "signUploadRevoke", { cls: "btn xs", data: { id: k.id } }) : "" },
+  ], D.upload_keys, { empty: "No upload key. Create one for your release pipeline: it can only put signatures on the record." }),
+    { icon: I.plug, sub: "For morrow-sign --upload in CI (MORROW_SIGN_UPLOAD_KEY). It can do nothing else.", act: actBtn("Create", "signUploadCreate", { cls: "btn xs pri" }) }) : "";
+
+  const badgeDomain = activeDomains[0] || firstDomain;
+  const snippet = `<a href="${base}/verify/${badgeDomain}"><img src="${base}/verify/${badgeDomain}/badge.svg" alt="Post-quantum signed. Verify on Morrow" height="20"></a>`;
+  const badge = card("Badge for your downloads", `
+    <p class="sub" style="margin-top:0">Put this next to your downloads. It links to the page where visitors drop a file and check it in their browser.</p>
+    ${activeDomains.length ? `<p><img src="/verify/${encodeURIComponent(badgeDomain)}/badge.svg" alt="Post-quantum signed badge for ${H(badgeDomain)}" height="20"></p>` : ""}
+    <pre class="mono" style="white-space:pre-wrap;word-break:break-all;font-size:12px">${H(snippet)}</pre>
+    <div class="row">${`<button class="btn xs" data-copy="${H(snippet)}">Copy</button>`}</div>
+    <p class="sub">For one file, link to <span class="mono">/verify/${H(badgeDomain)}?sha512=&lt;its SHA-512&gt;</span>; <span class="mono">morrow-sign badge --domain ${H(badgeDomain)} --file FILE</span> prints it.</p>`,
+    { icon: I.shield });
+
+  const how = card("Sign on your machine", `<pre class="mono" style="white-space:pre-wrap;font-size:12px">morrow-sign keygen --domain ${H(firstDomain)}
+morrow-sign sign dist/app-1.0.tar.gz --key ${H(firstDomain)}-mk-….morrow-key --upload
+morrow-sign sign-site ./public --key ${H(firstDomain)}-mk-….morrow-key --upload
+morrow-sign verify app-1.0.tar.gz --domain ${H(firstDomain)}</pre>
+    <p class="sub">Each signature is ML-DSA-65 (FIPS 204) and Ed25519 together; it is valid only when both verify. Rotating registers the new key and retires the old one: what it signed before stays valid. Revoking says the key may be in someone else's hands: from the time you name, only signatures already on this record stay valid.</p>`,
+    { icon: I.terminal });
+
+  host.innerHTML = hero + `<div class="g-2-1">${keysCard}${badge}</div>` + sigCard + `<div class="g-2-1">${revCard}${upload || how}</div>` + (upload ? how : "");
+};
+function signBytes(n) {
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0, v = Number(n || 0);
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (i ? v.toFixed(1) : String(v)) + " " + u[i];
+}
+const DT = (iso) => iso ? String(iso).replace("T", " ").replace(/:\d\dZ$/, " UTC") : "—";
+ACTIONS.signRegister = (b) => {
+  const rotates = b.dataset.rotates || "";
+  modal(rotates ? "Rotate a signing key" : "Register a signing key", `
+    <p style="margin-top:0">Make the key on your own machine: <span class="mono">morrow-sign keygen --domain ${H(b.dataset.domain || "example.com")}</span>.
+    Then choose or paste its <b>.morrow-pub.json</b> file. Never the .morrow-key file: that is the private key.</p>
+    ${rotates ? `<p class="sub">The new key replaces <span class="mono">${H(rotates)}</span>, which is retired: it signs nothing new, and what it signed before stays valid.</p>` : ""}
+    <div class="field"><label for="sgFile">Public key file</label><input class="inp" type="file" id="sgFile" accept=".json,application/json"></div>
+    <div class="field"><label for="sgPub">or paste it</label><textarea class="inp" id="sgPub" rows="5" spellcheck="false" placeholder='{"format": "morrow-public-key/1", ...}'></textarea></div>
+    <div class="field"><label for="sgLabel">Name (shown to visitors)</label><input class="inp" id="sgLabel" maxlength="80" placeholder="Release key 2026"></div>`,
+    `<button class="btn" data-close>Cancel</button>${actBtn(rotates ? "Rotate" : "Register", "signRegisterSubmit", { cls: "btn pri", data: { rotates } })}`);
+  $("#sgFile").onchange = async (e) => { const f = e.target.files[0]; if (f && f.size < 32768) $("#sgPub").value = await f.text(); };
+};
+ACTIONS.signRegisterSubmit = async (b) => {
+  let doc;
+  try { doc = JSON.parse($("#sgPub").value); } catch { err("That is not a public key file (not JSON)."); return; }
+  if (doc && (doc.secret || doc.encrypted)) { err("That is the PRIVATE key file. Register the .morrow-pub.json file; keep the private key on your machine."); return; }
+  const body = { public_key: doc, label: $("#sgLabel").value.trim() };
+  if (b.dataset.rotates) body.rotates = b.dataset.rotates;
+  const r = await safe("/pq-signing/keys", { method: "POST", body });
+  if (!r.ok) { err(r.err, "Key not registered"); return; }
+  $("#overlay").innerHTML = "";
+  ok(`${r.data.key.key_id} now signs for ${r.data.key.domain}`, r.data.retired ? "Key rotated" : "Key registered");
+  retry();
+};
+ACTIONS.signRetire = (b) => modal("Retire this key", `
+    <p style="margin-top:0">The key <span class="mono">${H(b.dataset.key)}</span> signs nothing new. Signatures dated before now stay valid. Destroy the private key afterwards; if it may have leaked, revoke it instead.</p>
+    <div class="field"><label for="sgNote">Note (shown to visitors, optional)</label><input class="inp" id="sgNote" maxlength="500"></div>`,
+  `<button class="btn" data-close>Cancel</button>${actBtn("Retire", "signRetireSubmit", { cls: "btn pri", data: { key: b.dataset.key, domain: b.dataset.domain } })}`);
+ACTIONS.signRetireSubmit = async (b) => {
+  const r = await safe(`/pq-signing/domains/${encodeURIComponent(b.dataset.domain)}/keys/${encodeURIComponent(b.dataset.key)}/retire`, { method: "POST", body: { note: $("#sgNote").value.trim() } });
+  if (!r.ok) { err(r.err, "Not retired"); return; }
+  $("#overlay").innerHTML = ""; ok("The key signs nothing new", "Key retired"); retry();
+};
+ACTIONS.signRevoke = (b) => modal("Revoke this key", `
+    <p style="margin-top:0">Revoke when the private key of <span class="mono">${H(b.dataset.key)}</span> may be in someone else's hands. A signature's date is written by whoever holds the key, so it proves nothing now: from the moment below, only signatures already on Morrow's record from before it stay valid. This cannot be undone.</p>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:6px 0"><input type="radio" name="sgSince" value="all" checked> Since it was registered: nothing it signed stays valid (safest)</label>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:6px 0"><input type="radio" name="sgSince" value="at"> From this time, in your time zone:</label>
+    <div class="field"><input class="inp" type="datetime-local" id="sgAt" aria-label="Untrusted from"></div>
+    <div class="field"><label for="sgNote">Why (shown to visitors)</label><input class="inp" id="sgNote" maxlength="500" placeholder="Laptop with the key was lost"></div>`,
+  `<button class="btn" data-close>Cancel</button>${actBtn("Revoke", "signRevokeSubmit", { cls: "btn pri", data: { key: b.dataset.key, domain: b.dataset.domain } })}`);
+ACTIONS.signRevokeSubmit = async (b) => {
+  const note = $("#sgNote").value.trim();
+  if (!note) { err("Say why the key is revoked: visitors see it."); return; }
+  const body = { note };
+  if ($("input[name=sgSince]:checked").value === "at") {
+    const at = $("#sgAt").value;
+    if (!at) { err("Choose the time, or revoke since it was registered."); return; }
+    body.compromised_since = new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+  const r = await safe(`/pq-signing/domains/${encodeURIComponent(b.dataset.domain)}/keys/${encodeURIComponent(b.dataset.key)}/revoke`, { method: "POST", body });
+  if (!r.ok) { err(r.err, "Not revoked"); return; }
+  $("#overlay").innerHTML = ""; ok("Visitors now see the key as revoked", "Key revoked"); retry();
+};
+ACTIONS.signWithdraw = (b) => modal("Withdraw this signature", `
+    <p style="margin-top:0"><b>${H(b.dataset.name)}</b> will no longer verify, here or in anyone's browser. The record stays, marked withdrawn, with your reason. This cannot be undone.</p>
+    <div class="field"><label for="sgNote">Why (shown to visitors)</label><input class="inp" id="sgNote" maxlength="500" placeholder="Built from the wrong commit"></div>`,
+  `<button class="btn" data-close>Cancel</button>${actBtn("Withdraw", "signWithdrawSubmit", { cls: "btn pri", data: { id: b.dataset.id } })}`);
+ACTIONS.signWithdrawSubmit = async (b) => {
+  const note = $("#sgNote").value.trim();
+  if (!note) { err("Say why: visitors see it."); return; }
+  const r = await safe(`/pq-signing/signatures/${encodeURIComponent(b.dataset.id)}/withdraw`, { method: "POST", body: { note } });
+  if (!r.ok) { err(r.err, "Not withdrawn"); return; }
+  $("#overlay").innerHTML = ""; ok("The signature no longer verifies", "Withdrawn"); retry();
+};
+ACTIONS.signUploadCreate = () => modal("Create an upload key", `
+    <p style="margin-top:0">An API key that can only put signatures on the public record (POST /pq-signing/signatures). It expires in a year. Keep it in your CI secrets as <span class="mono">MORROW_SIGN_UPLOAD_KEY</span>.</p>
+    <div class="field"><label for="sgName">Name</label><input class="inp" id="sgName" maxlength="60" placeholder="release pipeline"></div>`,
+  `<button class="btn" data-close>Cancel</button>${actBtn("Create", "signUploadCreateSubmit", { cls: "btn pri" })}`);
+ACTIONS.signUploadCreateSubmit = async () => {
+  const r = await safe("/pq-signing/upload-keys", { method: "POST", body: { name: $("#sgName").value.trim() } });
+  if (!r.ok) { err(r.err, "Not created"); return; }
+  modal("Copy the upload key now", `<p style="margin-top:0">It is shown once and not stored.</p>
+    <pre class="mono" style="white-space:pre-wrap;word-break:break-all">${H(r.data.secret)}</pre>`,
+    `<button class="btn" data-copy="${H(r.data.secret)}">Copy</button><button class="btn pri" data-close>Done</button>`);
+  retry();
+};
+ACTIONS.signUploadRevoke = async (b) => {
+  const r = await safe(`/pq-signing/upload-keys/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+  if (!r.ok) { err(r.err, "Not revoked"); return; }
+  ok("The upload key no longer works", "Revoked"); retry();
+};
+
 VIEWS.guide = async (host) => {
   const flat = GUIDE.flatMap(g => g.items);
   host.innerHTML = `
@@ -10619,9 +11357,11 @@ function autoTable(list) {
   })), list.slice(0, 200), { max: "420px" });
 }
 </script>
-<link rel="stylesheet" href="/ui/gateway.css?v=20260914-3d">
-<script src="/ui/gateway-scene.js?v=20260915-perf2"></script>
-<script src="/ui/gateway.js?v=20260914-3d"></script>
+<link rel="stylesheet" href="/ui/gateway.css?v=20261113-instrument">
+<script src="/ui/gateway.js?v=20261113-instrument"></script>
+<link rel="stylesheet" href="/ui/fire-drill.css?v=20261115-drill">
+<script src="/ui/fire-drill.js?v=20261115-drill"></script>
+<script src="/ui/wall-links.js?v=20261116-wall"></script>
 <link rel="stylesheet" href="/ui/data-control.css?v=20260925">
 <script src="/ui/data-control.js?v=20260925"></script>
 <script>document.addEventListener("DOMContentLoaded", boot);</script>

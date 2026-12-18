@@ -717,6 +717,125 @@ def compute_org_hndl_dashboard(
     }
 
 
+def _group_score_key(group: tuple) -> tuple:
+    """(port, tls, cipher, key_type, key_bits, days, key_exchange) of a db.hndl_input_groups row,
+    parsed as the HNDL handlers parsed an asset (port from the asset key, 443 when it has none)."""
+    port_s, tls, cipher, key_type, key_bits, key_exchange, days = group[:7]
+    return (int(port_s) if port_s not in (None, "") else 443, tls or "", cipher or "", key_type or "",
+            int(key_bits or 0), int(days), key_exchange or "")
+
+
+def _scorer(q_day_year: int):
+    """score_tls_endpoint_hndl memoized on everything but the host: the score is a function of the
+    port, the observed cryptography and the harvest window."""
+    memo: Dict[tuple, Dict[str, Any]] = {}
+
+    def score(key: tuple) -> Dict[str, Any]:
+        hit = memo.get(key)
+        if hit is None:
+            port, tls, cipher, key_type, key_bits, days, kx = key
+            hit = score_tls_endpoint_hndl(host="", port=port, tls_version=tls, cipher_name=cipher,
+                                          key_type=key_type, key_bits=key_bits, q_day_year=q_day_year,
+                                          first_scan_days_ago=days, key_exchange=kx)
+            memo[key] = hit
+        return hit
+
+    return score
+
+
+def _rank(score: Dict[str, Any]) -> tuple:
+    return (score["exposure_usd"] is not None, score["exposure_usd"] or 0.0)
+
+
+def compute_org_hndl_dashboard_for_estate(groups, members, q_day_year: Optional[int] = None,
+                                          queue_size: int = 50) -> Dict[str, Any]:
+    """compute_org_hndl_dashboard over the whole estate, from db.hndl_input_groups.
+
+    `groups`: [(port_s, tls, cipher, key_type, key_bits, key_exchange, days, count)].
+    `members(groups, limit)`: db.hndl_group_members, the first `limit` assets of those groups in
+    /assets order. Each group is scored once and counted `count` times; the priority queue is filled
+    from the highest-exposure groups, a tie (equal exposure) at a time, so it holds the same assets in
+    the same order as sorting every asset would. The total is summed per group, so it can differ from
+    a per-asset sum in the last cent.
+    """
+    if q_day_year is None:
+        resolved = default_q_day_year()
+        q_day_year, q_day_year_source = resolved["year"], resolved["source"]
+    else:
+        q_day_year_source = "request"
+    score = _scorer(q_day_year)
+    scored = [(g, score(_group_score_key(g)), int(g[7])) for g in groups]
+    tier_counts: Dict[str, int] = {"critical": 0, "high": 0, "medium": 0, "low": 0, UNMEASURED: 0}
+    algo_counts: Dict[str, int] = {}
+    total_exposure, measured, asset_count = 0.0, 0, 0
+    for _, s, n in scored:
+        asset_count += n
+        tier_counts[s["risk_tier"]] = tier_counts.get(s["risk_tier"], 0) + n
+        algo_counts[s["algo_class"]] = algo_counts.get(s["algo_class"], 0) + n
+        if s["exposure_usd"] is not None:
+            total_exposure += s["exposure_usd"] * n
+            measured += n
+    queue: List[Dict[str, Any]] = []
+    buckets: Dict[tuple, List[tuple]] = {}
+    for g, s, _ in scored:
+        buckets.setdefault(_rank(s), []).append(g[:7])
+    counts = {g[:7]: n for g, _, n in scored}
+    ranked: List[tuple] = []
+    covered = 0
+    for i, rank in enumerate(sorted(buckets, reverse=True)):
+        if covered >= queue_size:
+            break
+        for g in buckets[rank]:
+            ranked.append((g, i))
+            covered += counts[g]
+    if ranked and queue_size > 0:
+        for row in members(ranked, queue_size):
+            ak, owner, env = row[0], row[1], row[2]
+            item = dict(score(_group_score_key(row[3:])))
+            item["host"] = str(ak).split(":", 1)[0] or str(ak)
+            item["asset_key"] = ak
+            item["owner"] = owner or ""
+            item["environment"] = env or ""
+            queue.append(item)
+    unmeasured = asset_count - measured
+    return {
+        "q_day_year": q_day_year,
+        "q_day_year_source": q_day_year_source,
+        "total_exposure_usd": round(total_exposure, 2),
+        "asset_count": asset_count,
+        "measured_asset_count": measured,
+        "unmeasured_asset_count": unmeasured,
+        "exposure_basis": (
+            f"Exposure is summed over the {measured} asset(s) whose cryptography was observed; "
+            f"{unmeasured} asset(s) have never been scanned and are excluded rather than "
+            "priced at an assumed algorithm."
+        ),
+        "risk_tier_counts": tier_counts,
+        "top_algo_classes": dict(sorted(algo_counts.items(), key=lambda i: i[1], reverse=True)),
+        "priority_queue": queue,
+        "model_basis": hndl_model_basis(q_day_year, q_day_year_source),
+    }
+
+
+def compute_hndl_timeline_for_estate(groups, years: Optional[List[int]] = None) -> List[Dict[str, Any]]:
+    """compute_hndl_timeline over the whole estate, from db.hndl_input_groups."""
+    if not years:
+        years = [2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035]
+    result = []
+    for y in years:
+        score = _scorer(y)
+        total, critical, high = 0.0, 0, 0
+        for g in groups:
+            s, n = score(_group_score_key(g)), int(g[7])
+            if s["exposure_usd"] is not None:
+                total += s["exposure_usd"] * n
+            critical += n if s["risk_tier"] == "critical" else 0
+            high += n if s["risk_tier"] == "high" else 0
+        result.append({"year": y, "total_exposure_usd": round(total, 2), "critical_count": critical,
+                       "high_count": high})
+    return result
+
+
 def compute_hndl_timeline(
     assets: List[Dict[str, Any]],
     years: Optional[List[int]] = None,

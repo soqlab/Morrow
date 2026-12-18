@@ -88,6 +88,14 @@ from db_postgres import (
     pg_record_webhook_event,
     pg_rotate_webhook_secret,
     pg_save_scan_asset_summaries,
+    pg_asset_scan_latest_ready,
+    pg_backfill_asset_scan_latest,
+    pg_certificate_lifecycle_rows,
+    pg_key_map_rows,
+    pg_hndl_query,
+    pg_asset_latest_evidence,
+    pg_telemetry_scan_counts,
+    pg_count_flight_recorder_events_since,
     pg_save_scan_results,
     pg_save_scan_row,
     pg_set_asset_metadata,
@@ -514,7 +522,175 @@ def _ensure_columns(conn: sqlite3.Connection) -> None:
     add_asset("metadata_json", "ALTER TABLE assets ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
     add_asset("repository_id", "ALTER TABLE assets ADD COLUMN repository_id INTEGER NOT NULL DEFAULT 0")
 
+    _ensure_scan_side_tables(conn)
     conn.commit()
+
+
+#: Every column of `scans` except results_json, in a narrow table of its own.
+#:
+#: SQLite stores a row's columns in order, and in `scans` results_json (about 400 KB for a
+#: 100-endpoint scan, spread over a chain of ~100 overflow pages) comes before summary_json and the
+#: job_* columns, which ALTER TABLE appended. Reading any of those walks the whole overflow chain, so
+#: list_scan_rows(limit=2000) -- the telemetry KPIs' read -- read 800 MB at 100,000 assets (10-14 s).
+#: Triggers keep this copy exact for every writer, including raw SQL, so no write path can forget
+#: it. Postgres keeps large values out of line (TOAST) and needs no such table.
+_SCAN_HEADER_COLUMNS = ("organization_id", "status", "created_at", "progress_json", "error_text",
+                        "summary_json", "job_id", "job_state", "job_started_at", "job_finished_at")
+_SCAN_HEADER_COLS_SQL = ", ".join(_SCAN_HEADER_COLUMNS)
+_SCAN_HEADER_NEW_SQL = ", ".join("NEW." + c for c in _SCAN_HEADER_COLUMNS)
+
+
+def _ensure_scan_side_tables(conn: sqlite3.Connection) -> None:
+    if schema_ensured("scan_side_tables"):
+        return
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS scan_headers (
+            scan_id TEXT PRIMARY KEY,
+            organization_id TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT '',
+            progress_json TEXT NOT NULL DEFAULT '{}',
+            error_text TEXT NOT NULL DEFAULT '',
+            summary_json TEXT NOT NULL DEFAULT '{}',
+            job_id TEXT NOT NULL DEFAULT '',
+            job_state TEXT NOT NULL DEFAULT '',
+            job_started_at TEXT NOT NULL DEFAULT '',
+            job_finished_at TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_headers_org_created ON scan_headers (organization_id, created_at)")
+    # INSERT OR REPLACE INTO scans deletes the old row without firing DELETE triggers (recursive
+    # triggers are off); the INSERT trigger's own INSERT OR REPLACE replaces the header.
+    conn.executescript(
+        f"""
+        CREATE TRIGGER IF NOT EXISTS trg_scans_header_insert AFTER INSERT ON scans BEGIN
+            INSERT OR REPLACE INTO scan_headers (scan_id, {_SCAN_HEADER_COLS_SQL}) VALUES (NEW.id, {_SCAN_HEADER_NEW_SQL});
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_scans_header_update AFTER UPDATE ON scans BEGIN
+            DELETE FROM scan_headers WHERE scan_id = OLD.id AND OLD.id <> NEW.id;
+            INSERT OR REPLACE INTO scan_headers (scan_id, {_SCAN_HEADER_COLS_SQL}) VALUES (NEW.id, {_SCAN_HEADER_NEW_SQL});
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_scans_side_delete AFTER DELETE ON scans BEGIN
+            DELETE FROM scan_headers WHERE scan_id = OLD.id;
+        END;
+        """  # nosec B608  # column lists are the module constant _SCAN_HEADER_COLUMNS
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS morrow_backfills (name TEXT PRIMARY KEY, completed_at TEXT NOT NULL)"
+    )
+    # A database written before these tables existed has scans without a header. Copying them reads
+    # every result blob (minutes at 100,000 assets), so it is not done here: when nothing is missing
+    # the backfill is recorded as done at once, otherwise start_background_backfills() copies them in
+    # small batches and list_scan_rows reads scans the old way until it has finished.
+    if not _backfill_done(conn, SCAN_HEADERS_BACKFILL) and not _scan_headers_missing(conn, 1):
+        _mark_backfill_done(conn, SCAN_HEADERS_BACKFILL)
+    mark_schema_ensured("scan_side_tables")
+
+
+SCAN_HEADERS_BACKFILL = "scan_headers_v1"
+#: (database path, backfill name) pairs known to be complete in this process, so the readers that
+#: depend on a backfill ask the database only until it has finished.
+_BACKFILLS_DONE: set = set()
+
+
+def _backfill_done(conn: sqlite3.Connection, name: str) -> bool:
+    key = (_current_sqlite_path(), name)
+    if key in _BACKFILLS_DONE:
+        return True
+    try:
+        done = conn.execute("SELECT 1 FROM morrow_backfills WHERE name = ?", (name,)).fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
+    if done:
+        _BACKFILLS_DONE.add(key)
+    return done
+
+
+def _mark_backfill_done(conn: sqlite3.Connection, name: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO morrow_backfills (name, completed_at) VALUES (?, ?)", (name, _utc_now_iso()))
+    conn.commit()
+    _BACKFILLS_DONE.add((_current_sqlite_path(), name))
+
+
+def _scan_headers_missing(conn: sqlite3.Connection, limit: int) -> List[str]:
+    """Up to `limit` scan ids without a header (read from the scans primary key only)."""
+    return [r[0] for r in conn.execute(
+        "SELECT id FROM scans s WHERE NOT EXISTS (SELECT 1 FROM scan_headers h WHERE h.scan_id = s.id) LIMIT ?",
+        (int(limit),))]
+
+
+ASSET_INV_BACKFILL = "asset_scan_latest_inventory_v2"
+_JD_SQL = "CASE WHEN {u} GLOB '*Z' OR {u} GLOB '*[+-][0-9][0-9]:[0-9][0-9]' THEN julianday({u}) END"
+
+
+def _asset_inv_pending(conn: sqlite3.Connection, after_rowid: int, limit: int) -> List[int]:
+    """asset_scan_latest rowids after `after_rowid` whose asset is in the inventory but whose
+    asset_updated_at is not set yet (rows written before the column existed)."""
+    return [r[0] for r in conn.execute(
+        "SELECT l.rowid FROM asset_scan_latest l WHERE l.rowid > ? AND (l.asset_updated_at IS NULL OR l.asset_port IS NULL) "
+        "AND EXISTS (SELECT 1 FROM assets a WHERE a.organization_id = l.organization_id AND a.asset_key = l.asset_key "
+        "AND TRIM(a.asset_key) <> '') ORDER BY l.rowid LIMIT ?", (int(after_rowid), int(limit)))]
+
+
+def backfill_asset_inventory_stamps(log: Any = None, batch: int = 2000) -> int:
+    """Set asset_scan_latest.asset_updated_at on rows written before it existed, in short batches."""
+    done, last = 0, 0
+    with closing(get_connection()) as conn:
+        _ensure_asset_scan_latest(conn)
+        if _backfill_done(conn, ASSET_INV_BACKFILL):
+            return 0
+        while True:
+            ids = _asset_inv_pending(conn, last, batch)
+            if not ids:
+                break
+            marks = ",".join("?" * len(ids))
+            conn.execute(
+                "UPDATE asset_scan_latest SET asset_updated_at = (SELECT a.updated_at FROM assets a "  # nosec B608  # placeholders only
+                "WHERE a.organization_id = asset_scan_latest.organization_id AND a.asset_key = asset_scan_latest.asset_key), "
+                "asset_port = CASE WHEN instr(asset_key, ':') > 0 THEN substr(asset_key, instr(asset_key, ':') + 1) ELSE '' END "
+                f"WHERE rowid IN ({marks})", ids)
+            conn.execute(f"UPDATE asset_scan_latest SET asset_updated_jd = {_JD_SQL.format(u='asset_updated_at')} "  # nosec B608  # constant expression and placeholders
+                         f"WHERE rowid IN ({marks})", ids)
+            conn.commit()
+            done += len(ids)
+            last = ids[-1]
+            _BACKFILL_PROGRESS["asset_inventory"] = done
+        _mark_backfill_done(conn, ASSET_INV_BACKFILL)
+    if log:
+        log("asset_scan_latest inventory stamps: %d rows" % done)
+    return done
+
+
+def scan_headers_ready() -> bool:
+    if postgres_main_db_requested():
+        return True
+    with closing(get_connection()) as conn:
+        return _backfill_done(conn, SCAN_HEADERS_BACKFILL)
+
+
+def backfill_scan_headers(log: Any = None, batch: int = 20) -> int:
+    """Copy the header of every scan that has none, `batch` scans per short transaction."""
+    copied = 0
+    with closing(get_connection()) as conn:
+        if _backfill_done(conn, SCAN_HEADERS_BACKFILL):
+            return 0
+        while True:
+            ids = _scan_headers_missing(conn, batch)
+            if not ids:
+                break
+            marks = ",".join("?" * len(ids))
+            conn.execute(
+                f"INSERT OR IGNORE INTO scan_headers (scan_id, {_SCAN_HEADER_COLS_SQL}) "  # nosec B608  # constant column list and placeholders
+                f"SELECT id, {_SCAN_HEADER_COLS_SQL} FROM scans WHERE id IN ({marks})", ids)
+            conn.commit()
+            copied += len(ids)
+            _BACKFILL_PROGRESS["scan_headers"] = copied
+        _mark_backfill_done(conn, SCAN_HEADERS_BACKFILL)
+    if log:
+        log("scan_headers backfill: %d scans copied" % copied)
+    return copied
 
 
 def _ensure_sprint5_tables(conn: sqlite3.Connection) -> None:
@@ -601,6 +777,367 @@ def _ensure_sprint5_tables(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_results_asset ON scan_results(asset_key, scanned_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_results_scan ON scan_results(scan_id)")
     _ensure_scan_result_observation_columns(conn)
+    _ensure_asset_scan_latest(conn)
+
+
+#: asset_scan_latest: one row per asset, the newest scan_results row plus a few fields of the full
+#: result (services/asset_posture.py says what and why).
+_ASSET_LATEST_TABLE_SQL = """
+    CREATE TABLE IF NOT EXISTS asset_scan_latest (
+        organization_id TEXT NOT NULL,
+        asset_key TEXT NOT NULL,
+        result_id INTEGER NOT NULL DEFAULT 0,
+        scan_id TEXT NOT NULL DEFAULT '',
+        scanned_at TEXT NOT NULL DEFAULT '',
+        risk_level TEXT NOT NULL DEFAULT '',
+        quantum_score REAL NOT NULL DEFAULT 0,
+        findings_count INTEGER NOT NULL DEFAULT 0,
+        pq_relevance TEXT NOT NULL DEFAULT '',
+        tls_version TEXT NOT NULL DEFAULT '',
+        key_type TEXT NOT NULL DEFAULT '',
+        sig_algorithm TEXT NOT NULL DEFAULT '',
+        owner TEXT NOT NULL DEFAULT '',
+        team TEXT NOT NULL DEFAULT '',
+        environment TEXT NOT NULL DEFAULT '',
+        criticality TEXT NOT NULL DEFAULT '',
+        key_bits INTEGER,
+        key_curve TEXT,
+        cipher_name TEXT,
+        scan_status TEXT,
+        key_exchange TEXT,
+        host TEXT,
+        port INTEGER,
+        cert_expires_raw TEXT,
+        cert_expires_at TEXT,
+        cert_issuer TEXT,
+        cert_subject TEXT,
+        map_included INTEGER,
+        map_key_type TEXT,
+        map_key_bits INTEGER,
+        map_tls_version TEXT,
+        map_country TEXT,
+        map_risk_score REAL,
+        map_risk_basis TEXT,
+        search_text TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (organization_id, asset_key)
+    )
+"""
+
+
+def _sqlite_has_fts5_trigram(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp._fts5_probe USING fts5(x, tokenize='trigram')")
+        conn.execute("DROP TABLE IF EXISTS temp._fts5_probe")
+        return True
+    except sqlite3.OperationalError:
+        return False
+
+
+ASSET_LATEST_FACTS_BACKFILL = "asset_scan_latest_facts_v1"
+ASSET_LATEST_BACKFILL = "asset_scan_latest_extras_v1"
+
+#: The scan_results columns copied into asset_scan_latest (db._SCAN_FACT_COLUMNS; spelled out here
+#: because this module defines that constant further down).
+_LATEST_FACT_COLUMNS = (
+    "asset_key", "scan_id", "scanned_at", "risk_level", "quantum_score", "findings_count",
+    "pq_relevance", "tls_version", "key_type", "sig_algorithm",
+    "owner", "team", "environment", "criticality",
+    "key_bits", "key_curve", "cipher_name", "scan_status", "key_exchange",
+)
+_LATEST_EXTRA_COLUMNS = (
+    "host", "port", "cert_expires_raw", "cert_expires_at", "cert_issuer", "cert_subject",
+    "map_included", "map_key_type", "map_key_bits", "map_tls_version", "map_country",
+    "map_risk_score", "map_risk_basis",
+)
+#: What /search matches, one field after another (services/asset_posture.SEARCH_COLUMNS). char(31)
+#: separates them so that a term can only match inside one field, as the per-column LIKEs did.
+_LATEST_SEARCH_FIELDS = ("asset_key", "key_type", "sig_algorithm", "tls_version", "risk_level", "owner", "team",
+                         "environment")
+
+
+def _latest_search_sql(prefix: str, present: Optional[set] = None) -> str:
+    parts = []
+    for col in _LATEST_SEARCH_FIELDS:
+        if present is not None and col not in present:
+            parts.append("'unknown'" if col == "risk_level" else "''")
+        elif col == "risk_level":
+            parts.append("LOWER(CASE WHEN COALESCE(%srisk_level, '') = '' THEN 'unknown' ELSE %srisk_level END)"
+                         % (prefix, prefix))
+        else:
+            parts.append("LOWER(COALESCE(%s%s, ''))" % (prefix, col))
+    return " || char(31) || ".join(parts)
+
+
+def _asset_latest_fact_cols_sql() -> str:
+    return ", ".join(("organization_id", "result_id") + _LATEST_FACT_COLUMNS + ("search_text",))
+
+
+#: What a scan_results table without a column (an old or hand-made schema) contributes instead.
+_LATEST_FACT_DEFAULTS = {"quantum_score": "0", "findings_count": "0", "key_bits": "NULL", "key_curve": "NULL",
+                         "cipher_name": "NULL", "scan_status": "NULL", "key_exchange": "NULL"}
+
+
+def _fact_value_exprs(prefix: str, present: Optional[set] = None) -> List[str]:
+    """One SQL expression per _LATEST_FACT_COLUMNS entry, reading `prefix`<column>."""
+    return [prefix + c if present is None or c in present else _LATEST_FACT_DEFAULTS.get(c, "''")
+            for c in _LATEST_FACT_COLUMNS]
+
+
+def _asset_latest_fact_values_sql(prefix: str, present: Optional[set] = None) -> str:
+    rid = "id" if present is None or "id" in present else "rowid"
+    return ", ".join(["%sorganization_id" % prefix, prefix + rid]
+                     + _fact_value_exprs(prefix, present) + [_latest_search_sql(prefix, present)])
+
+
+def _asset_latest_trigger_sql(present: Optional[set] = None) -> str:
+    fact_sets = ", ".join("%s = excluded.%s" % (c, c) for c in _LATEST_FACT_COLUMNS if c != "asset_key")
+    clear_extras = ", ".join("%s = NULL" % c for c in _LATEST_EXTRA_COLUMNS)
+    copy_sets = ", ".join("%s = %s" % (c, v) for c, v in zip(_LATEST_FACT_COLUMNS, _fact_value_exprs("NEW.", present))
+                          if c != "asset_key")
+    cols = _asset_latest_fact_cols_sql()
+    upsert_new = (
+        "INSERT INTO asset_scan_latest (%s) VALUES (%s) "  # nosec B608  # column lists and placeholders are module constants; values are bound
+        "ON CONFLICT (organization_id, asset_key) DO UPDATE SET "
+        "result_id = excluded.result_id, %s, search_text = excluded.search_text, %s "
+        "WHERE excluded.scanned_at > asset_scan_latest.scanned_at "
+        "OR (excluded.scanned_at = asset_scan_latest.scanned_at AND excluded.result_id > asset_scan_latest.result_id)"
+        % (cols, _asset_latest_fact_values_sql("NEW.", present), fact_sets, clear_extras)
+    )
+    promote_old = (
+        "INSERT INTO asset_scan_latest (%s) SELECT %s FROM scan_results sr "  # nosec B608  # column lists and placeholders are module constants; values are bound
+        "WHERE sr.organization_id = OLD.organization_id AND sr.asset_key = OLD.asset_key "
+        "AND NOT EXISTS (SELECT 1 FROM asset_scan_latest l WHERE l.organization_id = OLD.organization_id "
+        "AND l.asset_key = OLD.asset_key) "
+        "ORDER BY sr.scanned_at DESC, sr.id DESC LIMIT 1"
+        % (cols, _asset_latest_fact_values_sql("sr.", present))
+    )
+    drop_old = ("DELETE FROM asset_scan_latest WHERE organization_id = OLD.organization_id "
+                "AND asset_key = OLD.asset_key AND result_id = OLD.id")
+    same_row = ("NEW.id = OLD.id AND NEW.organization_id = OLD.organization_id AND NEW.asset_key = OLD.asset_key "
+                "AND NEW.scanned_at = OLD.scanned_at")
+    return f"""
+        CREATE TRIGGER IF NOT EXISTS trg_scan_results_latest_ins AFTER INSERT ON scan_results BEGIN
+            {upsert_new};
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_scan_results_latest_del AFTER DELETE ON scan_results BEGIN
+            {drop_old};
+            {promote_old};
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_scan_results_latest_upd_same AFTER UPDATE ON scan_results
+        WHEN {same_row} BEGIN
+            UPDATE asset_scan_latest SET {copy_sets}, search_text = {_latest_search_sql("NEW.", present)}
+            WHERE organization_id = NEW.organization_id AND asset_key = NEW.asset_key AND result_id = NEW.id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_scan_results_latest_upd_moved AFTER UPDATE ON scan_results
+        WHEN NOT ({same_row}) BEGIN
+            {drop_old};
+            {promote_old};
+            {upsert_new};
+        END;
+    """  # nosec B608  # column lists are module constants
+
+
+#: Above this many trigram matches /search walks the newest-first index instead of the matches.
+_SEARCH_ROWID_CAP = 2000
+
+
+#: The triggers that keep asset_scan_latest's inventory stamp (asset_updated_at, asset_updated_jd,
+#: asset_port) in step with `assets`. A table rebuild of `assets` (the sprint-14 key migration)
+#: drops them and recreates them around its renames: ALTER TABLE ... RENAME rewrites the trigger
+#: bodies that name the table, and would leave them pointing at the dropped copy.
+_ASSET_INVENTORY_TRIGGERS = ("trg_asset_latest_inv2_new", "trg_assets_latest_inv2_ins", "trg_assets_latest_inv2_upd",
+                             "trg_assets_latest_inv2_del")
+
+
+def _asset_inventory_trigger_sql() -> str:
+    return (
+        """
+                DROP TRIGGER IF EXISTS trg_asset_latest_inv_new;
+                DROP TRIGGER IF EXISTS trg_assets_latest_inv_ins;
+                DROP TRIGGER IF EXISTS trg_assets_latest_inv_upd;
+                DROP TRIGGER IF EXISTS trg_assets_latest_inv_del;
+                CREATE TRIGGER IF NOT EXISTS trg_asset_latest_inv2_new AFTER INSERT ON asset_scan_latest BEGIN
+                    UPDATE asset_scan_latest SET
+                        asset_port = CASE WHEN instr(NEW.asset_key, ':') > 0 THEN substr(NEW.asset_key, instr(NEW.asset_key, ':') + 1) ELSE '' END,
+                        asset_updated_at = (SELECT a.updated_at FROM assets a WHERE a.organization_id = NEW.organization_id
+                                            AND a.asset_key = NEW.asset_key AND TRIM(a.asset_key) <> '')
+                    WHERE rowid = NEW.rowid;
+                    UPDATE asset_scan_latest SET asset_updated_jd = %(jd_col)s WHERE rowid = NEW.rowid;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_assets_latest_inv2_ins AFTER INSERT ON assets BEGIN
+                    UPDATE asset_scan_latest SET asset_updated_at = CASE WHEN TRIM(NEW.asset_key) <> '' THEN NEW.updated_at END,
+                        asset_updated_jd = CASE WHEN TRIM(NEW.asset_key) <> '' THEN %(jd_new)s END
+                    WHERE organization_id = NEW.organization_id AND asset_key = NEW.asset_key;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_assets_latest_inv2_upd AFTER UPDATE OF organization_id, asset_key, updated_at ON assets BEGIN
+                    UPDATE asset_scan_latest SET asset_updated_at = NULL, asset_updated_jd = NULL
+                    WHERE organization_id = OLD.organization_id AND asset_key = OLD.asset_key;
+                    UPDATE asset_scan_latest SET asset_updated_at = CASE WHEN TRIM(NEW.asset_key) <> '' THEN NEW.updated_at END,
+                        asset_updated_jd = CASE WHEN TRIM(NEW.asset_key) <> '' THEN %(jd_new)s END
+                    WHERE organization_id = NEW.organization_id AND asset_key = NEW.asset_key;
+                END;
+                CREATE TRIGGER IF NOT EXISTS trg_assets_latest_inv2_del AFTER DELETE ON assets BEGIN
+                    UPDATE asset_scan_latest SET asset_updated_at = NULL, asset_updated_jd = NULL
+                    WHERE organization_id = OLD.organization_id AND asset_key = OLD.asset_key;
+                END;
+                """ % {"jd_col": _JD_SQL.format(u="asset_updated_at"), "jd_new": _JD_SQL.format(u="NEW.updated_at")}  # nosec B608  # constant expressions
+    )
+
+
+def _drop_asset_inventory_triggers(conn: sqlite3.Connection) -> None:
+    for name in _ASSET_INVENTORY_TRIGGERS:
+        conn.execute("DROP TRIGGER IF EXISTS %s" % name)  # nosec B608  # names are the literals above
+
+
+def _restore_asset_inventory_triggers(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'asset_scan_latest'").fetchone():
+        conn.executescript(_asset_inventory_trigger_sql())
+
+
+def _has_asset_search_index(conn: sqlite3.Connection) -> bool:
+    """Whether the trigram index exists (FTS5 with the trigram tokenizer needs SQLite 3.34+)."""
+    try:
+        return conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'asset_search_fts'").fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def _sync_search_index(conn: sqlite3.Connection, batch: int = 5000) -> bool:
+    """Apply the asset_scan_latest changes recorded in asset_search_dirty to asset_search_fts.
+
+    Called by /search before it queries. False when the index cannot be brought up to date (the
+    caller then reads asset_scan_latest directly, as without an index)."""
+    try:
+        while True:
+            pending = conn.execute("SELECT rowid, row_id FROM asset_search_dirty ORDER BY rowid LIMIT ?",
+                                   (batch,)).fetchall()
+            if not pending:
+                return True
+            upto = pending[-1][0]
+            ids = sorted({r[1] for r in pending})
+            marks = ",".join("?" * len(ids))
+            conn.execute(f"DELETE FROM asset_search_fts WHERE rowid IN ({marks})", ids)  # nosec B608  # placeholders only
+            conn.execute(f"INSERT INTO asset_search_fts (rowid, search_text) SELECT rowid, search_text "  # nosec B608  # placeholders only
+                         f"FROM asset_scan_latest WHERE rowid IN ({marks})", ids)
+            conn.execute("DELETE FROM asset_search_dirty WHERE rowid <= ?", (upto,))
+            conn.commit()
+    except sqlite3.Error:
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        import logging as _logging
+        _logging.getLogger("morrow.db").warning("search index could not be updated; searching without it", exc_info=True)
+        return False
+
+
+def _ensure_asset_scan_latest(conn: sqlite3.Connection) -> None:
+    if schema_ensured("asset_scan_latest"):
+        return
+    conn.execute(_ASSET_LATEST_TABLE_SQL)
+    # The asset's inventory updated_at, NULL when the asset is not in the inventory. Kept by triggers
+    # on assets, so the whole-estate reports (HNDL, the certificate summary) read this one table
+    # through one covering index instead of joining 100,000 assets to it.
+    latest_cols = {r[1] for r in conn.execute("PRAGMA table_info(asset_scan_latest)").fetchall()}
+    for col, ddl in (("asset_updated_at", "TEXT"), ("asset_updated_jd", "REAL"), ("asset_port", "TEXT")):
+        if col not in latest_cols:
+            conn.execute("ALTER TABLE asset_scan_latest ADD COLUMN %s %s" % (col, ddl))  # nosec B608  # literal names
+    # asset_updated_jd is updated_at as a Julian day, NULL when the stamp has no time zone (the HNDL
+    # views count such an asset 365 days old); asset_port is the asset key's port text. Both are
+    # what the HNDL pricing reads per asset, stored so a whole-estate read does arithmetic only.
+    # These triggers read and watch `assets`; a database being upgraded may not have it yet, and a
+    # trigger whose body names a missing table fails every write that fires it. They are created
+    # once `assets` exists (this function runs again then: it is only marked done after them).
+    has_assets = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assets'").fetchone()
+    if has_assets:
+        conn.executescript(_asset_inventory_trigger_sql())
+    # Newest first, as latest_scan_facts_for_org returns them.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_scan_latest_org_scanned"
+                 " ON asset_scan_latest (organization_id, scanned_at DESC, result_id DESC)")
+    # Index-only reads for the certificate report and the key map (see _sqlite_certificate_rows):
+    # visiting 100,000 rows in key order is 100,000 random page reads.
+    conn.execute("DROP INDEX IF EXISTS idx_asset_scan_latest_org_expiry")
+    conn.execute("DROP INDEX IF EXISTS idx_asset_scan_latest_org_expiry_key")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_scan_latest_org_expiry_inv"
+                 " ON asset_scan_latest (organization_id, cert_expires_at, asset_key, asset_updated_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_scan_latest_org_key_expiry"
+                 " ON asset_scan_latest (organization_id, asset_key, cert_expires_at)")
+    # Everything the HNDL views read, in /assets order: they scan this index and nothing else.
+    conn.execute("DROP INDEX IF EXISTS idx_asset_scan_latest_org_key_crypto")
+    conn.execute("DROP INDEX IF EXISTS idx_asset_scan_latest_org_inv")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_scan_latest_org_inv2 ON asset_scan_latest"
+                 " (organization_id, asset_updated_at, asset_key, asset_updated_jd, asset_port, tls_version, cipher_name,"
+                 " key_type, key_bits, key_exchange)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_asset_scan_latest_org_map"
+                 " ON asset_scan_latest (organization_id, map_included, map_country, map_risk_score, map_key_type)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS morrow_backfills (name TEXT PRIMARY KEY, completed_at TEXT NOT NULL)"
+    )
+    # /search: a trigram full-text index over search_text. A trigram phrase query matches any
+    # substring of three or more characters, case-insensitively -- the "contains" that LIKE '%term%'
+    # answered by reading the newest row of every asset.
+    #
+    # Writes never touch the index itself: a trigger on asset_scan_latest (a plain table) records
+    # the changed rowid in asset_search_dirty, and the search path applies those changes before it
+    # queries (_sync_search_index). A virtual-table write inside the scan write path could fail the
+    # scan write itself (CI saw "vtable constructor failed" from such a trigger), and search is
+    # not a reason to lose a scan.
+    for old in ("trg_asset_scan_latest_fts_ins", "trg_asset_scan_latest_fts_del", "trg_asset_scan_latest_fts_upd"):
+        conn.execute("DROP TRIGGER IF EXISTS %s" % old)  # nosec B608  # names are the literals above
+    conn.executescript(
+        """
+        -- No key: a trigger's own conflict clause yields to the triggering statement's, so a unique
+        -- row_id would make a second change to the same asset fail the scan write.
+        CREATE TABLE IF NOT EXISTS asset_search_dirty (row_id INTEGER NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS trg_asset_search_dirty_ins AFTER INSERT ON asset_scan_latest BEGIN
+            INSERT INTO asset_search_dirty (row_id) VALUES (NEW.rowid);
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_asset_search_dirty_upd AFTER UPDATE OF search_text ON asset_scan_latest BEGIN
+            INSERT INTO asset_search_dirty (row_id) VALUES (NEW.rowid);
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_asset_search_dirty_del AFTER DELETE ON asset_scan_latest BEGIN
+            INSERT INTO asset_search_dirty (row_id) VALUES (OLD.rowid);
+        END;
+        """
+    )
+    if _sqlite_has_fts5_trigram(conn):
+        try:
+            conn.execute("DROP TABLE IF EXISTS asset_scan_latest_fts")  # the earlier, trigger-fed form
+        except sqlite3.Error:
+            pass
+        existed = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'asset_search_fts'").fetchone() is not None
+        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS asset_search_fts USING fts5(search_text, tokenize='trigram')")
+        if not existed:
+            # Every current row is indexed by the first search.
+            conn.execute("INSERT INTO asset_search_dirty (row_id) SELECT rowid FROM asset_scan_latest")
+    # The scan_results half of each row is maintained by triggers, so every writer -- raw SQL
+    # included -- keeps it exact: an insert replaces the asset's row when it is newer, an update of
+    # the asset's current row is copied, and deleting it (retention) promotes the next newest row.
+    present = {row[1] for row in conn.execute("PRAGMA table_info(scan_results)").fetchall()}
+    if not {"organization_id", "asset_key", "scanned_at"} <= present:
+        return  # no scan_results table (yet): try again on a later connection
+    conn.executescript(_asset_latest_trigger_sql(present))
+    if not conn.execute("SELECT 1 FROM morrow_backfills WHERE name = ?", (ASSET_LATEST_FACTS_BACKFILL,)).fetchone():
+        # Rows written before the triggers existed: the newest row of every asset, in one statement.
+        conn.execute(
+            f"""
+            INSERT INTO asset_scan_latest ({_asset_latest_fact_cols_sql()})
+            SELECT {_asset_latest_fact_values_sql("sr.", present)} FROM scan_results sr
+            WHERE NOT EXISTS (
+                SELECT 1 FROM scan_results n
+                WHERE n.organization_id = sr.organization_id AND n.asset_key = sr.asset_key
+                  AND (n.scanned_at > sr.scanned_at OR (n.scanned_at = sr.scanned_at AND n.id > sr.id))
+            ) AND true
+            ON CONFLICT (organization_id, asset_key) DO NOTHING
+            """  # nosec B608  # column lists are module constants
+        )
+        conn.execute("INSERT OR REPLACE INTO morrow_backfills (name, completed_at) VALUES (?, ?)",
+                     (ASSET_LATEST_FACTS_BACKFILL, _utc_now_iso()))
+        conn.commit()
+    if has_assets:
+        mark_schema_ensured("asset_scan_latest")
 
 
 #: Key types whose size and curve are fixed by the algorithm itself, so they can be backfilled onto
@@ -1271,9 +1808,11 @@ def _migrate_assets_to_org_pk(conn: sqlite3.Connection) -> None:
         """,
         (DEFAULT_ORG_ID,),
     )
+    _drop_asset_inventory_triggers(conn)
     conn.execute("ALTER TABLE assets RENAME TO __assets_m14_old")
     conn.execute("ALTER TABLE __assets_m14_new RENAME TO assets")
     conn.execute("DROP TABLE __assets_m14_old")
+    _restore_asset_inventory_triggers(conn)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_owner ON assets (owner)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_team ON assets (team)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_env ON assets (environment)")
@@ -1685,6 +2224,7 @@ def init_db():
     if postgres_main_db_requested():
         ensure_postgres_core_schema()
         ensure_postgres_default_org(name="Default Organization")
+        start_background_backfills()
         return
     db_path = os.environ.get('MORROW_SCANNER_DB', DB_PATH)
     with closing(get_connection()) as conn:
@@ -1714,7 +2254,94 @@ def init_db():
         _WEBHOOK_CLAIM_COLUMNS_READY.discard(db_path)
     _schema_initialized_db_path = db_path
     _schema_initialized.set()
+    start_background_backfills()
 
+
+#: Progress of the one-time backfills: {"state": idle|running|done|failed, "scan_headers": scans
+#: copied, "asset_scan_latest": scans read, "total_scans": scans to read}.
+_BACKFILL_PROGRESS: Dict[str, Any] = {"state": "idle"}
+_BACKFILL_LOCK = threading.Lock()
+
+
+def backfill_progress() -> Dict[str, Any]:
+    return dict(_BACKFILL_PROGRESS)
+
+
+def _pending_backfills() -> List[str]:
+    """Which one-time backfills this database still needs. Marks the ones with nothing to do as
+    done, so a fresh or already-upgraded database starts no thread."""
+    pending = []
+    if postgres_main_db_requested():
+        if not pg_asset_scan_latest_ready():
+            pending.append(ASSET_LATEST_BACKFILL)
+        return pending
+    with closing(get_connection()) as conn:
+        _ensure_asset_scan_latest(conn)
+        if not _backfill_done(conn, SCAN_HEADERS_BACKFILL):
+            pending.append(SCAN_HEADERS_BACKFILL)
+        if not _backfill_done(conn, ASSET_INV_BACKFILL):
+            if _asset_inv_pending(conn, 0, 1):
+                pending.append(ASSET_INV_BACKFILL)
+            else:
+                _mark_backfill_done(conn, ASSET_INV_BACKFILL)
+        if not _backfill_done(conn, ASSET_LATEST_BACKFILL):
+            if conn.execute("SELECT 1 FROM asset_scan_latest WHERE map_included IS NULL LIMIT 1").fetchone():
+                pending.append(ASSET_LATEST_BACKFILL)
+            else:
+                _mark_backfill_done(conn, ASSET_LATEST_BACKFILL)
+    return pending
+
+
+def run_pending_backfills() -> None:
+    """Run the one-time backfills in this thread (scripts, tests, and the background thread)."""
+    import logging as _logging
+
+    log = _logging.getLogger("morrow.db").info
+    with _BACKFILL_LOCK:
+        _BACKFILL_PROGRESS["state"] = "running"
+        try:
+            if not postgres_main_db_requested():
+                backfill_scan_headers(log=log)
+                backfill_asset_inventory_stamps(log=log)
+            backfill_asset_scan_latest(log=log)
+            _BACKFILL_PROGRESS["state"] = "done"
+        except Exception:
+            _BACKFILL_PROGRESS["state"] = "failed"
+            _logging.getLogger("morrow.db").exception("one-time backfill failed; it is retried on the next start")
+
+
+def start_background_backfills() -> Optional[threading.Thread]:
+    """Start the one-time backfills of an upgraded database without holding up startup.
+
+    At 100,000 assets they read every scan's results once (658 s on a busy laptop), longer than any
+    platform health check waits. Until each has finished, the readers that depend on it take their
+    previous path: list_scan_rows reads scans, and the certificate, key-map and telemetry views
+    compute as before. A database with nothing to backfill starts no thread.
+    """
+    import logging as _logging
+
+    try:
+        if not _pending_backfills():
+            _BACKFILL_PROGRESS["state"] = "done"
+            return None
+    except Exception:
+        _logging.getLogger("morrow.db").exception("could not check pending backfills")
+        return None
+    if _BACKFILL_PROGRESS.get("state") == "running":
+        return None
+    env = {k: os.environ.get(k) for k in ("MORROW_SCANNER_DB", "MORROW_MAIN_DB_BACKEND", "MORROW_PRODUCT_DATABASE_URL")}
+
+    def _run() -> None:
+        # Only for the database this process was started on (tests switch databases).
+        if any(os.environ.get(k) != v for k, v in env.items()):
+            _BACKFILL_PROGRESS["state"] = "idle"
+            return
+        run_pending_backfills()
+
+    _BACKFILL_PROGRESS["state"] = "running"
+    thread = threading.Thread(target=_run, name="morrow-backfill", daemon=True)
+    thread.start()
+    return thread
 
 
 def save_scan_row(
@@ -1905,16 +2532,33 @@ def list_scan_rows(limit: int = 20) -> List[Dict[str, Any]]:
     if postgres_main_db_requested():
         return pg_list_scan_rows(org_id, limit=limit)
     with closing(get_connection()) as conn:
-        cur = conn.execute(
-            f"""
-            SELECT id, status, created_at, progress_json, error_text, summary_json,
-                   job_id, job_state, job_started_at, job_finished_at
-            FROM scans
-            WHERE rowid IN ({_NEWEST_SCAN_ROWIDS_SQL})
-            ORDER BY datetime(created_at) DESC
-            """,  # nosec B608  # the subquery is the module constant _NEWEST_SCAN_ROWIDS_SQL; org id and limit are bound
-            (org_id, limit),
-        )
+        if _backfill_done(conn, SCAN_HEADERS_BACKFILL):
+            # scan_headers, not scans: summary_json and the job_* columns sit after results_json in
+            # a scans row, so reading them from there walks every selected scan's result blob (see
+            # _ensure_scan_side_tables). Same rows, same order as the rowid subquery on scans.
+            cur = conn.execute(
+                """
+                SELECT scan_id, status, created_at, progress_json, error_text, summary_json,
+                       job_id, job_state, job_started_at, job_finished_at
+                FROM scan_headers
+                WHERE organization_id = ?
+                ORDER BY datetime(created_at) DESC
+                LIMIT ?
+                """,
+                (org_id, limit),
+            )
+        else:
+            # Until the header backfill has finished (see start_background_backfills).
+            cur = conn.execute(
+                f"""
+                SELECT id, status, created_at, progress_json, error_text, summary_json,
+                       job_id, job_state, job_started_at, job_finished_at
+                FROM scans
+                WHERE rowid IN ({_NEWEST_SCAN_ROWIDS_SQL})
+                ORDER BY datetime(created_at) DESC
+                """,  # nosec B608  # the subquery is the module constant _NEWEST_SCAN_ROWIDS_SQL; org id and limit are bound
+                (org_id, limit),
+            )
         rows = cur.fetchall()
 
     out: List[Dict[str, Any]] = []
@@ -2065,6 +2709,7 @@ def upsert_asset(
     repository_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     org_id = current_organization_id()
+    _HNDL_GROUPS_CACHE.clear()
     if postgres_main_db_requested():
         return pg_upsert_asset(
             org_id,
@@ -2693,6 +3338,542 @@ def latest_scan_result_for_asset(asset_key_str: str) -> Optional[Dict[str, Any]]
             (org_id, asset_key_str),
         ).fetchone()
         return dict(row) if row else None
+
+
+def _certificate_sql(dialect: str) -> Dict[str, str]:
+    """The certificate lifecycle report over the whole inventory, in SQL (the Postgres path).
+
+    Every inventory asset is one item, joined to its newest scan's certificate fields
+    (asset_scan_latest); classify_certificate's states map onto comparisons of the normalized expiry
+    with `now` (expired: before now; expiring soon: before now + warning_days + 1 days, since
+    days_remaining is the floor of the difference; high severity: before now + 8 days). Those
+    boundaries are whole days from `now`, so the report's order (severity, days remaining, asset
+    key) is the order of (group, days, asset key) with group 0 = expired or expiring, 1 = unknown,
+    2 = healthy -- which is what the page is keyed on.
+    """
+    p = "%s" if dialect == "pg" else "?"
+    if dialect == "pg":
+        days = "FLOOR(EXTRACT(EPOCH FROM (c.cert_expires_at::timestamptz - %s::timestamptz)) / 86400)::integer" % p
+    else:
+        diff = "(julianday(c.cert_expires_at) - julianday(%s))" % p
+        days = "(CAST(%s AS INTEGER) - (%s < CAST(%s AS INTEGER)))" % (diff, diff, diff)
+    base = (
+        "SELECT a.asset_key, a.owner, a.team, a.repository_id, COALESCE(r.name, '') AS repository_name, "  # nosec B608  # column lists and placeholders are module constants; values are bound
+        "l.scan_id, l.scanned_at, l.cert_expires_raw, l.cert_expires_at, l.cert_issuer, l.cert_subject "
+        "FROM assets a "
+        "LEFT JOIN asset_scan_latest l ON l.organization_id = a.organization_id AND l.asset_key = a.asset_key "
+        "LEFT JOIN repositories r ON r.organization_id = a.organization_id AND r.id = a.repository_id "
+        "AND a.repository_id <> 0 "
+        "WHERE a.organization_id = %s AND TRIM(a.asset_key) <> ''" % p
+    )
+    summary = (
+        "SELECT COUNT(*) AS total, "  # nosec B608  # column lists and placeholders are module constants; values are bound
+        "COALESCE(SUM(CASE WHEN c.cert_expires_at IS NULL THEN 1 ELSE 0 END), 0) AS unknown, "
+        "COALESCE(SUM(CASE WHEN c.cert_expires_at < {p} THEN 1 ELSE 0 END), 0) AS expired, "
+        "COALESCE(SUM(CASE WHEN c.cert_expires_at >= {p} AND c.cert_expires_at < {p} THEN 1 ELSE 0 END), 0) AS expiring_soon, "
+        "COALESCE(SUM(CASE WHEN c.cert_expires_at >= {p} THEN 1 ELSE 0 END), 0) AS healthy "
+        "FROM ({base}) c"
+    ).format(p=p, base=base)
+    page = (
+        "SELECT z.* FROM (SELECT c.*, "  # nosec B608  # column lists and placeholders are module constants; values are bound
+        "CASE WHEN c.cert_expires_at IS NULL THEN 1 WHEN c.cert_expires_at < {p} THEN 0 ELSE 2 END AS grp, "
+        "CASE WHEN c.cert_expires_at IS NULL THEN 99999 ELSE {days} END AS dd "
+        "FROM ({base}) c) z WHERE (z.grp, z.dd, z.asset_key) > ({p}, {p}, {p}) "
+        "ORDER BY z.grp, z.dd, z.asset_key LIMIT {p}"
+    ).format(base=base, days=days, p=p)
+    return {"summary": summary, "page": page}
+
+
+def encode_certificate_cursor(position: tuple) -> str:
+    raw = json.dumps([int(position[0]), int(position[1]), str(position[2])], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def decode_certificate_cursor(cursor: str) -> tuple:
+    """The (group, days, asset_key) after which a page starts. ValueError for anything else."""
+    try:
+        padded = str(cursor) + "=" * (-len(str(cursor)) % 4)
+        grp, dd, key = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if grp not in (0, 1, 2) or not isinstance(dd, int) or not isinstance(key, str):
+            raise ValueError("bad cursor")
+        return (grp, dd, key)
+    except Exception as exc:
+        raise ValueError("invalid cursor") from exc
+
+
+def certificate_lifecycle_rows(warning_days: int, now: datetime, limit: int,
+                               cursor: Optional[str] = None) -> Dict[str, Any]:
+    """{"summary": counts over the whole inventory, "total": n, "rows": one page, "next_cursor": str|None}.
+
+    Rows come in the report's order (severity, days remaining, asset key), `limit` per page, from
+    after `cursor` (the next_cursor of the previous page). Each row has the asset's inventory fields
+    and its newest scan's certificate fields; the caller classifies it with
+    classify_certificate(now=now), which agrees with the SQL buckets by construction. Days are
+    counted from `now`, so a cursor is meant for paging through one view, not for keeping.
+    """
+    from services.asset_posture import expiry_threshold
+
+    org_id = current_organization_id()
+    after = decode_certificate_cursor(cursor) if cursor else None
+    now_s = expiry_threshold(now)
+    soon = expiry_threshold(now, int(warning_days) + 1)
+    if postgres_main_db_requested():
+        data = pg_certificate_lifecycle_rows(org_id, now_s, soon, int(limit) + 1, after or (-1, 0, ""),
+                                             _certificate_sql("pg"))
+        rows = data["rows"]
+    else:
+        with closing(get_connection()) as conn:
+            conn.row_factory = sqlite3.Row
+            data = _sqlite_certificate_rows(conn, org_id, now, now_s, soon, int(warning_days) + 1,
+                                            int(limit) + 1, after)
+        rows = data["rows"]
+    more = len(rows) > int(limit)
+    rows = rows[:int(limit)]
+    data["rows"] = rows
+    data["next_cursor"] = encode_certificate_cursor((rows[-1]["grp"], rows[-1]["dd"], rows[-1]["asset_key"])) \
+        if more and rows else None
+    return data
+
+
+#: An inventory asset (the certificate report covers the inventory, not scan rows without one).
+_IN_INVENTORY = ("EXISTS (SELECT 1 FROM assets a WHERE a.organization_id = l.organization_id "
+                 "AND a.asset_key = l.asset_key AND TRIM(a.asset_key) <> '')")
+
+
+def _sqlite_certificate_rows(conn: sqlite3.Connection, org_id: str, now: datetime, now_s: str, soon: str,
+                             w1: int, limit: int, after: Optional[tuple]) -> Dict[str, Any]:
+    # Once asset_updated_at is stamped, "in the inventory" is a column of the covering index.
+    in_inventory = "l.asset_updated_at IS NOT NULL" if _backfill_done(conn, ASSET_INV_BACKFILL) else _IN_INVENTORY
+    """certificate_lifecycle_rows on SQLite, reading indexes instead of rows.
+
+    A single join over every asset (as Postgres runs it) visits 100,000 asset rows and 100,000
+    asset_scan_latest rows in key order -- random page reads, 20-70 s on a laptop short of memory.
+    Here the counts come from idx_asset_scan_latest_org_expiry_key and the assets primary key alone,
+    and a page is assembled from index ranges: expired or expiring certificates by expiry (group 0),
+    then assets with no known expiry by key (group 1), then healthy ones by expiry (group 2). Only the
+    listed assets are read in full.
+    """
+    from services.asset_posture import expiry_threshold
+
+    total = int(conn.execute("SELECT COUNT(*) FROM assets WHERE organization_id = ? AND TRIM(asset_key) <> ''",
+                             (org_id,)).fetchone()[0] or 0)
+    s = conn.execute(
+        f"""
+        SELECT COALESCE(SUM(CASE WHEN cert_expires_at < ? THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN cert_expires_at >= ? AND cert_expires_at < ? THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN cert_expires_at >= ? THEN 1 ELSE 0 END), 0)
+        FROM asset_scan_latest l
+        WHERE l.organization_id = ? AND l.cert_expires_at IS NOT NULL AND {in_inventory}
+        """,  # nosec B608  # _IN_INVENTORY is a module constant
+        (now_s, now_s, soon, soon, org_id),
+    ).fetchone()
+    expired, expiring, healthy = (int(v or 0) for v in s)
+    summary = {"expired": expired, "expiring_soon": expiring, "healthy": healthy,
+               "unknown": total - expired - expiring - healthy}
+
+    day_cache: Dict[str, int] = {}
+
+    def days(expires: str) -> int:
+        d = day_cache.get(expires)
+        if d is None:
+            dt = datetime.fromisoformat(expires[:-1]).replace(tzinfo=timezone.utc)
+            d = day_cache[expires] = int((dt - now).total_seconds() // 86400)
+        return d
+
+    def dated(lo: Optional[str], hi: Optional[str], n: int) -> List[tuple]:
+        """[(days, key)] of the first n dated certificates with lo <= expiry < hi, by (days, key):
+        the first n by expiry, widened to the whole of the last day so its key order is complete."""
+        clauses, params = ["l.organization_id = ?", "l.cert_expires_at IS NOT NULL"], [org_id]
+        if lo:
+            clauses.append("l.cert_expires_at >= ?")
+            params.append(lo)
+        if hi:
+            clauses.append("l.cert_expires_at < ?")
+            params.append(hi)
+        where = " AND ".join(clauses + [in_inventory])
+        first = conn.execute(f"SELECT cert_expires_at FROM asset_scan_latest l WHERE {where} "  # nosec B608  # fixed clauses
+                             f"ORDER BY l.cert_expires_at LIMIT ?", (*params, n)).fetchall()
+        if not first or n <= 0:
+            return []
+        day_end = expiry_threshold(now, days(first[-1][0]) + 1)
+        if not hi or day_end < hi:
+            where += " AND l.cert_expires_at < ?"
+            params.append(day_end)
+        rows = conn.execute(f"SELECT asset_key, cert_expires_at FROM asset_scan_latest l WHERE {where}",  # nosec B608  # fixed clauses
+                            params).fetchall()
+        return sorted((days(e), k) for k, e in rows)[:n]
+
+    def dated_after(position: Optional[tuple], lo: Optional[str], hi: Optional[str], n: int) -> List[tuple]:
+        if position is None:
+            return dated(lo, hi, n)
+        _, d, key = position
+        day_lo, day_hi = expiry_threshold(now, d), expiry_threshold(now, d + 1)
+        same_day = [x for x in dated(max(day_lo, lo) if lo else day_lo, min(day_hi, hi) if hi else day_hi, 10 ** 9)
+                    if x > (d, key)]
+        rest = dated(max(day_hi, lo) if lo else day_hi, hi, n - len(same_day[:n])) if len(same_day) < n else []
+        return (same_day + rest)[:n]
+
+    page: List[tuple] = []  # (grp, dd, key)
+    if after is None or after[0] == 0:
+        page += [(0, d, k) for d, k in dated_after(after, None, soon, limit)]
+    if len(page) < limit and (after is None or after[0] <= 1):
+        start_key = after[2] if after and after[0] == 1 else None
+        page += [(1, 99999, r[0]) for r in conn.execute(
+            "SELECT a.asset_key FROM assets a WHERE a.organization_id = ? AND TRIM(a.asset_key) <> '' "  # nosec B608  # column lists and placeholders are module constants; values are bound
+            + ("AND a.asset_key > ? " if start_key is not None else "")
+            + "AND NOT EXISTS (SELECT 1 FROM asset_scan_latest l INDEXED BY idx_asset_scan_latest_org_key_expiry "  # nosec B608  # column lists and placeholders are module constants; values are bound
+            "WHERE l.organization_id = a.organization_id "
+            "AND l.asset_key = a.asset_key AND l.cert_expires_at IS NOT NULL) ORDER BY a.asset_key LIMIT ?",
+            (org_id, *([start_key] if start_key is not None else []), limit - len(page)))]
+    if len(page) < limit:
+        position = after if after and after[0] == 2 else None
+        page += [(2, d, k) for d, k in dated_after(position, soon, None, limit - len(page))]
+    # Only the listed assets are read in full.
+    by_key: Dict[str, Dict[str, Any]] = {}
+    keys = [k for _, _, k in page]
+    for start in range(0, len(keys), 500):
+        chunk = keys[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        for r in conn.execute(
+            f"""
+            SELECT a.asset_key, a.owner, a.team, a.repository_id, COALESCE(r.name, '') AS repository_name,
+                   l.scan_id, l.scanned_at, l.cert_expires_raw, l.cert_expires_at, l.cert_issuer, l.cert_subject
+            FROM assets a
+            LEFT JOIN asset_scan_latest l ON l.organization_id = a.organization_id AND l.asset_key = a.asset_key
+            LEFT JOIN repositories r ON r.organization_id = a.organization_id AND r.id = a.repository_id
+                 AND a.repository_id <> 0
+            WHERE a.organization_id = ? AND a.asset_key IN ({marks})
+            """,  # nosec B608  # only placeholders are interpolated
+            (org_id, *chunk),
+        ):
+            by_key[r["asset_key"]] = dict(r)
+    rows = []
+    for grp, dd, key in page:
+        if key in by_key:
+            rows.append(dict(by_key[key], grp=grp, dd=dd))
+    return {"summary": summary, "total": total, "rows": rows}
+
+
+#: HNDL pricing inputs per asset: the port from the asset key, the newest scan's cryptography and
+#: whole days since the asset's updated_at (at least 30; 365 when the stamp has no time zone).
+_HNDL_GROUP_COLS = ("port_s", "tls", "cipher", "kt", "kb", "kx", "days")
+
+
+def _hndl_inputs_sql(dialect: str) -> str:
+    p = "%s" if dialect == "pg" else "?"
+    if dialect == "pg":
+        port = "CASE WHEN strpos(a.asset_key, ':') > 0 THEN substr(a.asset_key, strpos(a.asset_key, ':') + 1) ELSE '' END"
+        days = "GREATEST(30, FLOOR(EXTRACT(EPOCH FROM (%s::timestamptz - a.updated_at)) / 86400))::integer" % p
+    else:
+        port = "CASE WHEN instr(a.asset_key, ':') > 0 THEN substr(a.asset_key, instr(a.asset_key, ':') + 1) ELSE '' END"
+        diff = "(julianday(%s) - julianday(a.updated_at))" % p
+        days = ("CASE WHEN a.updated_at GLOB '*Z' OR a.updated_at GLOB '*[+-][0-9][0-9]:[0-9][0-9]' "
+                "THEN MAX(30, CAST({d} AS INTEGER) - ({d} < CAST({d} AS INTEGER))) ELSE 365 END").format(d=diff)
+    return (
+        "SELECT a.asset_key AS asset_key, a.updated_at AS updated_at, a.owner AS owner, a.environment AS environment, "  # nosec B608  # column lists and placeholders are module constants; values are bound
+        "{port} AS port_s, COALESCE(l.tls_version, '') AS tls, COALESCE(l.cipher_name, '') AS cipher, "
+        "COALESCE(l.key_type, '') AS kt, COALESCE(l.key_bits, 0) AS kb, COALESCE(l.key_exchange, '') AS kx, "
+        "{days} AS days "
+        "FROM assets a LEFT JOIN asset_scan_latest l ON l.organization_id = a.organization_id AND l.asset_key = a.asset_key "
+        "WHERE a.organization_id = {p} AND a.asset_key <> ''"
+    ).format(port=port, days=days, p=p)
+
+
+#: hndl_input_groups results for HNDL_GROUPS_CACHE_SECONDS: the dashboard and the timeline of one
+#: console view ask for the same grouping, and it is the one whole-estate read they make.
+_HNDL_GROUPS_CACHE: Dict[tuple, tuple] = {}
+HNDL_GROUPS_CACHE_SECONDS = float(os.getenv("MORROW_HNDL_CACHE_SECONDS", "30") or 0)
+
+
+def hndl_input_groups(now: datetime) -> List[tuple]:
+    """hndl_input_groups_uncached, reused for HNDL_GROUPS_CACHE_SECONDS within one organization and
+    calendar minute (the day counts are computed at `now`). 0 turns the cache off."""
+    import time as _time
+
+    if HNDL_GROUPS_CACHE_SECONDS <= 0:
+        return hndl_input_groups_uncached(now)
+    key = ("pg" if postgres_main_db_requested() else _current_sqlite_path(), product_database_url_if_pg(),
+           current_organization_id(), now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M"))
+    hit = _HNDL_GROUPS_CACHE.get(key)
+    if hit and _time.monotonic() - hit[0] < HNDL_GROUPS_CACHE_SECONDS:
+        return list(hit[1])
+    groups = hndl_input_groups_uncached(now)
+    if len(_HNDL_GROUPS_CACHE) > 256:
+        _HNDL_GROUPS_CACHE.clear()
+    _HNDL_GROUPS_CACHE[key] = (_time.monotonic(), tuple(groups))
+    return groups
+
+
+def product_database_url_if_pg() -> str:
+    if not postgres_main_db_requested():
+        return ""
+    return str(os.environ.get("MORROW_PRODUCT_DATABASE_URL") or os.environ.get("DATABASE_URL") or "")
+
+
+def hndl_input_groups_uncached(now: datetime) -> List[tuple]:
+    """The estate's distinct HNDL pricing inputs with how many assets have each:
+    [(port_s, tls_version, cipher_name, key_type, key_bits, key_exchange, days, count)].
+
+    The HNDL views priced only the newest 1,000 assets, one by one; the whole estate collapses to a
+    few hundred distinct inputs, so this is one GROUP BY and the model runs once per group."""
+    org_id = current_organization_id()
+    now_iso = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    pg = postgres_main_db_requested()
+    inner = _hndl_inputs_sql("pg" if pg else "sqlite")
+    cols = ", ".join(_HNDL_GROUP_COLS)
+    sql = f"SELECT {cols}, COUNT(*) FROM ({inner}) x GROUP BY {cols}"  # nosec B608  # fixed SQL text; values are bound
+    params = (now_iso, org_id) if pg else (now_iso, now_iso, now_iso, org_id)
+    if pg:
+        return pg_hndl_query(sql, params)
+    with closing(get_connection()) as conn:
+        if _backfill_done(conn, ASSET_INV_BACKFILL):
+            merged: Dict[tuple, int] = {}
+            for part, part_params in _sqlite_hndl_parts(now_iso, org_id, None):
+                for r in conn.execute(f"SELECT {cols}, COUNT(*) FROM ({part}) x GROUP BY {cols}", part_params):  # nosec B608  # fixed SQL text
+                    merged[tuple(r[:7])] = merged.get(tuple(r[:7]), 0) + int(r[7])
+            return [k + (n,) for k, n in merged.items()]
+        return [tuple(r) for r in conn.execute(sql, params)]
+
+
+def _sqlite_days(column: str) -> str:
+    diff = "(julianday(?) - julianday(%s))" % column
+    return ("CASE WHEN {c} GLOB '*Z' OR {c} GLOB '*[+-][0-9][0-9]:[0-9][0-9]' "
+            "THEN MAX(30, CAST({d} AS INTEGER) - ({d} < CAST({d} AS INTEGER))) ELSE 365 END").format(c=column, d=diff)
+
+
+_SQLITE_PORT = "CASE WHEN instr(asset_key, ':') > 0 THEN substr(asset_key, instr(asset_key, ':') + 1) ELSE '' END"
+
+
+def _sqlite_hndl_parts(now_iso: str, org_id: str, crypto: Optional[Sequence[tuple]] = None) -> List[tuple]:
+    """The HNDL inputs of every inventory asset as two index-only reads: assets with a scan, from
+    idx_asset_scan_latest_org_inv, and assets never scanned, from the assets primary key. Columns:
+    asset_key, updated_at, port_s, tls, cipher, kt, kb, kx, days."""
+    diff = "(? - asset_updated_jd)"
+    scanned = (
+        "SELECT asset_key, asset_updated_at AS updated_at, asset_port AS port_s, COALESCE(tls_version, '') AS tls, "  # nosec B608  # constant SQL text; values are bound
+        "COALESCE(cipher_name, '') AS cipher, COALESCE(key_type, '') AS kt, COALESCE(key_bits, 0) AS kb, "
+        "COALESCE(key_exchange, '') AS kx, "
+        "CASE WHEN asset_updated_jd IS NULL THEN 365 "
+        "ELSE MAX(30, CAST({d} AS INTEGER) - ({d} < CAST({d} AS INTEGER))) END AS days "
+        "FROM asset_scan_latest INDEXED BY idx_asset_scan_latest_org_inv2 "
+        "WHERE organization_id = ? AND asset_updated_at IS NOT NULL"
+    ).format(d=diff)
+    crypto_params: tuple = ()
+    if crypto:
+        # Only the rows whose cryptography is one of `crypto` (the priority queue's groups) get their
+        # inputs computed; the index is still read once, but the rest are filtered on its columns.
+        row = "(?,?,?,?,?)"
+        scanned += (" AND (COALESCE(tls_version, ''), COALESCE(cipher_name, ''), COALESCE(key_type, ''), "
+                    "COALESCE(key_bits, 0), COALESCE(key_exchange, '')) IN (VALUES %s)" % ",".join([row] * len(crypto)))
+        crypto_params = tuple(v for c in crypto for v in c)
+    unscanned = (
+        "SELECT a.asset_key AS asset_key, a.updated_at AS updated_at, {port} AS port_s, '' AS tls, '' AS cipher, "  # nosec B608  # constant SQL text; values are bound
+        "'' AS kt, 0 AS kb, '' AS kx, {days} AS days FROM assets a "
+        "WHERE a.organization_id = ? AND a.asset_key <> '' AND NOT EXISTS (SELECT 1 FROM asset_scan_latest l "
+        "WHERE l.organization_id = a.organization_id AND l.asset_key = a.asset_key)"
+    ).format(port=_SQLITE_PORT.replace("asset_key", "a.asset_key"), days=_sqlite_days("a.updated_at"))
+    three = (now_iso, now_iso, now_iso)
+    now_jd = _julian_day(now_iso)
+    parts = [(scanned, (now_jd, now_jd, now_jd, org_id) + crypto_params)]
+    if crypto is None or ("", "", "", 0, "") in set(tuple(c) for c in crypto):
+        parts.append((unscanned, three + (org_id,)))
+    return parts
+
+
+def _julian_day(iso: str) -> float:
+    """julianday() of an ISO timestamp, as SQLite computes it (so the HNDL day counts agree)."""
+    with closing(sqlite3.connect(":memory:")) as c:
+        return float(c.execute("SELECT julianday(?)", (iso,)).fetchone()[0])
+
+
+def hndl_group_members(now: datetime, ranked_groups: Sequence[tuple], limit: int) -> List[tuple]:
+    """The first `limit` assets ordered by their group's rank, then in /assets order (updated_at,
+    asset_key descending). `ranked_groups`: [(group 7-tuple as hndl_input_groups returns it, rank)].
+    Returns [(asset_key, owner, environment, port_s, tls_version, cipher_name, key_type, key_bits,
+    key_exchange, days)]. One statement for the whole priority queue."""
+    if not ranked_groups or limit <= 0:
+        return []
+    org_id = current_organization_id()
+    now_iso = now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    pg = postgres_main_db_requested()
+    p = "%s" if pg else "?"
+    inner = _hndl_inputs_sql("pg" if pg else "sqlite")
+    row = "(" + ",".join([p] * (len(_HNDL_GROUP_COLS) + 1)) + ")"
+    values = ",".join([row] * len(ranked_groups))
+    cols = ", ".join(_HNDL_GROUP_COLS)
+    on = " AND ".join("g.%s = x.%s" % (c, c) for c in _HNDL_GROUP_COLS)
+    xcols = ", ".join("x." + c for c in _HNDL_GROUP_COLS)
+    sql = (f"WITH g({cols}, rnk) AS (VALUES {values}) "  # nosec B608  # fixed SQL text and placeholders; values are bound
+           f"SELECT x.asset_key, x.owner, x.environment, {xcols} FROM ({inner}) x JOIN g ON {on} "
+           f"ORDER BY g.rnk, x.updated_at DESC, x.asset_key DESC LIMIT {p}")
+    flat = [v for g, rnk in ranked_groups for v in tuple(g) + (int(rnk),)]
+    params = tuple(flat) + ((now_iso, org_id) if pg else (now_iso, now_iso, now_iso, org_id)) + (int(limit),)
+    if not pg:
+        with closing(get_connection()) as conn:
+            if _backfill_done(conn, ASSET_INV_BACKFILL):
+                # One rank at a time, newest first: with a single source the index is walked in
+                # /assets order and the walk stops as soon as the rank has supplied its rows.
+                rows = []
+                for rank in sorted({rk for _, rk in ranked_groups}):
+                    need = int(limit) - len(rows)
+                    if need <= 0:
+                        break
+                    groups = [tuple(g) for g, rk in ranked_groups if rk == rank]
+                    crypto = sorted({g[1:6] for g in groups})
+                    parts = _sqlite_hndl_parts(now_iso, org_id, crypto)
+                    union = " UNION ALL ".join(p for p, _ in parts)
+                    grow = "(" + ",".join("?" * len(_HNDL_GROUP_COLS)) + ")"
+                    rows += conn.execute(
+                        f"SELECT x.asset_key, x.updated_at, {xcols} FROM ({union}) x "  # nosec B608  # fixed SQL text and placeholders
+                        f"WHERE ({xcols}) IN (VALUES {','.join([grow] * len(groups))}) "
+                        f"ORDER BY x.updated_at DESC, x.asset_key DESC LIMIT ?",
+                        tuple(v for _, ps in parts for v in ps) + tuple(v for g in groups for v in g) + (need,)).fetchall()
+                keys = [r[0] for r in rows]
+                people: Dict[str, tuple] = {}
+                for start in range(0, len(keys), 500):
+                    chunk = keys[start:start + 500]
+                    marks = ",".join("?" * len(chunk))
+                    for ak, owner, env in conn.execute(
+                            f"SELECT asset_key, owner, environment FROM assets WHERE organization_id = ? "  # nosec B608  # placeholders only
+                            f"AND asset_key IN ({marks})", (org_id, *chunk)):
+                        people[ak] = (owner, env)
+                return [(r[0],) + people.get(r[0], ("", "")) + tuple(r[2:]) for r in rows]
+    if pg:
+        return pg_hndl_query(sql, params)
+    with closing(get_connection()) as conn:
+        return [tuple(r) for r in conn.execute(sql, params)]
+
+
+def key_map_rows(record_limit: int = 3000) -> Dict[str, Any]:
+    """The key map over every asset's newest scan, aggregated in SQL (asset_scan_latest).
+
+    {"summary": {total, high_risk, without_country, without_key_type},
+     "countries": [{country, key_count, scored_key_count, total_risk}],
+     "records": [the newest `record_limit` keys, newest first]}. Results that carried an error are
+    left out, as build_dark_matter_map leaves them out.
+    """
+    org_id = current_organization_id()
+    if postgres_main_db_requested():
+        return pg_key_map_rows(org_id, int(record_limit))
+    with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        s = conn.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN COALESCE(map_risk_score, 0) >= 0.80 THEN 1 ELSE 0 END), 0) AS high_risk,
+                   COALESCE(SUM(CASE WHEN map_country IS NULL THEN 1 ELSE 0 END), 0) AS without_country,
+                   COALESCE(SUM(CASE WHEN COALESCE(map_key_type, '') = '' THEN 1 ELSE 0 END), 0) AS without_key_type
+            FROM asset_scan_latest WHERE organization_id = ? AND map_included = 1
+            """,
+            (org_id,),
+        ).fetchone()
+        countries = conn.execute(
+            """
+            SELECT map_country AS country, COUNT(*) AS key_count, COUNT(map_risk_score) AS scored_key_count,
+                   COALESCE(SUM(map_risk_score), 0) AS total_risk
+            FROM asset_scan_latest WHERE organization_id = ? AND map_included = 1 AND map_country IS NOT NULL
+            GROUP BY map_country ORDER BY key_count DESC, map_country
+            """,
+            (org_id,),
+        ).fetchall()
+        records = conn.execute(
+            """
+            SELECT host, port, map_key_type AS key_type, map_key_bits AS key_bits, map_tls_version AS tls_version,
+                   map_country AS country, map_risk_score AS risk_score, map_risk_basis AS risk_basis
+            FROM asset_scan_latest WHERE organization_id = ? AND map_included = 1
+            ORDER BY scanned_at DESC, result_id DESC LIMIT ?
+            """,
+            (org_id, max(0, int(record_limit))),
+        ).fetchall()
+    return {"summary": dict(s), "countries": [dict(r) for r in countries], "records": [dict(r) for r in records]}
+
+
+def asset_latest_evidence(asset_keys: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """{asset_key: {"scan_id", "scanned_at"}} for the assets among `asset_keys` that have scan
+    evidence: the newest scan of each, from asset_scan_latest. One query per 500 keys."""
+    keys = list(dict.fromkeys(str(k).strip() for k in (asset_keys or []) if str(k or "").strip()))
+    if not keys:
+        return {}
+    org_id = current_organization_id()
+    if postgres_main_db_requested():
+        return pg_asset_latest_evidence(org_id, keys)
+    out: Dict[str, Dict[str, Any]] = {}
+    with closing(get_connection()) as conn:
+        for start in range(0, len(keys), 500):
+            chunk = keys[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            for ak, scan_id, scanned_at in conn.execute(
+                f"SELECT asset_key, scan_id, scanned_at FROM asset_scan_latest "  # nosec B608  # only placeholders are interpolated
+                f"WHERE organization_id = ? AND asset_key IN ({marks})",
+                (org_id, *chunk),
+            ):
+                out[str(ak)] = {"scan_id": scan_id or "", "scanned_at": scanned_at or ""}
+    return out
+
+
+#: The statuses _telemetry_status_event_type reports as "scan_complete".
+_COMPLETE_SCAN_STATUSES = ("done", "completed", "complete")
+
+
+def telemetry_scan_counts(hour_ago_iso: str, day_ago_iso: str, findings_since_iso: str) -> Dict[str, Any]:
+    """The persisted-scan inputs of /telemetry/kpis, counted in SQL.
+
+    scans_complete_1h  completed scans whose finish time (job_finished_at, else created_at) is within
+                       the hour
+    scans_total        every scan the tenant has (each is one telemetry event)
+    newest_complete_at the newest completed scan's finish time, ISO text, or ""
+    findings_24h       (scan, asset) results since day_ago with critical/high risk
+    findings_events    (scan, asset) results since findings_since that count as finding events
+                       (critical/high risk, or at least one finding)
+    """
+    org_id = current_organization_id()
+    if postgres_main_db_requested():
+        return pg_telemetry_scan_counts(org_id, hour_ago_iso, day_ago_iso, findings_since_iso)
+    statuses = ",".join("'%s'" % s for s in _COMPLETE_SCAN_STATUSES)
+    finished = "datetime(COALESCE(NULLIF(job_finished_at, ''), created_at))"
+    with closing(get_connection()) as conn:
+        row = conn.execute(
+            f"""
+            SELECT COUNT(*),
+                   COALESCE(SUM(CASE WHEN LOWER(status) IN ({statuses}) AND {finished} >= datetime(?) THEN 1 ELSE 0 END), 0),
+                   MAX(CASE WHEN LOWER(status) IN ({statuses}) THEN {finished} END)
+            FROM scan_headers WHERE organization_id = ?
+            """,  # nosec B608  # statuses is the module constant _COMPLETE_SCAN_STATUSES
+            (hour_ago_iso, org_id),
+        ).fetchone()
+        findings = conn.execute(
+            """
+            SELECT COALESCE(SUM(CASE WHEN hot = 1 AND scanned_at >= ? THEN 1 ELSE 0 END), 0), COUNT(*)
+            FROM (
+                SELECT scan_id, asset_key, MAX(scanned_at) AS scanned_at,
+                       MAX(CASE WHEN LOWER(risk_level) IN ('critical', 'high') THEN 1 ELSE 0 END) AS hot,
+                       MAX(findings_count) AS findings
+                FROM scan_results
+                WHERE organization_id = ? AND scanned_at >= ?
+                GROUP BY scan_id, asset_key
+            ) WHERE hot = 1 OR findings > 0
+            """,
+            (day_ago_iso, org_id, findings_since_iso),
+        ).fetchone()
+    newest = str(row[2] or "")
+    return {"scans_total": int(row[0] or 0), "scans_complete_1h": int(row[1] or 0),
+            "newest_complete_at": (newest.replace(" ", "T") + "Z") if newest else "",
+            "findings_24h": int(findings[0] or 0), "findings_events": int(findings[1] or 0)}
+
+
+def count_flight_recorder_events_since(intent: str, since_iso: str) -> Dict[str, int]:
+    """{"since": events with `intent` created at or after since_iso, "total": all with `intent`}."""
+    org_id = current_organization_id()
+    if postgres_main_db_requested():
+        return pg_count_flight_recorder_events_since(org_id, intent, since_iso)
+    with closing(get_connection()) as conn:
+        _ensure_flight_recorder_tables(conn)
+        row = conn.execute(
+            "SELECT COALESCE(SUM(CASE WHEN datetime(created_at) >= datetime(?) THEN 1 ELSE 0 END), 0), COUNT(*) "
+            "FROM flight_recorder_events WHERE organization_id = ? AND intent = ?",
+            (since_iso, org_id, str(intent or "")),
+        ).fetchone()
+    return {"since": int(row[0] or 0), "total": int(row[1] or 0)}
 
 
 # -----------------------------
@@ -4688,6 +5869,7 @@ def delete_organization(organization_id: str, mode: str = "archive") -> Dict[str
         "migration_tasks",
         "remediations",
         "scan_results",
+        "asset_scan_latest",
         "baselines",
         "asset_tags",
         "assets",
@@ -4930,6 +6112,7 @@ def mark_schedule_ran(schedule_id: int, run_at_iso: str, interval_minutes: int, 
 
 def save_scan_asset_summaries(scan_id: str, scanned_at_iso: str, results: list[dict]) -> None:
     org_id = current_organization_id()
+    _HNDL_GROUPS_CACHE.clear()  # this process's cached HNDL grouping is out of date now
     scanned_at_iso = scanned_at_iso or _utc_now_iso()
     if postgres_main_db_requested():
         pg_save_scan_asset_summaries(org_id, scan_id, scanned_at_iso, results)
@@ -4961,7 +6144,12 @@ def save_scan_asset_summaries(scan_id: str, scanned_at_iso: str, results: list[d
             env = (a.get("environment") or "") if isinstance(a, dict) else ""
             crit = (a.get("criticality") or "") if isinstance(a, dict) else ""
 
-            conn.execute(
+            facts = (org_id, ak, scan_id, scanned_at_iso, risk_level, quantum_score, findings_count,
+                     pq_rel, tls_ver, key_type, sig_alg,
+                     owner, team, env, crit,
+                     observed["key_bits"], observed["key_curve"],
+                     observed["cipher_name"], observed["scan_status"], observed["key_exchange"])
+            cur = conn.execute(
                 """
                 INSERT INTO scan_results (
                     organization_id,
@@ -4971,13 +6159,103 @@ def save_scan_asset_summaries(scan_id: str, scanned_at_iso: str, results: list[d
                     key_bits, key_curve, cipher_name, scan_status, key_exchange
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
-                (org_id, ak, scan_id, scanned_at_iso, risk_level, quantum_score, findings_count,
-                 pq_rel, tls_ver, key_type, sig_alg,
-                 owner, team, env, crit,
-                 observed["key_bits"], observed["key_curve"],
-                 observed["cipher_name"], observed["scan_status"], observed["key_exchange"]),
+                facts,
             )
+            # The scan_results trigger has made this row the asset's current one if it is the newest;
+            # add what only the full result carries (certificate, key map). A no-op when it is not.
+            _set_asset_latest_extras(conn, org_id, ak, int(cur.lastrowid or 0), r)
         conn.commit()
+
+
+def _asset_latest_extras_update_sql(placeholder: str = "?") -> str:
+    sets = ", ".join("%s = %s" % (c, placeholder) for c in _LATEST_EXTRA_COLUMNS)
+    return ("UPDATE asset_scan_latest SET %s WHERE organization_id = %s AND asset_key = %s AND result_id = %s"  # nosec B608  # column lists and placeholders are module constants; values are bound
+            % (sets, placeholder, placeholder, placeholder))
+
+
+def _set_asset_latest_extras(conn: sqlite3.Connection, org_id: str, ak: str, result_id: int,
+                             result: Dict[str, Any]) -> None:
+    from services.asset_posture import result_extras
+
+    extras = result_extras(result)
+    conn.execute(_asset_latest_extras_update_sql(),
+                 tuple(extras[c] for c in _LATEST_EXTRA_COLUMNS) + (org_id, ak, int(result_id)))
+
+
+def _result_asset_key_sqlite(result: Dict[str, Any]) -> str:
+    """The asset key save_scan_asset_summaries gives a result on SQLite."""
+    try:
+        return asset_key(result.get("host", ""), int(result.get("port", 443)))
+    except Exception:
+        return ""
+
+
+def asset_scan_latest_ready() -> bool:
+    """Whether asset_scan_latest carries the full-result fields for scans written before it existed
+    (backfill_asset_scan_latest has run). Its scan_results half is always current."""
+    if postgres_main_db_requested():
+        return pg_asset_scan_latest_ready()
+    with closing(get_connection()) as conn:
+        return _backfill_done(conn, ASSET_LATEST_BACKFILL)
+
+
+def backfill_asset_scan_latest(log: Any = None) -> Dict[str, int]:
+    """Add the full-result fields to asset_scan_latest rows that predate it. Runs once, from init_db.
+
+    Each such asset's newest scan is loaded once; within it the last result with that asset key
+    wins -- the one whose scan_results row has the highest id, since save_scan_asset_summaries
+    writes them in order. A row whose scan no longer holds its result keeps NULLs, which every
+    reader takes as "no certificate / key evidence".
+    """
+    if postgres_main_db_requested():
+        return pg_backfill_asset_scan_latest(log=log)
+    from services.asset_posture import result_extras
+
+    started = datetime.now(timezone.utc)
+    stats = {"rows": 0, "scans_read": 0, "filled": 0}
+    with closing(get_connection()) as conn:
+        _ensure_asset_scan_latest(conn)
+        if _backfill_done(conn, ASSET_LATEST_BACKFILL):
+            return stats
+        pending = conn.execute(
+            "SELECT organization_id, scan_id, asset_key, result_id FROM asset_scan_latest WHERE map_included IS NULL"
+        ).fetchall()
+        stats["rows"] = len(pending)
+        by_scan: Dict[tuple, Dict[str, int]] = {}
+        for org, scan_id, ak, rid in pending:
+            by_scan.setdefault((org, scan_id), {})[ak] = int(rid)
+        update = _asset_latest_extras_update_sql()
+        for n, ((org, scan_id), keys) in enumerate(sorted(by_scan.items()), 1):
+            row = conn.execute("SELECT results_json FROM scans WHERE organization_id = ? AND id = ?",
+                               (org, scan_id)).fetchone()
+            stats["scans_read"] += 1
+            try:
+                results = json.loads(row[0] or "[]") if row else []
+            except Exception:
+                results = []
+            last: Dict[str, Dict[str, Any]] = {}
+            for result in results if isinstance(results, list) else []:
+                if isinstance(result, dict):
+                    ak = _result_asset_key_sqlite(result)
+                    if ak in keys:
+                        last[ak] = result
+            params = []
+            for ak, result in last.items():
+                extras = result_extras(result)
+                params.append(tuple(extras[c] for c in _LATEST_EXTRA_COLUMNS) + (org, ak, keys[ak]))
+            if params:
+                conn.executemany(update, params)
+                stats["filled"] += len(params)
+            # Short transactions: the server keeps writing while this runs.
+            conn.commit()
+            _BACKFILL_PROGRESS["asset_scan_latest"] = n
+            _BACKFILL_PROGRESS["total_scans"] = len(by_scan)
+            if log and n % 100 == 0:
+                log("asset_scan_latest backfill: %d/%d scans" % (n, len(by_scan)))
+        _mark_backfill_done(conn, ASSET_LATEST_BACKFILL)
+    if log:
+        log("asset_scan_latest backfill: %s in %.1f s" % (stats, (datetime.now(timezone.utc) - started).total_seconds()))
+    return stats
 
 
 def register_scanned_asset(asset_key_str: str, conn: Optional[sqlite3.Connection] = None) -> None:
@@ -5196,29 +6474,64 @@ def latest_scan_facts_for_org(limit: int = 5000, text_query: str = "") -> list[d
             return pg_latest_scan_facts_for_org(org_id, limit=limit, text_query=term)
         return pg_latest_scan_facts_for_org(org_id, limit=limit)
     columns = ", ".join(_SCAN_FACT_COLUMNS)
-    search = (" AND " + _SCAN_FACT_SEARCH_SQL) if term else ""
-    search_params = [_like_contains(term)] * _SCAN_FACT_SEARCH_TERMS if term else []
     with closing(get_connection()) as conn, conn:
         conn.row_factory = sqlite3.Row
         try:
-            # Walk the tenant's rows newest first (idx_scan_results_org_scanned) and keep a row only
-            # if no newer row exists for its asset (idx_scan_results_org_asset_scanned), stopping at
-            # `limit`. The ROW_NUMBER() window this replaces ranked the tenant's whole history before
-            # the LIMIT applied: 30 s per report at 100,000 assets (200,000 rows), against 0.3 s here.
-            rows = conn.execute(
-                f"""
-                SELECT {columns} FROM scan_results sr
-                WHERE sr.organization_id = ?
-                  AND NOT EXISTS (
-                      SELECT 1 FROM scan_results n
-                      WHERE n.organization_id = sr.organization_id AND n.asset_key = sr.asset_key
-                        AND (n.scanned_at > sr.scanned_at OR (n.scanned_at = sr.scanned_at AND n.id > sr.id))
-                  ){search}
-                ORDER BY sr.scanned_at DESC, sr.id DESC
-                LIMIT ?
-                """,  # nosec B608  # columns are the _SCAN_FACT_COLUMNS constant and search the constant _SCAN_FACT_SEARCH_SQL; org id, terms and limit are bound
-                (org_id, *search_params, limit),
-            ).fetchall()
+            # asset_scan_latest holds exactly the row the NOT EXISTS walk over scan_results found
+            # (the newest per asset by scanned_at, then id), one per asset, so the history is not
+            # read at all: idx_asset_scan_latest_org_scanned is walked newest first to `limit`.
+            if term and len(term) >= 3 and _has_asset_search_index(conn) and _sync_search_index(conn):
+                # Trigram index: a quoted phrase matches any substring, case-insensitively, so this is
+                # the per-column LIKE '%term%' without reading every asset. A rare term at 100,000
+                # assets took 8 s through the walk.
+                phrase = '"' + term.replace('"', '""') + '"'
+                hits = [r[0] for r in conn.execute(
+                    "SELECT rowid FROM asset_search_fts WHERE asset_search_fts MATCH ? LIMIT ?",
+                    (phrase, _SEARCH_ROWID_CAP + 1))]
+                if len(hits) <= _SEARCH_ROWID_CAP:
+                    # A selective term: read just the matching rows and order them.
+                    marks = ",".join("?" * len(hits)) or "NULL"
+                    rows = conn.execute(
+                        f"""
+                        SELECT {columns} FROM asset_scan_latest
+                        WHERE rowid IN ({marks}) AND organization_id = ?
+                        ORDER BY scanned_at DESC, result_id DESC
+                        LIMIT ?
+                        """,  # nosec B608  # columns are the _SCAN_FACT_COLUMNS constant; only placeholders are interpolated
+                        (*hits, org_id, limit),
+                    ).fetchall()
+                else:
+                    # A common term: the newest-first walk meets `limit` matches almost at once.
+                    rows = conn.execute(
+                        f"""
+                        SELECT {columns} FROM asset_scan_latest
+                        WHERE organization_id = ? AND instr(search_text, ?) > 0
+                        ORDER BY scanned_at DESC, result_id DESC
+                        LIMIT ?
+                        """,  # nosec B608  # columns are the _SCAN_FACT_COLUMNS constant; org id, term and limit are bound
+                        (org_id, term, limit),
+                    ).fetchall()
+            elif term:
+                # Under three characters a trigram index cannot help; one narrow row per asset is read.
+                rows = conn.execute(
+                    f"""
+                    SELECT {columns} FROM asset_scan_latest
+                    WHERE organization_id = ? AND instr(search_text, ?) > 0
+                    ORDER BY scanned_at DESC, result_id DESC
+                    LIMIT ?
+                    """,  # nosec B608  # columns are the _SCAN_FACT_COLUMNS constant; org id, term and limit are bound
+                    (org_id, term, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"""
+                    SELECT {columns} FROM asset_scan_latest
+                    WHERE organization_id = ?
+                    ORDER BY scanned_at DESC, result_id DESC
+                    LIMIT ?
+                    """,  # nosec B608  # columns are the _SCAN_FACT_COLUMNS constant; org id and limit are bound
+                    (org_id, limit),
+                ).fetchall()
         except sqlite3.OperationalError as exc:
             if "no such table" in str(exc).lower():
                 try:

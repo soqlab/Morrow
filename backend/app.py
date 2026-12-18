@@ -131,6 +131,8 @@ from db import (
     load_scan_row,
     count_scans,
     list_scan_rows,
+    telemetry_scan_counts,
+    count_flight_recorder_events_since,
     asset_key,
     set_baseline,
     get_baseline,
@@ -280,7 +282,7 @@ from services.q_intel import (
     ingest_milestone as _ingest_milestone,
     get_q_day_probability as _get_q_day_probability,
 )
-from services.dark_matter import build_dark_matter_map as _build_dark_matter_map
+from services.dark_matter import build_dark_matter_map_from_rows as _build_dark_matter_map_from_rows
 from services.quantum_sim import (
     build_simulation_graph as _build_sim_graph,
     run_detonation as _run_detonation,
@@ -682,6 +684,7 @@ from services.auth_issuer import (
     login as _issuer_login,
     create_user as _issuer_create_user,
     get_user_by_id as _issuer_get_user,
+    get_user_by_email as _issuer_get_user_by_email,
     list_users as _issuer_list_users,
     update_user_role as _issuer_update_role,
     deactivate_user as _issuer_deactivate,
@@ -696,6 +699,7 @@ from services.auth_issuer import (
 from services import platform_operators as _platform_operators
 from services import session_revocation as _session_revocation
 from services import api_keys as _api_keys
+from services import mcp_access as _mcp_access
 from services import route_paths as _route_paths  # one canonical path for every route guard
 from services import platform_access as _platform_access
 from services import support_sessions as _support_sessions  # vendor support read-only "view as customer"
@@ -1461,6 +1465,10 @@ async def _lifespan(_app: FastAPI):
     from db import disable_connection_pool, enable_connection_pool
     enable_connection_pool()
     _startup()
+    # Deploy transparency log: one row when the running commit differs from the newest row. A no-op
+    # without a known commit (services/build_info.py) and at most once per process; never raises.
+    from services import deploy_log as _deploy_log_startup
+    await run_in_threadpool(_deploy_log_startup.record_at_startup)
     _start_scheduler()  # in-process thread scheduler
 
     # Scan scheduler (Wave 14) + telemetry push helper
@@ -1496,6 +1504,17 @@ async def _lifespan(_app: FastAPI):
         _cbomwh_init(_db17)
         _push_init(_db17)
         _issuer_init(_db17)
+
+    # One-off, idempotent: bring accounts and memberships that disagree into line, toward the lesser
+    # access, logging each fix by id (services/member_access.py). Never stops the server starting.
+    def _reconcile_access():
+        try:
+            fixes = _member_access.reconcile()
+            if fixes:
+                logging.warning("[access-reconcile] %d account/membership mismatch(es) fixed", len(fixes))
+        except Exception:
+            logging.exception("[access-reconcile] failed; records left as they were")
+    await run_in_threadpool(_reconcile_access)
 
     _drift_start(_db, _push)
 
@@ -1738,17 +1757,14 @@ _CSP_VALUE = str(
 #
 # In production the loopback connect-src entries are dropped too: they exist for local development
 # and have no business in a deployed policy.
-# /check joins the strict list: static/check.html has no inline <script>, no inline event handler
-# and no inline style, every asset it loads is served from this origin, and it makes no third-party
-# request at all. It is also the one page a stranger reaches from a search result, so it is the last
-# place to want a policy that stops nothing.
-# The checker's companion documents (/public-check/*, /abuse, /scanner) join it for the same
-# reasons: no inline <script>, no inline event handler, no inline style, every asset from this
-# origin, and they are read by strangers who arrived from a log line or a search result.
+# /check is on the strict list from when it was a page; it is a redirect now and keeps the policy.
+# The checker's companion documents (/public-check/*, /abuse) are on it because they have no inline
+# <script>, no inline event handler, no inline style, every asset from this origin, and they are
+# read by strangers who arrived from a log line or a search result.
 # "/r/" carries the trailing slash deliberately: this tuple is matched with str.startswith, and a
 # bare "/r" would also claim /repositories, /remediations and /robots.txt.
 _CSP_STRICT_PREFIXES = ("/vendor-admin", "/invite", "/check", "/public-check", "/abuse", "/scanner",
-                        "/r/", "/trial")   # "/trial" also covers "/trial-request"
+                        "/r/", "/trial", "/join", "/signup", "/legal")   # "/trial" also covers "/trial-request"
 _CSP_STRICT_VALUE = str(
     os.getenv(
         "MORROW_CSP_VALUE_STRICT",
@@ -1766,21 +1782,53 @@ _CSP_STRICT_VALUE = str(
 ).strip()
 
 
+from routers import instrument as _instrument  # noqa: E402
+from routers.pq_signing import is_public_path as _pq_signing_public_path  # noqa: E402
+from services import known_routes as _known_routes  # noqa: E402
+
+
+def _instrument_csp_for(path: str) -> str:
+    try:
+        return _instrument.csp_for(path, app) or ""
+    except Exception:
+        return ""
+
+
 def _csp_for(path: str) -> str:
     """The policy for this response. Strict where nothing inline is served."""
+    # The instrument views and their plain twins (routers/instrument.py) get a policy stricter
+    # still: this origin only for every kind of resource, nothing inline, no data from elsewhere.
+    instrument_csp = _instrument_csp_for(path)
+    if instrument_csp:
+        return instrument_csp
     if _CSP_STRICT_VALUE and str(path or "").startswith(_CSP_STRICT_PREFIXES):
         return _CSP_STRICT_VALUE
     if PRODUCTION_ENVIRONMENT and _CSP_VALUE:
         return _CSP_VALUE.replace(" http://127.0.0.1:* http://localhost:*", "")
     return _CSP_VALUE
 
+_WALL_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; "
+             "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+def _is_wall_path(path: str) -> bool:
+    return path in ("/wall", "/api/public/wall") or path.startswith("/ui/wall.")
+
+
 @app.middleware("http")
 async def _security_headers_middleware(request: Request, call_next):
-    response = await call_next(request)
+    return _apply_security_headers(request, await call_next(request))
+
+
+def _apply_security_headers(request: Request, response: Any) -> Any:
+    """The headers every response carries; also used by the auth gate for the 404 it answers itself."""
     path = request.url.path or ""
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    # The wall page and its data carry a display link's token in the fragment and a header; no-referrer
+    # keeps even the page's own address out of any request it makes (services/display_links.py).
+    response.headers["Referrer-Policy"] = ("no-referrer" if _is_wall_path(path)
+                                           else "strict-origin-when-cross-origin")
     response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
     response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
     response.headers["X-API-Version"] = "1"
@@ -1807,9 +1855,24 @@ app.mount("/ui", StaticFiles(directory=os.path.join(BASE_DIR, "static"), html=Tr
 app.mount("/vendor-admin", StaticFiles(directory=os.path.join(BASE_DIR, "static_admin"), html=True), name="vendor_admin")
 
 _INDEX_HTML_PATH = os.path.join(BASE_DIR, "static", "index.html")
-_LANDING_HTML_PATH = os.path.join(BASE_DIR, "static", "landing.html")
 _NOT_FOUND_HTML_PATH = os.path.join(BASE_DIR, "static", "404.html")
 _API_PATH_PREFIXES = ("/v1/", "/api/", "/platform/", "/auth/", "/webhooks/")
+
+
+def _not_found_page(request: Request) -> Optional[Response]:
+    """The 404 page, when a browser asks for one: only for HTML clients and never under an API prefix."""
+    path = request.url.path or ""
+    wants_html = "text/html" in (request.headers.get("accept") or "")
+    if wants_html and not path.startswith(_API_PATH_PREFIXES) and os.path.exists(_NOT_FOUND_HTML_PATH):
+        from fastapi.responses import HTMLResponse
+        with open(_NOT_FOUND_HTML_PATH, encoding="utf-8") as handle:
+            return HTMLResponse(handle.read(), status_code=404)
+    return None
+
+
+def _not_found_response(request: Request) -> Response:
+    """What the router answers for a path no route has: the page for a browser, JSON otherwise."""
+    return _not_found_page(request) or JSONResponse(status_code=404, content={"detail": "Not Found"})
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -1819,12 +1882,9 @@ async def _not_found_page_handler(request: Request, exc: StarletteHTTPException)
     Only a 404, only when the client asks for HTML, and never under an API
     prefix: API clients and tests keep the standard JSON error body.
     """
-    path = request.url.path or ""
-    wants_html = "text/html" in (request.headers.get("accept") or "")
-    if exc.status_code == 404 and wants_html and not path.startswith(_API_PATH_PREFIXES) and os.path.exists(_NOT_FOUND_HTML_PATH):
-        from fastapi.responses import HTMLResponse
-        with open(_NOT_FOUND_HTML_PATH, encoding="utf-8") as handle:
-            return HTMLResponse(handle.read(), status_code=404)
+    page = _not_found_page(request) if exc.status_code == 404 else None
+    if page is not None:
+        return page
     return await _default_http_exception_handler(request, exc)
 
 
@@ -1845,18 +1905,22 @@ async def _pool_exhausted_handler(request: Request, exc: _pg_pool.PoolError):
     )
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 def root():
+    """The live instrument's front page: the question, the domain box, and the live story under it.
+
+    The product overview that used to answer here is still at /launch.
+    """
     from fastapi.responses import HTMLResponse
-    try:
-        with open(_LANDING_HTML_PATH, "r", encoding="utf-8") as f:
-            content = f.read()
-        return HTMLResponse(
-            content=content,
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
-        )
-    except Exception:
+    from services import home_page
+    path = _instrument.page_path(os.path.join(BASE_DIR, "static"))
+    if not os.path.exists(path):
         return RedirectResponse(url="/ui/")
+    # The same page as every instrument view, with the front page's first screen rendered into it
+    # (services/home_page.py): the question and the domain box paint before any script runs.
+    with open(path, encoding="utf-8") as handle:
+        page = home_page.render(handle.read())
+    return HTMLResponse(page, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
 
 
 def _public_static_html(filename: str):
@@ -1874,7 +1938,9 @@ def _public_static_html(filename: str):
 @app.get("/launch", include_in_schema=False)
 @app.get("/landing", include_in_schema=False)
 def public_landing_page():
-    return _public_static_html("landing.html")
+    """The old product overview page was retired with its decorative scenes; its address keeps
+    working and lands on the live instrument instead."""
+    return RedirectResponse(url="/", status_code=308)
 
 
 @app.get("/security", include_in_schema=False)
@@ -1885,12 +1951,11 @@ def public_security_page():
 @app.get("/enterprise-admin", include_in_schema=False)
 @app.get("/admin-page", include_in_schema=False)
 def public_enterprise_admin_page():
-    return _public_static_html("enterprise-admin.html")
-
-
-@app.get("/trust-passport-demo", include_in_schema=False)
-def public_trust_passport_demo_page():
-    return _public_static_html("trust-passport-demo.html")
+    """Kept for the operators and buyers who have the link, but no longer something to find: it is
+    out of the sitemap and asks search engines not to index it."""
+    response = _public_static_html("enterprise-admin.html")
+    response.headers["X-Robots-Tag"] = "noindex"
+    return response
 
 
 @app.get("/privacy", include_in_schema=False)
@@ -1909,11 +1974,8 @@ def public_support_page():
 
 
 _PUBLIC_INFO_PAGES = {
-    "/pricing": "pricing.html",
-    "/pilot": "pilot.html",
-    # The free trial request. /auth/register is admin-only, so this page and routers/trial_requests
-    # are the only route a stranger has to an account.
-    "/trial": "trial.html",
+    # Every policy in one place: the footer's "Legal & trust" link.
+    "/legal": "legal.html",
     "/data-boundary": "data-boundary.html",
     "/airlock-deployment": "airlock-deployment.html",
     "/dpa": "dpa.html",
@@ -1922,20 +1984,17 @@ _PUBLIC_INFO_PAGES = {
     # never create an account and by domain owners who never visited at all.
     #
     # None of them sits under /check/, because /check/{domain} is the permalink route and would
-    # swallow /check/terms as a domain name. Two of them are deliberately short, top-level and
-    # guessable -- /abuse and /scanner are what somebody types when they have found a connection in
-    # their logs and no link to follow, which is the entire point of publishing them.
+    # swallow /check/terms as a domain name. /abuse is deliberately short, top-level and guessable:
+    # it is what somebody types when they have found a connection in their logs and no link to
+    # follow, which is the entire point of publishing it.
     "/public-check/terms": "check-terms.html",
     "/public-check/acceptable-use": "check-acceptable-use.html",
     "/public-check/privacy": "check-privacy.html",
     "/abuse": "check-abuse.html",
-    "/scanner": "check-scanner.html",
 }
 
 
-@app.get("/pricing", include_in_schema=False)
-@app.get("/pilot", include_in_schema=False)
-@app.get("/trial", include_in_schema=False)
+@app.get("/legal", include_in_schema=False)
 @app.get("/data-boundary", include_in_schema=False)
 @app.get("/airlock-deployment", include_in_schema=False)
 @app.get("/dpa", include_in_schema=False)
@@ -1943,30 +2002,47 @@ _PUBLIC_INFO_PAGES = {
 @app.get("/public-check/acceptable-use", include_in_schema=False)
 @app.get("/public-check/privacy", include_in_schema=False)
 @app.get("/abuse", include_in_schema=False)
-@app.get("/scanner", include_in_schema=False)
 def public_information_page(request: Request):
-    if request.url.path == "/trial":
-        from routers.trial_requests import self_signup_enabled
-        if self_signup_enabled():
-            return _trial_page_self_signup()
     return _public_static_html(_PUBLIC_INFO_PAGES[request.url.path])
 
 
-_TRIAL_SELF_SIGNUP_SECTION = """<h2>What happens next</h2>
-    <p>We email you a single&#8209;use link. Open it, choose a password, and your workspace is ready. No card, no call, no waiting for a reply.</p>
-    <p>An account here can scan hosts, so it scans only domains you've shown you control: add your domain under <b>Domains</b>, publish the DNS record it gives you, and everything under that domain is yours to scan. That check is what keeps this from being a reconnaissance service pointed at other people's systems.</p>"""
+#: Old pages of the marketing site, retired for the instrument. Each address keeps answering, with a
+#: permanent redirect to what replaced it, so a bookmark or a link in somebody's README still lands.
+#:   /trial, /trial-request   the emailed-link account request. Sign-up is public and free now, with
+#:                            a passkey at /signup; the request API answers 410 (routers/trial_requests.py).
+#:   /scanner                 the old scanner-identity page; /about-scanner says what connects now.
+#: /check is retired in routers/public_check.py, because /check/{domain} lives there too.
+_RETIRED_PAGES = {
+    "/trial": "/signup",
+    "/trial-request": "/signup",
+    "/scanner": "/about-scanner",
+}
 
 
-def _trial_page_self_signup():
-    """/trial when sign-up is automatic: the same page, with the manual-review section replaced."""
-    from fastapi.responses import HTMLResponse
+#: Pages folded into the product itself. Morrow is free, so there is nothing to price and no pilot to
+#: scope, and the Trust Passport is shown inside the console where a real one is made. Each address
+#: answers with a permanent (301) redirect to the instrument; the files stay in static/ unserved.
+_MOVED_TO_HOME = frozenset({"/pricing", "/pilot", "/trust-passport-demo"})
 
-    with open(os.path.join(BASE_DIR, "static", "trial.html"), encoding="utf-8") as handle:
-        page = handle.read()
-    page = re.sub(r"<!--signup:review-->.*?<!--/signup:review-->", _TRIAL_SELF_SIGNUP_SECTION, page, flags=re.S)
-    page = page.replace("A person reviews every request, because an account here can scan hosts.",
-                        "Sign up with your work email; you scan the domains you verify.")
-    return HTMLResponse(page, headers={"Cache-Control": "public, max-age=0, must-revalidate"})
+
+@app.api_route("/pricing", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/pilot", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/trust-passport-demo", methods=["GET", "HEAD"], include_in_schema=False)
+def moved_to_home_page():
+    return RedirectResponse(url="/", status_code=301)
+
+
+@app.api_route("/trial", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/trial-request", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/scanner", methods=["GET", "HEAD"], include_in_schema=False)
+def retired_public_page(request: Request):
+    target = _RETIRED_PAGES[request.url.path]
+    host = str(request.query_params.get("host") or "").strip()
+    if target == "/about-scanner" and host:
+        from urllib.parse import quote
+
+        target += "?host=" + quote(host[:253], safe="")
+    return RedirectResponse(url=target, status_code=308)
 
 
 @app.get("/robots.txt", include_in_schema=False)
@@ -2001,18 +2077,19 @@ def robots_txt(request: Request):
 #: docs/PUBLIC_REGISTRY_DESIGN.md step 4.
 _SITEMAP_PAGES = (
     ("/", "1.0", "weekly"),
-    ("/check", "0.9", "weekly"),
-    ("/trial", "0.8", "monthly"),
-    ("/pricing", "0.7", "monthly"),
+    ("/league", "0.8", "weekly"),
+    ("/algorithms", "0.7", "monthly"),
+    ("/trust", "0.6", "weekly"),
+    ("/plain", "0.5", "weekly"),
     ("/security", "0.7", "monthly"),
-    ("/airlock-deployment", "0.6", "monthly"),
     ("/data-boundary", "0.6", "monthly"),
-    ("/pilot", "0.5", "monthly"),
+    ("/legal", "0.5", "monthly"),
     ("/public-check/terms", "0.4", "yearly"),
     ("/public-check/acceptable-use", "0.4", "yearly"),
     ("/public-check/privacy", "0.4", "yearly"),
     ("/abuse", "0.5", "yearly"),
-    ("/scanner", "0.5", "yearly"),
+    ("/about-scanner", "0.5", "monthly"),
+    ("/threat", "0.6", "monthly"),
     ("/terms", "0.3", "yearly"),
     ("/privacy", "0.3", "yearly"),
     ("/dpa", "0.3", "yearly"),
@@ -2235,7 +2312,7 @@ def _jwt_payload_from_auth_header(auth_header: str) -> Dict[str, Any]:
 
 def _auth_public_path(path: str) -> bool:
     p = str(path or "").strip() or "/"
-    if p in _PUBLIC_INFO_PAGES:
+    if p in _PUBLIC_INFO_PAGES or p in _RETIRED_PAGES or p in _MOVED_TO_HOME:
         return True
     # /status is documented as "suitable for a public/internal status page" and deliberately reports
     # nothing beyond api ok/degraded and database ok/degraded -- no versions, no DSNs, no component
@@ -2247,6 +2324,8 @@ def _auth_public_path(path: str) -> bool:
         "/health",
         "/healthz",
         "/robots.txt",
+        # robots.txt names it, so a crawler must be able to read it without a login.
+        "/sitemap.xml",
         "/favicon.ico",
         "/favicon.svg",
         "/docs",
@@ -2275,6 +2354,37 @@ def _auth_public_path(path: str) -> bool:
         "/reset-password",
         "/auth/password-reset/request",
         "/auth/password-reset/confirm",
+        # Passkey sign-in and registration. Each authenticates from its own payload: a stored,
+        # single-use challenge and a signature, plus an invitation, emailed link or Bearer token
+        # for registration (services/passkeys.py). Rate limited by _RATE_AUTH.
+        "/auth/passkey/login/begin",
+        "/auth/passkey/login/finish",
+        "/auth/passkey/register/begin",
+        "/auth/passkey/register/finish",
+        # Recovery without email: the one-time recovery code in the body is the credential, it works
+        # once, and all it buys is a short-lived ticket that can only register a passkey
+        # (services/recovery_codes.py). Rate limited by _RATE_AUTH and journaled either way.
+        "/auth/recovery-codes/redeem",
+        # Sign in with SOQLAB (services/soqlab_id.py): starting a round trip and coming back from it. Each
+        # authenticates from its own payload (a single-use flow bound to the tab, PKCE, a signed ID token;
+        # linking also checks the Bearer token itself). Rate limited by _RATE_AUTH; 404 while switched off.
+        "/auth/soqlab/start",
+        "/auth/soqlab/callback",
+        # Public sign-up with a passkey (services/signup.py): the page. The ceremony itself is
+        # /auth/passkey/register/begin|finish above, kind "signup", with its own per-address and
+        # global budgets.
+        "/signup",
+        # What an invite link an administrator handed over is for (organization name and role only;
+        # uses nothing up). The link itself is spent by /auth/passkey/register/finish, kind "team".
+        "/auth/invite-links/preview",
+        # Domain team sign-in: the page, the link request (same answer either way) and the link
+        # preview (services/team_join.py).
+        "/join",
+        # Wall mode: the page itself holds no data; its display link is the credential for
+        # /api/public/wall (services/display_links.py).
+        "/wall",
+        "/auth/team-join/request",
+        "/auth/team-join/preview",
         # Console banner source. Anonymous callers only see notices addressed to everyone.
         "/announcements/active",
         # Public halves of the migration-proof signing keys, so a proof can be checked without an account.
@@ -2296,12 +2406,24 @@ def _auth_public_path(path: str) -> bool:
     # has_prefix compares whole segments, so "/r" here does not also claim /repositories or
     # /robots.txt the way a startswith would.
     #
-    # /trial-request is how a stranger asks for an account. It must answer without a login for the
-    # obvious reason, and it grants nothing: it writes one pending row that a person has to act on.
+    # /trial-request was how a stranger asked for an account by email. It is retired and answers 410
+    # (routers/trial_requests.py); it stays public so that answer reaches a caller without a login.
+    #
+    # /api/public is the quantum-readiness grade (routers/public_grade.py): read-only handshake facts
+    # about public hosts, with the same kind of guardrails, enforced in services/public_grade.py.
     if _route_paths.has_prefix(p, ("/check", "/api/public-check", "/r", "/trial-request",
-                                   "/api/trial-request")):
+                                   "/api/trial-request", "/api/public")):
+        return True
+    # The public record of post-quantum signatures (routers/pq_signing.py): read-only pages, JSON and
+    # a badge, plus POST /api/verify, which checks a signature file and stores nothing.
+    if _pq_signing_public_path(p):
         return True
     if p.startswith("/vendor-admin"):
+        return True
+    # The instrument views (/, /<domain>, /league, /atlas, /algorithms, /trust) and /plain: one static
+    # page that reads /api/public, and plain pages rendered from the same guarded services. A dotted
+    # single segment that is one of the app's own routes (/cbom.csv) is never treated as a domain.
+    if _instrument.is_public_path(p, app):
         return True
     # Credential-exchange endpoints must be reachable without a bearer token, otherwise there is no
     # way to obtain one: with MORROW_AUTH_REQUIRED=1 the middleware would answer /auth/login itself
@@ -2418,13 +2540,68 @@ def _public_auth_config() -> Dict[str, Any]:
         "manual_actor_supported": AUTH_MODE != "jwt" or not AUTH_REQUIRED,
         "password_login_enabled": bool(AUTH_ISSUER_ENABLED),
         "password_reset_enabled": bool(AUTH_ISSUER_ENABLED) and _password_reset_available(),
-        # Hosted for customers: the sign-in screen offers email and password only.
+        # Passkeys (services/passkeys.py): offered once the relying party is configured, and with
+        # MORROW_PASSKEYS_ONLY=1 the only way to create or recover an account.
+        "passkeys_enabled": bool(AUTH_ISSUER_ENABLED) and _passkeys_available(),
+        "passkeys_only": bool(AUTH_ISSUER_ENABLED) and _passkeys_only(),
+        # One-time recovery codes (services/recovery_codes.py) buy a new passkey, so they exist
+        # exactly when passkeys do.
+        "recovery_codes_enabled": bool(AUTH_ISSUER_ENABLED) and _passkeys_available(),
+        "team_join_enabled": bool(AUTH_ISSUER_ENABLED) and _passkeys_available() and _password_reset_available(),
+        # Invite links an organization admin makes and hands over (POST /auth/invite-links): nothing
+        # is sent by the server, so they work on a passkeys-only server without mail.
+        "invite_links_enabled": bool(AUTH_ISSUER_ENABLED) and _passkeys_available(),
+        # Public sign-up with a passkey (services/signup.py): a new organization, no email.
+        "signup_enabled": bool(AUTH_ISSUER_ENABLED) and _signup_enabled(),
+        # Hosted for customers: the sign-in screen offers no developer token options.
+        # Sign in with SOQLAB (services/soqlab_id.py): off unless MORROW_SOQLAB_ID_* are all set.
+        "soqlab_id_enabled": bool(AUTH_ISSUER_ENABLED) and _soqlab_id_enabled(),
         "simple_sign_in": str(os.getenv("MORROW_SIGNIN_SIMPLE", "0") or "0").strip().lower() in {"1", "true", "yes", "on"},
     }
 
 
+def _soqlab_id_enabled() -> bool:
+    try:
+        from services import soqlab_id
+        return soqlab_id.enabled()
+    except Exception:
+        return False
+
+
+def _passkeys_available() -> bool:
+    try:
+        from services import passkeys
+        return passkeys.available()
+    except Exception:
+        return False
+
+
+def _passkeys_only() -> bool:
+    try:
+        from services import passkeys
+        return passkeys.passkeys_only()
+    except Exception:
+        return False
+
+
+def _signup_enabled() -> bool:
+    try:
+        from services import signup
+        return signup.enabled()
+    except Exception:
+        return False
+
+
 def _password_reset_available() -> bool:
-    """Reset links are emailed, so both mail and the configured public origin are needed."""
+    """Reset links are emailed, so both mail and the configured public origin are needed.
+
+    Never on a passkeys-only server (MORROW_PASSKEYS_ONLY=1): there, nothing that signs anyone in or
+    gets anyone back in is emailed. Recovery is a recovery code, or a recovery link an admin of the
+    organization hands over; joining is an invite link an admin hands over. Turn the flag off to keep
+    emailed recovery and emailed team sign-in links.
+    """
+    if _passkeys_only():
+        return False
     try:
         from services import invite_links, platform_mail
         return platform_mail.configured() and bool(invite_links.public_base_url_only())
@@ -2439,33 +2616,53 @@ def _public_access_policy() -> Dict[str, Any]:
         "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "principle": "No-login is allowed only for marketing, legal, support, and signed read-only proofs. Customer data, scans, assets, traffic IPs, and admin controls require authentication.",
         "public_no_login": [
-            {"path": "/", "purpose": "public landing page"},
-            {"path": "/pricing", "purpose": "commercial editions and scoping"},
-            {"path": "/pilot", "purpose": "controlled enterprise pilot"},
+            {"path": "/", "purpose": "the live instrument: check a domain, your own connection, live counts"},
+            {"path": "/{domain}", "purpose": "a domain's public grade, decrypt year, fix and history; reads /api/public"},
+            {"path": "/league", "purpose": "top sites by sector, graded weekly by this server"},
+            {"path": "/atlas", "purpose": "zoomable map of graded sites; your own estate only with your own sign-in"},
+            {"path": "/algorithms", "purpose": "algorithm reference and dated history"},
+            {"path": "/trust", "purpose": "running commit, signed page manifest and deploy log"},
+            {"path": "/plain", "purpose": "the same answers as plain HTML without scripts"},
+            {"path": "/api/public", "purpose": "public grade, badge, history, league, build, deploys and manifest; read-only, rate limited"},
+            {"path": "/legal", "purpose": "index of every policy: terms, privacy, data processing, opt-out, security"},
+            {"path": "/pricing", "purpose": "old pricing address; Morrow is free, redirects to /"},
+            {"path": "/pilot", "purpose": "old pilot address; redirects to /"},
             {"path": "/data-boundary", "purpose": "evidence collection and privacy boundary"},
             {"path": "/airlock-deployment", "purpose": "collector deployment guide"},
             {"path": "/dpa", "purpose": "data processing review overview"},
-            {"path": "/launch", "purpose": "public landing page"},
+            {"path": "/launch", "purpose": "old landing address; redirects to /"},
             {"path": "/security", "purpose": "buyer security FAQ and trust posture"},
             {"path": "/privacy", "purpose": "privacy policy"},
             {"path": "/terms", "purpose": "terms of service"},
             {"path": "/support", "purpose": "support and incident process"},
             {"path": "/invite", "purpose": "invitation landing page; accepting still requires sign-in as the invited email"},
-            {"path": "/trust-passport-demo", "purpose": "non-sensitive demo of proof sharing"},
-            {"path": "/check", "purpose": "free public post-quantum readiness check; no account, no tenant data"},
+            {"path": "/trust-passport-demo", "purpose": "old passport overview address; redirects to /"},
+            {"path": "/check", "purpose": "the old checker page; redirects to the instrument at / (or /{domain} with ?domain=)"},
             {"path": "/check/{domain}", "purpose": "the old permalink; redirects to the permanent record at /r/{domain}"},
             {"path": "/r/{domain}", "purpose": "permanent public record of a domain's post-quantum posture; server-rendered, no account"},
             {"path": "/r/{domain}/badge.svg", "purpose": "embeddable posture badge; renders from stored data and never starts a check"},
-            {"path": "/trial-request", "purpose": "request an account; records one pending row, grants nothing until an operator approves it"},
+            {"path": "/trial-request", "purpose": "retired emailed-link account request; the page redirects to passkey sign-up at /signup and the API answers 410"},
             {"path": "/api/public-check", "purpose": "the public checker's API; rate limited per IP, per domain and globally"},
+            {"path": "/api/public/grade/{domain}", "purpose": "public quantum-readiness grade (A-F) of a public HTTPS endpoint; JSON, .txt for terminals; rate limited and cached"},
+            {"path": "/api/public/badge/{domain}.svg", "purpose": "embeddable quantum-readiness grade badge"},
+            {"path": "/api/public/stats", "purpose": "aggregate counts of public grade checks; no names"},
+            {"path": "/api/public/history/{domain}", "purpose": "stored public grades for one public domain"},
+            {"path": "/api/public/exposure/{domain}", "purpose": "the outside services a public domain loads or points at, each given the same guarded key-exchange check; rate limited and cached"},
+            {"path": "/api/public/preflight/{domain}", "purpose": "pre-flight: a classical and a post-quantum ClientHello to port 443 side by side, and whether the larger hello gets through the path; one probe set per domain per few minutes, cached"},
             # The free checker's public documents. A domain owner who found one of our handshakes in
             # their logs has no account and never will, so every one of these has to answer without
-            # a login -- /scanner and /abuse most of all.
+            # a login -- /about-scanner and /abuse most of all.
             {"path": "/public-check/terms", "purpose": "terms of use for the free checker; bind on use, no signup"},
             {"path": "/public-check/acceptable-use", "purpose": "acceptable-use policy for the free checker"},
             {"path": "/public-check/privacy", "purpose": "privacy notice for the free checker: the requester and the checked party"},
             {"path": "/abuse", "purpose": "abuse reports and the never-check-my-domain opt-out"},
-            {"path": "/scanner", "purpose": "scanner identity: what our connections are, for an operator reading their logs"},
+            {"path": "/scanner", "purpose": "the old scanner identity page; redirects to /about-scanner"},
+            {"path": "/about-scanner", "purpose": "the MorrowPQCheck user agent: what the grade, outside-service and watch checks send, how often, and the opt-out"},
+            {"path": "/threat", "purpose": "the quantum threat board: cited evidence of how close a quantum computer that breaks RSA is, and why Morrow says the year it does"},
+            {"path": "/api/public/threat", "purpose": "the threat board's reviewed dataset, its estimate and its sources; /threat.atom lists its editions"},
+            {"path": "/api/public/paste", "purpose": "paste anything: reads a certificate, a server or SSH configuration, a CycloneDX CBOM, a repository link or a .pcap in memory and answers; stores and fetches nothing; rate limited per IP"},
+            {"path": "/api/public/claim/{domain}", "purpose": "whether a domain's owner claimed it by DNS, since when, and their public reply; never who"},
+            {"path": "/api/public/watch-feed/{token}.atom", "purpose": "a person's private feed of changes on the domains they watch; the random token is the credential"},
             {"path": "/auth/login", "purpose": "credential exchange"},
             {"path": "/auth/config", "purpose": "front-end auth bootstrapping"},
         ],
@@ -2989,6 +3186,16 @@ def _is_cheap_path(path: str) -> bool:
     return _is_probe_path(path) or _is_static_path(path)
 
 
+def _is_embed_path(path: str) -> bool:
+    """The live safe badge image (services/safe_badge.py), loaded by visitors of other people's sites.
+
+    It reads stored data from an in-memory cache and never contacts the domain, so it skips the
+    per-organization rate limit (every anonymous visitor of every badged site would share one
+    bucket) and is not written to the traffic monitor: no visitor IP or browser is kept for it.
+    """
+    return path.startswith("/api/public/safe-badge/") and path.endswith(".svg") and path.count("/") == 4
+
+
 def _extract_org_id_from_request(request: Request) -> str:
     payload = getattr(request.state, "auth_claims", {}) if hasattr(request.state, "auth_claims") else {}
     org_id = _extract_org_id_from_payload(payload if isinstance(payload, dict) else {})
@@ -3064,6 +3271,11 @@ async def set_request_auth_context(request: Request, call_next):
     # that is unknown, revoked, expired, out of scope, or aimed at platform/admin routes fails loudly
     # instead of falling back to header identity. The key's organization is authoritative.
     bearer = _jwt_token_from_auth_header(request.headers.get("authorization", ""))
+    # AI assistants over MCP (X-Client: mcp/<tool>): a read-only organization key, GET only, journaled,
+    # and only where MORROW_MCP_ENABLED=1 (off on the hosted service). See services/mcp_access.py.
+    mcp_tool = _mcp_access.tool_name(request.headers.get("x-client", ""))
+    if mcp_tool is not None:
+        return await _mcp_access.handle(request, call_next, bearer, mcp_tool)
     # Vendor support "view as customer" tokens: verified and policed in ONE place, in every auth mode,
     # before any other credential handling (read-only, allow-listed, org-bound, revocable, journaled).
     if _support_sessions.looks_like_support_token(bearer):
@@ -3093,6 +3305,12 @@ async def set_request_auth_context(request: Request, call_next):
             request.state.auth_error = str(err or "invalid bearer token")
         if (AUTH_REQUIRED and not request.state.authenticated
                 and not _auth_public_path(request.url.path) and not _platform_key_authenticates(request)):
+            # A path no route could answer is a 404 for everyone, so a signed-out visitor who
+            # mistypes an address sees the 404 page rather than "missing bearer token". The answer is
+            # built here, never by passing the request on: nothing behind the gate runs unauthenticated.
+            # Any path a route could answer, in any spelling, still gets the 401 below.
+            if not _known_routes.exists(app, request.url.path, ignore=_instrument.is_domain_catch_all):
+                return _apply_security_headers(request, _not_found_response(request))
             await run_in_threadpool(_auth_journal, request, "token.rejected", method="jwt", status_code=401, required=False)
             return JSONResponse(status_code=401, content={"detail": str(request.state.auth_error or "Authentication required")})
     # Validated API requests are activity, not new sign-ins. Never manufacture login events here.
@@ -3181,7 +3399,7 @@ async def audit_write_operations(request: Request, call_next):
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
-    if _is_cheap_path(request.url.path):
+    if _is_cheap_path(request.url.path) or _is_embed_path(request.url.path):
         return await call_next(request)  # see _is_cheap_path
     ip = request.client.host if request.client else "unknown"
     org_id = _extract_org_id_from_request(request)
@@ -3305,7 +3523,7 @@ async def require_api_key(request: Request, call_next):
 
 @app.middleware("http")
 async def traffic_monitoring(request: Request, call_next):
-    if _is_cheap_path(request.url.path):
+    if _is_cheap_path(request.url.path) or _is_embed_path(request.url.path):
         request.state.skip_traffic_record = True
     started = time.time()
     try:
@@ -4190,6 +4408,13 @@ def _ensure_platform_admin_schema() -> None:
         conn.commit()
 
 
+def _is_derived_sqlite_table(name: str) -> bool:
+    """Tables rebuilt from the core data (read models, the search index and its FTS5 shadow
+    tables, backfill markers): not state to archive or migrate. FTS5 shadow tables have no rowid,
+    so copying them failed outright."""
+    return name in {"scan_headers", "asset_search_dirty", "morrow_backfills"} or name.startswith("asset_search_fts")
+
+
 _POSTGRES_NATIVE_OR_ARCHIVED_TABLES = {
     "organizations",
     "repositories",
@@ -4198,6 +4423,7 @@ _POSTGRES_NATIVE_OR_ARCHIVED_TABLES = {
     "baselines",
     "scans",
     "scan_results",
+    "asset_scan_latest",
     "remediations",
     "migration_tasks",
     "validation_jobs",
@@ -4313,11 +4539,13 @@ def _sqlite_feature_state_tables() -> List[Dict[str, Any]]:
                     count = int(conn.execute(f"SELECT COUNT(*) FROM {quoted_name}").fetchone()[0] or 0)  # nosec B608  # table name read from sqlite_master and double-quoted as an identifier
                 except Exception:
                     count = 0
+                derived = _is_derived_sqlite_table(name)
                 out.append({
                     "table": name,
                     "rows": count,
-                    "state": "postgres_native" if name in _POSTGRES_NATIVE_OR_ARCHIVED_TABLES else "sqlite_auxiliary",
-                    "postgres_archive_supported": name not in _POSTGRES_NATIVE_OR_ARCHIVED_TABLES,
+                    "state": ("postgres_native" if name in _POSTGRES_NATIVE_OR_ARCHIVED_TABLES
+                              else "derived" if derived else "sqlite_auxiliary"),
+                    "postgres_archive_supported": name not in _POSTGRES_NATIVE_OR_ARCHIVED_TABLES and not derived,
                 })
             return out
     except Exception as exc:
@@ -8456,56 +8684,16 @@ def api_hndl_tls_dashboard(request: Request, q_day_year: Optional[int] = None):
 
     q_day_year = max(2027, min(int(q_day_year), 2040)) if q_day_year else None
 
-    # Pull all assets + their latest scan result. One batched query, not one per asset: this loop
-    # used to call latest_scan_result_for_asset() for each of up to 1000 assets, which is 1000
-    # sequential round trips and was the whole cost of this endpoint.
-    from db import list_assets, latest_scan_results_for_assets
-    from datetime import datetime, timezone
+    # Every asset of the estate, priced from its newest scan (asset_scan_latest): the estate is grouped
+    # by distinct pricing inputs in SQL and each group is scored once; only the priority queue's assets
+    # are read individually. The view used to price the newest 1,000 assets one by one.
+    from db import hndl_group_members, hndl_input_groups
+    from services.hndl import compute_org_hndl_dashboard_for_estate
 
-    assets_raw = list_assets(limit=1000) or []
-    latest_by_asset = latest_scan_results_for_assets(
-        [str(a.get("asset_key") or "") for a in assets_raw]
-    )
-    asset_inputs = []
-    for a in assets_raw:
-        ak = str(a.get("asset_key") or "")
-        if not ak:
-            continue
-        parts = ak.split(":", 1)
-        host = parts[0]
-        port = int(parts[1]) if len(parts) > 1 else 443
-
-        latest = latest_by_asset.get(ak) or {}
-
-        # Estimate days since first seen (use asset updated_at or default 365)
-        first_seen_days = 365
-        try:
-            updated_at = a.get("updated_at") or latest.get("scanned_at")
-            if updated_at:
-                dt = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
-                first_seen_days = max(30, (datetime.now(timezone.utc) - dt).days)
-        except Exception:
-            pass
-
-        asset_inputs.append({
-            "asset_key": ak,
-            "host": host,
-            "port": port,
-            "tls_version": str(latest.get("tls_version") or ""),
-            # These four are persisted per asset now. key_bits in particular: without it every RSA
-            # asset was priced at the RSA-2048 Q-Day probability and every EC asset at P-256's, so
-            # the dollar figures overstated exposure for every larger key in the estate.
-            "cipher_name": str(latest.get("cipher_name") or ""),
-            "key_type": str(latest.get("key_type") or ""),
-            "key_bits": int(latest.get("key_bits") or 0),
-            "key_exchange": str(latest.get("key_exchange") or ""),
-            "first_scan_days_ago": first_seen_days,
-            "owner": str(a.get("owner") or ""),
-            "environment": str(a.get("environment") or ""),
-        })
-
-    dashboard = compute_org_hndl_dashboard(asset_inputs, q_day_year=q_day_year)
-    dashboard["inventory_coverage"] = _inventory_coverage(len(asset_inputs))
+    now = datetime.now(timezone.utc)
+    dashboard = compute_org_hndl_dashboard_for_estate(
+        hndl_input_groups(now), lambda groups, limit: hndl_group_members(now, groups, limit), q_day_year=q_day_year)
+    dashboard["inventory_coverage"] = _inventory_coverage(dashboard["asset_count"])
     dashboard["organization_id"] = org_id
     dashboard["generated_at"] = _now_iso()
     dashboard["api_version"] = "v1"
@@ -8523,52 +8711,18 @@ def api_hndl_tls_timeline(request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID).strip() or DEFAULT_ORG_ID
     _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="hndl.timeline", resource_type="organization", resource_id=org_id)
 
-    from db import list_assets, latest_scan_results_for_assets
-    from datetime import datetime, timezone
+    # The whole estate, from counts of distinct pricing inputs (see /hndl/dashboard).
+    from db import hndl_input_groups
+    from services.hndl import compute_hndl_timeline_for_estate
 
-    assets_raw = list_assets(limit=1000) or []
-    # Batched for the same reason as /hndl/dashboard: one query, not one per asset.
-    latest_by_asset = latest_scan_results_for_assets(
-        [str(a.get("asset_key") or "") for a in assets_raw]
-    )
-    asset_inputs = []
-    for a in assets_raw:
-        ak = str(a.get("asset_key") or "")
-        if not ak:
-            continue
-        parts = ak.split(":", 1)
-        host = parts[0]
-        port = int(parts[1]) if len(parts) > 1 else 443
-        latest = latest_by_asset.get(ak) or {}
-
-        first_seen_days = 365
-        try:
-            updated_at = a.get("updated_at") or latest.get("scanned_at")
-            if updated_at:
-                dt = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
-                first_seen_days = max(30, (datetime.now(timezone.utc) - dt).days)
-        except Exception:
-            pass
-
-        asset_inputs.append({
-            "asset_key": ak,
-            "host": host,
-            "port": port,
-            "tls_version": str(latest.get("tls_version") or ""),
-            "cipher_name": str(latest.get("cipher_name") or ""),
-            "key_type": str(latest.get("key_type") or ""),
-            "key_bits": int(latest.get("key_bits") or 0),
-            "key_exchange": str(latest.get("key_exchange") or ""),
-            "first_scan_days_ago": first_seen_days,
-        })
-
-    timeline = compute_hndl_timeline(asset_inputs)
+    groups = hndl_input_groups(datetime.now(timezone.utc))
+    timeline = compute_hndl_timeline_for_estate(groups)
     return {
         "api_version": "v1",
         "organization_id": org_id,
         "generated_at": _now_iso(),
         "timeline": timeline,
-        "inventory_coverage": _inventory_coverage(len(asset_inputs)),
+        "inventory_coverage": _inventory_coverage(sum(int(g[7]) for g in groups)),
         "model_basis": _hndl_model_basis(),
     }
 
@@ -8976,15 +9130,24 @@ def api_dark_matter_map(request: Request):
     _require_role(request, allowed_roles=["viewer", "operator", "admin"],
                   action="dark_matter.map", resource_type="organization", resource_id=org_id)
 
-    from db import list_scan_rows, load_scan_row
-    rows = list_scan_rows(limit=30) or []
-    scan_results_list = []
-    for row in rows:
-        full = load_scan_row(str(row.get("id") or ""))
-        if full and full.get("results"):
-            scan_results_list.append(full["results"])
-
-    result = _build_dark_matter_map(scan_results_list)
+    # Every asset's newest scan, aggregated in SQL over asset_scan_latest: meta and country_summary
+    # cover the whole estate and key_records the newest 3,000 keys (coverage says so). This used to
+    # parse the newest 30 scans' full results -- 52 MB of heap and 3-5 s at 100,000 assets -- and
+    # described only those 30 scans.
+    from db import asset_scan_latest_ready, key_map_rows
+    if asset_scan_latest_ready():
+        result = _build_dark_matter_map_from_rows(key_map_rows(record_limit=3000))
+    else:
+        # The one-time backfill of an upgraded database is still running: map the newest 30 scans
+        # as before it existed.
+        from db import list_scan_rows, load_scan_row
+        from services.dark_matter import build_dark_matter_map
+        scan_results_list = []
+        for row in list_scan_rows(limit=30) or []:
+            full = load_scan_row(str(row.get("id") or ""))
+            if full and full.get("results"):
+                scan_results_list.append(full["results"])
+        result = build_dark_matter_map(scan_results_list)
     result["organization_id"] = org_id
     result["generated_at"] = _now_iso()
     result["api_version"] = "v1"
@@ -10782,11 +10945,16 @@ def _actor_from_request(request: Request) -> Dict[str, str]:
         actor_role = DEFAULT_USER_ROLE if DEFAULT_USER_ROLE in VALID_USER_ROLES else "viewer"
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID).strip() or DEFAULT_ORG_ID
     try:
+        # The membership is authoritative for a person's role in the organization
+        # (services/member_access.py); the token's role claim is only used when there is none. A
+        # disabled membership has no role at all, so every role check refuses it.
         member = get_organization_member(org_id, actor_id)
         if member and str(member.get("status") or "").lower() == "active":
             member_role = str(member.get("role") or "").strip().lower()
             if member_role in VALID_USER_ROLES:
                 actor_role = member_role
+        elif member:
+            actor_role = "disabled"
     except Exception as _actor_exc:
         logging.debug("[AUTH] Actor context resolution failed: %s", _actor_exc)
     return {"actor_id": actor_id, "actor_role": actor_role}
@@ -11339,6 +11507,33 @@ _crypto_switch_router = create_crypto_switch_router(
 app.include_router(_crypto_switch_router)
 app.include_router(_crypto_switch_router, prefix="/v1")
 
+# Quantum fire drill: the kill switch planner in dry run against the real inventory, timed
+# (services/fire_drill.py). Drills are org-scoped; scheduled ones run from Celery beat (tasks.py).
+from routers.fire_drill import create_fire_drill_router  # noqa: E402
+from services import fire_drill as _fire_drill  # noqa: E402
+_fire_drill.POLICY_LOADER = lambda org_id: _load_org_policy(org_id)
+_fire_drill_router = create_fire_drill_router(_require_role)
+app.include_router(_fire_drill_router)
+app.include_router(_fire_drill_router, prefix="/v1")
+
+# Board slide in one click: one 16:9 slide (PPTX, PDF) from the risk sentence, the harvest-clock
+# deadline, the most honest trend and the fix queue (services/board_slide.py). Members download it.
+from routers.board_slide import create_board_slide_router  # noqa: E402
+from services import board_slide as _board_slide  # noqa: E402
+_board_slide.ORG_NAME = lambda org_id: (lambda n: "" if n == "Unknown Organization" else n)(
+    str(_report_organization_record(org_id).get("name") or "").strip())
+_board_slide.FIX_NEXT = lambda: list(api_fix_next(scan_id=None, limit=10, min_severity=None, owner=None, team=None,
+                                                  environment=None, criticality=None, tag=None).get("items") or [])
+_board_slide_router = create_board_slide_router(_require_role)
+app.include_router(_board_slide_router)
+app.include_router(_board_slide_router, prefix="/v1")
+
+# Wall mode: one sentence and one number on an office screen, opened by a display link
+# (services/display_links.py). The screen's token reads GET /api/public/wall and nothing else.
+from routers.display_links import create_display_links_router  # noqa: E402
+from services import display_links as _display_links  # noqa: E402
+app.include_router(create_display_links_router(_require_role))
+
 # Passive TLS discovery from proxy logs; routes carry their own /v1 paths (routers/passive_discovery.py).
 from routers.passive_discovery import create_passive_discovery_router  # noqa: E402
 app.include_router(create_passive_discovery_router(_require_role))
@@ -11453,6 +11648,62 @@ app.include_router(create_public_check_router(_PlatformAdminDeps(
     record_event=lambda *args, **kwargs: _record_platform_admin_event(*args, **kwargs),
 )))
 _register_platform_schema("public_check", lambda *_: _public_check.init_tables())
+
+# The public quantum-readiness grade (A-F) at /api/public, called by soqlab.com and by curl. Same
+# stance as the checker above: unauthenticated (listed in _auth_public_path), read-only towards
+# tenants, and guarded in services/public_grade.py (SSRF guard with a pinned address, opt-outs,
+# per-IP/per-domain/global budgets, a concurrency cap and a one-hour cache). It never goes through
+# an organization's scan and never relaxes MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS. Its CORS policy is
+# its own (listed public origins, GET only, no credentials), installed outside the app-wide one.
+from routers.public_grade import PublicApiCorsMiddleware, create_public_grade_router  # noqa: E402
+from services import public_grade as _public_grade  # noqa: E402
+
+app.include_router(create_public_grade_router(_PlatformAdminDeps(
+    client_ip=lambda request: _client_ip_for_monitoring(request),
+)))
+app.add_middleware(PublicApiCorsMiddleware)
+_register_platform_schema("public_grade", lambda *_: _public_grade.init_tables())
+# The quantum threat board's data (routers/threat_board.py): the reviewed, cited dataset behind
+# Morrow's quantum-year estimate; read-only, contacts nothing. The page is /threat (routers/instrument.py).
+from routers.threat_board import create_threat_board_router  # noqa: E402
+
+app.include_router(create_threat_board_router())
+# Make it safe (services/make_safe.py, routers/make_safe.py): the fix for the host's own stack, spaced
+# re-checks through the public grade above, and the signed quantum-safe proof at /r/{domain}/proof.
+# Public under /api/public and /r, which the auth gate already lets through; no tenant data.
+from routers.make_safe import create_make_safe_router  # noqa: E402
+from services import make_safe as _make_safe  # noqa: E402
+
+app.include_router(create_make_safe_router(_PlatformAdminDeps(
+    client_ip=lambda request: _client_ip_for_monitoring(request),
+)))
+_register_platform_schema("make_safe", lambda *_: _make_safe.init_tables())
+from services import make_safe_done as _make_safe_done  # noqa: E402
+
+_register_platform_schema("make_safe_done", lambda *_: _make_safe_done.init_tables())
+# Pre-flight (services/preflight.py, routers/preflight.py): before a team switches on post-quantum key
+# exchange, a classical and a post-quantum ClientHello side by side, to see whether the larger hello gets
+# through the network path. Public on port 443 behind the public grade's guard and opt-outs; signed in
+# for hosts under the organization's verified domains. No tenant data in its table.
+from routers.preflight import create_preflight_router  # noqa: E402
+from services import preflight as _preflight  # noqa: E402
+
+app.include_router(create_preflight_router(_PlatformAdminDeps(
+    client_ip=lambda request: _client_ip_for_monitoring(request),
+    require_role=lambda request, roles, action, resource_type, resource_id="": _require_role(
+        request, roles, action=action, resource_type=resource_type, resource_id=resource_id),
+    org_id=lambda: current_organization_id(),
+    audit=lambda request, action, resource_type, resource_id, details: _audit_event(
+        request, action=action, resource_type=resource_type, resource_id=resource_id, details=details),
+)))
+_register_platform_schema("public_preflight", lambda *_: _preflight.init_tables())
+# The instrument's public evidence, on the same router: the deploy transparency log (appended at
+# startup, below in _lifespan), the league's miss/run tables. No tenant column in any of them.
+from services import deploy_log as _deploy_log  # noqa: E402
+from services import league as _league  # noqa: E402
+
+_register_platform_schema("public_deploy_log", lambda *_: _deploy_log.init_tables())
+_register_platform_schema("public_league", lambda *_: _league.init_tables())
 
 # Trial requests: the route from a stranger to an account. /auth/register is admin-only on purpose,
 # so without this the public site has no path from "this looks useful" to "I have a login". It is
@@ -18280,10 +18531,13 @@ def api_admin_list_users(org_id: str, request: Request):
 @app.post("/admin/orgs/{org_id}/invite")
 @app.post("/v1/admin/orgs/{org_id}/invite")
 def api_admin_invite_user(org_id: str, body: AdminInviteUserRequest, request: Request):
-    """Send a user invitation to an org."""
-    _require_role(request, allowed_roles=["admin"],
-                  action="admin.invite_user", resource_type="organization", resource_id=org_id,
-                  organization_id=org_id)
+    """Send a user invitation to an org. An invitation with an admin role needs the organization's
+    owner when one is recorded (services/member_policy.py)."""
+    actor = _require_role(request, allowed_roles=["admin"],
+                          action="admin.invite_user", resource_type="organization", resource_id=org_id,
+                          organization_id=org_id)
+    _guard_member_change(request, org_id=org_id, caller_ids=[actor["actor_id"]], target_ids=[body.email],
+                         action=_member_policy.GRANT, new_role=body.role, target_label=body.email)
     result = _admin_invite_user(org_id, body.email, body.role, body.invited_by, body.expires_hours)
     if result.get("ok") and result.get("token"):
         # The landing-page link: the token rides in the URL fragment, so it never reaches server logs.
@@ -18354,21 +18608,57 @@ def api_admin_accept_invite(body: AcceptInviteRequest, request: Request):
 @app.put("/admin/users/role")
 @app.put("/v1/admin/users/role")
 def api_admin_update_role(body: AdminUpdateRoleRequest, request: Request):
-    """Change a user's role within an org."""
-    _require_role(request, allowed_roles=["admin"],
-                  action="admin.update_role", resource_type="organization", resource_id=body.org_id,
-                  organization_id=body.org_id)
-    return {"api_version": "v1", **_admin_update_role(body.org_id, body.email, body.new_role, body.actor)}
+    """Change a user's role within an org. Admins' roles, and making someone an admin, need the
+    organization's owner; nobody changes their own role (services/member_policy.py)."""
+    actor = _require_role(request, allowed_roles=["admin"],
+                          action="admin.update_role", resource_type="organization", resource_id=body.org_id,
+                          organization_id=body.org_id)
+    owner_id = _guard_member_change(request, org_id=body.org_id, caller_ids=[actor["actor_id"]],
+                                    target_ids=[body.email], target_roles=_admin_console_roles(body.org_id, body.email),
+                                    action=_member_policy.ROLE, new_role=body.new_role, target_label=body.email)
+    if not _member_access.member_role(body.new_role):
+        return {"api_version": "v1", "ok": False, "error": f"Invalid role: {body.new_role}"}
+    try:
+        result = _apply_member_change(request, org_id=body.org_id, ids=[body.email], kind=_member_access.ROLE,
+                                      role=body.new_role, console_role=body.new_role, by=actor["actor_id"],
+                                      owner_id=owner_id)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        return {"api_version": "v1", "ok": False, "error": "User not found"}
+    return {"api_version": "v1", "ok": True, "email": body.email, **_access_summary(result), "role": body.new_role}
+
+
+def _admin_console_roles(org_id: str, email: str) -> List[str]:
+    """The role(s) admin_users records for this address in the organization."""
+    address = str(email or "").strip().lower()
+    try:
+        return [str(u.get("role") or "") for u in _admin_list_users(org_id)
+                if str(u.get("email") or "").strip().lower() == address]
+    except Exception:
+        logging.debug("[AUTH] admin_users lookup failed", exc_info=True)
+        return []
 
 
 @app.delete("/admin/users")
 @app.delete("/v1/admin/users")
 def api_admin_remove_user(body: AdminRemoveUserRequest, request: Request):
-    """Suspend a user from an org."""
-    _require_role(request, allowed_roles=["admin"],
-                  action="admin.remove_user", resource_type="organization", resource_id=body.org_id,
-                  organization_id=body.org_id)
-    return {"api_version": "v1", **_admin_remove_user(body.org_id, body.email, body.actor)}
+    """Suspend a user from an org. Suspending an admin needs the organization's owner, and the owner
+    can't be suspended from inside the organization (services/member_policy.py)."""
+    actor = _require_role(request, allowed_roles=["admin"],
+                          action="admin.remove_user", resource_type="organization", resource_id=body.org_id,
+                          organization_id=body.org_id)
+    owner_id = _guard_member_change(request, org_id=body.org_id, caller_ids=[actor["actor_id"]],
+                                    target_ids=[body.email], target_roles=_admin_console_roles(body.org_id, body.email),
+                                    action=_member_policy.REMOVE, target_label=body.email)
+    try:
+        result = _apply_member_change(request, org_id=body.org_id, ids=[body.email], kind=_member_access.DEACTIVATE,
+                                      by=actor["actor_id"], owner_id=owner_id)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        return {"api_version": "v1", "ok": False, "error": "User not found"}
+    return {"api_version": "v1", "ok": True, "email": body.email, "status": "suspended", **_access_summary(result)}
 
 
 @app.get("/admin/orgs/{org_id}/rate-limits")
@@ -18768,7 +19058,117 @@ def _telemetry_real_stats(org_id: str) -> Dict[str, Any]:
     }
 
 
+def _aux_telemetry_counts(org_id: str, day_ago: datetime) -> Dict[str, Dict[str, int]]:
+    """{source: {"total", "24h"}} for the SQLite auxiliary evidence tables, counted in SQL. Each
+    total is capped where _fetch_sqlite_telemetry_events caps its read (1,000)."""
+    cutoff = _format_utc_z(day_ago)
+    out: Dict[str, Dict[str, int]] = {}
+    statements = {
+        "hndl_canary_hits": ("SELECT COUNT(*), COALESCE(SUM(CASE WHEN datetime(created_at) >= datetime(?) THEN 1 ELSE 0 END), 0) "
+                             "FROM hndl_canary_hits WHERE organization_id = ?"),
+        "quantum_canary_hits": ("SELECT COUNT(*), COALESCE(SUM(CASE WHEN datetime(h.hit_at) >= datetime(?) THEN 1 ELSE 0 END), 0) "
+                                "FROM quantum_canary_hits h JOIN quantum_canaries q ON q.beacon_token = h.beacon_token "
+                                "WHERE q.org_id = ? AND h.is_bot = 0"),
+        "drift_events": "SELECT COUNT(*), 0 FROM drift_events WHERE ? IS NOT NULL AND org_id = ?",
+    }
+    try:
+        with _db() as db:
+            for source, sql in statements.items():
+                try:
+                    total, recent = db.execute(sql, (cutoff, org_id)).fetchone()
+                    out[source] = {"total": min(int(total or 0), 1000), "24h": int(recent or 0)}
+                except sqlite3.Error:
+                    out[source] = {"total": 0, "24h": 0}
+            try:
+                rows = _push_log(db, org_id, 1000) or []
+            except Exception:
+                rows = []
+            recent = sum(1 for r in rows if (_telemetry_parse_datetime(r.get("created_at")) or _telemetry_epoch()) >= day_ago)
+            out["push_notification_log"] = {"total": len(rows), "24h": recent}
+    except Exception:
+        logging.exception("[TELEMETRY] failed counting auxiliary telemetry tables")
+    return out
+
+
 def _telemetry_real_kpis(org_id: str) -> Dict[str, Any]:
+    """KPI counters over the persisted evidence, counted by the database.
+
+    This used to build up to 5,000 event dicts from six sources -- including list_scan_rows(2000),
+    which on SQLite walked every scan's result blob to reach summary_json -- and count them in
+    Python: 10-14 s at 100,000 assets. Each counter is now a COUNT over its time window, exact
+    within the window; the old ones counted only what fell inside the newest 5,000 events.
+    """
+    from db import scan_headers_ready
+    token = set_current_organization_id(org_id or DEFAULT_ORG_ID)
+    try:
+        headers_ready = scan_headers_ready()
+    finally:
+        reset_current_organization_id(token)
+    if not headers_ready:
+        # The one-time scan_headers backfill of an upgraded database is still running.
+        return _telemetry_real_kpis_from_events(org_id)
+    now = _utc_now()
+    hour_ago = now - timedelta(hours=1)
+    day_ago = now - timedelta(days=1)
+    token = set_current_organization_id(org_id or DEFAULT_ORG_ID)
+    try:
+        scans = telemetry_scan_counts(_format_utc_z(hour_ago), _format_utc_z(day_ago),
+                                      _format_utc_z(now - timedelta(days=30)))
+        runtime = count_flight_recorder_events_since("airlock_runtime_handshake_proof", _format_utc_z(day_ago))
+    finally:
+        reset_current_organization_id(token)
+    aux = _aux_telemetry_counts(org_id, day_ago)
+
+    # The in-process event bus holds what this process saw live. Scan and finding events that name a
+    # scan are already counted from the persisted rows; the bus still says which host the newest
+    # completed scan was, which the persisted scan row does not record.
+    bus = _safe_event_bus_events(org_id, 1000)
+
+    def bus_count(typ: str, cutoff: datetime, *, persisted: bool = False, hot_only: bool = False) -> int:
+        n = 0
+        for event in bus:
+            data = event.get("data") or {}
+            if event.get("type") != typ or _telemetry_dt(event) < cutoff:
+                continue
+            if persisted and data.get("scan_id"):
+                continue
+            if hot_only and str(data.get("risk_level") or "").lower() not in {"critical", "high"}:
+                continue
+            n += 1
+        return n
+
+    last_bus_scan = max((e for e in bus if e.get("type") == "scan_complete"), key=_telemetry_dt, default=None)
+    newest_persisted = _telemetry_parse_datetime(scans.get("newest_complete_at")) or _telemetry_epoch()
+    last_data = (last_bus_scan.get("data") or {}) if last_bus_scan and _telemetry_dt(last_bus_scan) >= newest_persisted else {}
+
+    sources = {
+        "event_bus": len(bus),
+        "scans": min(scans["scans_total"], 2000),
+        "scan_results": min(scans["findings_events"], 5000),
+        "flight_recorder_events": min(runtime["total"], 2000),
+        **{name: counts["total"] for name, counts in aux.items()},
+    }
+    return {
+        "org_id": org_id,
+        "scans_last_hour": scans["scans_complete_1h"] + bus_count("scan_complete", hour_ago, persisted=True),
+        "canary_trips_24h": aux.get("quantum_canary_hits", {}).get("24h", 0) + bus_count("canary_trip", day_ago),
+        "critical_findings_24h": scans["findings_24h"] + bus_count("finding_new", day_ago, persisted=True, hot_only=True),
+        "hndl_alerts_24h": aux.get("hndl_canary_hits", {}).get("24h", 0) + bus_count("hndl_alert", day_ago),
+        "alerts_fired_24h": aux.get("push_notification_log", {}).get("24h", 0) + bus_count("alert_fired", day_ago),
+        "runtime_proofs_24h": runtime["since"] + bus_count("runtime_handshake_proof", day_ago),
+        "last_scan_host": last_data.get("host") or last_data.get("asset_key") or "",
+        "last_scan_risk": last_data.get("risk_level") or "",
+        "evidence_event_count": min(sum(sources.values()), 5000),
+        "evidence_sources": sorted({str(e.get("source")) for e in bus if e.get("source")}
+                                   | {name for name, n in sources.items() if n and name != "event_bus"}),
+        "data_mode": "real_evidence_only",
+        "computed_at": _now_iso(),
+    }
+
+
+def _telemetry_real_kpis_from_events(org_id: str) -> Dict[str, Any]:
+    """The previous implementation of _telemetry_real_kpis, over the merged event list. Kept as the
+    reference the regression tests compare the SQL counters with on small databases."""
     events = _telemetry_real_events(org_id, limit=5000)
     now = _utc_now()
     hour_ago = now - timedelta(hours=1)
@@ -22826,6 +23226,16 @@ from services.migration_milestones import milestones_for as _velocity_milestones
 app.include_router(create_migration_milestones_router(_require_role, _audit_event, _org))
 
 
+# Post-quantum signing for customers: keys on verified domains, the public record at /verify/<domain>.
+from routers.pq_signing import create_pq_signing_router  # noqa: E402
+from services import pq_signing as _pq_signing_schema  # noqa: E402
+
+app.include_router(create_pq_signing_router(_require_role, _audit_event, _org, os.path.join(BASE_DIR, "static"),
+                                            public_base=lambda request: _invite_links.public_base_url_only(),
+                                            limiter=limiter))
+register_deferred_schema("pq_signing", _pq_signing_schema.init_tables)
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # WAVE 13 — ORG-LEVEL CBOM  (fixes CBOM Viewer modal)
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -24723,16 +25133,29 @@ async def auth_login(request: Request):
     def authenticate():
         try:
             with _db() as db:
-                result = _issuer_login(db, email.strip(), password)
-                if not result:
+                # Refuses accounts without a password and accounts that have a passkey.
+                user = _issuer_verify_password(db, email.strip(), password)
+                if not user:
                     _auth_journal(request, "login.failure", subject=email, status_code=401, required=False)
                     raise HTTPException(401, "Invalid credentials")
+                if _passkeys_only():
+                    # MORROW_PASSKEYS_ONLY=1: the password proves who this is, but buys no session. It
+                    # buys a single-use ticket that can do one thing: register a passkey, which then
+                    # deletes the password and signs the account in.
+                    ticket = _passkeys.issue_ticket(db, "enroll", user_id=user["id"], email=user["email"])
+                    _auth_journal(request, "passkey_enrollment.required", user=user, subject=email, required=False)
+                    return {"passkey_enrollment_required": True, "enrollment_token": ticket,
+                            "enrollment_expires_in": _passkeys.ticket_ttl("enroll"),
+                            "user": {"email": user["email"], "full_name": user.get("full_name") or ""}}
+                result = _issuer_start_session(db, user)
                 try:
                     _auth_journal(request, "login.success", user=result["user"], subject=email)
                 except HTTPException:
                     # Never leave a newly minted refresh token usable after a failed audit commit.
                     _issuer_revoke(db, result["refresh_token"])
                     raise
+                # Signed in, but the console makes adding a passkey the next step (which deletes the password).
+                result["passkey_enrollment_required"] = _passkeys_available()
                 return result
         except HTTPException:
             raise
@@ -24754,6 +25177,9 @@ async def auth_register(request: Request):
     """
     _require_auth_issuer_enabled()
     _require_role(request, ["admin"], "auth.register", "user")
+    if _passkeys_only():
+        raise HTTPException(403, "This server uses passkeys only, so accounts can't be created with a password. "
+                                 "Invite the person instead; they create a passkey when they accept.")
     org_id = _org(request)
     body = await request.json()
     email = str(body.get("email") or "").strip()
@@ -24793,6 +25219,8 @@ async def auth_invite_register(body: InviteRegisterRequest, request: Request):
     and an address that already has an account is sent to sign in instead.
     """
     _require_auth_issuer_enabled()
+    if _passkeys_only():
+        raise HTTPException(403, "This server uses passkeys only. Open the invitation link again to create a passkey.")
 
     def register():
         invitation = _invite_links.usable_invitation(body.token)
@@ -24845,6 +25273,8 @@ class PasswordResetConfirmBody(BaseModel):
     password: str = Field(..., min_length=1, max_length=200)
 
 
+_NO_EMAIL_RECOVERY = ("Morrow doesn't email sign-in or recovery links. Lost your passkey? Use one of your recovery "
+                      "codes, or ask an admin of your organization for a recovery link.")
 _PASSWORD_RESET_SENT = ("If an account exists for that address, we've emailed it a link to choose a new "
                         "password. Check your inbox and spam folder.")
 
@@ -24869,6 +25299,10 @@ async def auth_password_reset_request(body: PasswordResetRequestBody, request: R
     answer as one without (an SMTP round trip would otherwise give it away).
     """
     _require_auth_issuer_enabled()
+    if _passkeys_only():
+        # Nothing is emailed on a passkeys-only server, whether or not the address has an account.
+        _auth_journal(request, "password_reset.refused", subject="", status_code=410, required=False)
+        raise HTTPException(410, _NO_EMAIL_RECOVERY)
     # The link leaves the process by email, so its origin comes from configuration, never from the
     # Host header (see invite_links.external_invite_link for the attack that rules out).
     base = _invite_links.public_base_url_only()
@@ -24877,14 +25311,30 @@ async def auth_password_reset_request(body: PasswordResetRequestBody, request: R
 
     def work():
         with _db() as db:
-            created = _password_reset.create(db, body.email)
-        _auth_journal(request, "password_reset.requested", user=created[1] if created else None,
-                      subject=body.email, status_code=200, required=False)
-        if not created:
-            return
-        token, user = created
-        link = f"{base}/reset-password#token={token}"
-        message = _password_reset.email_body(link, user["email"])
+            from services.auth_issuer import get_user_by_email
+
+            owner = get_user_by_email(db, body.email)
+            if owner and not _issuer_email_recovery_enabled(db, owner["id"]):
+                # The owner switched emailed recovery off (they recover with recovery codes). Nothing
+                # is sent, and the answer is the same as for any other address.
+                _auth_journal(request, "password_reset.requested", subject=body.email, status_code=200, required=False)
+                return
+            recovery = _recovery_ticket(db, body.email)
+            created = None if recovery else _password_reset.create(db, body.email)
+        if recovery:
+            token, user = recovery
+            _auth_journal(request, "account_recovery.requested", user=user, subject=body.email, status_code=200,
+                          required=False)
+            link = f"{base}/reset-password#recover={token}"
+            message = _recovery_email_body(link, user["email"])
+        else:
+            _auth_journal(request, "password_reset.requested", user=created[1] if created else None,
+                          subject=body.email, status_code=200, required=False)
+            if not created:
+                return
+            token, user = created
+            link = f"{base}/reset-password#token={token}"
+            message = _password_reset.email_body(link, user["email"])
 
         def send():
             result = _platform_mail.send_text([user["email"]], message["subject"], message["body"])
@@ -24896,11 +25346,49 @@ async def auth_password_reset_request(body: PasswordResetRequestBody, request: R
     return JSONResponse({"detail": _PASSWORD_RESET_SENT}, headers={"Cache-Control": "no-store"})
 
 
+def _recovery_ticket(db, email: str):
+    """(token, user) for an account that recovers with a new passkey instead of a new password.
+
+    That is every account once MORROW_PASSKEYS_ONLY=1, and, either way, an account that already
+    signs in with passkeys (it has no password to reset). None otherwise, and for unknown addresses.
+    """
+    from services.auth_issuer import get_user_by_email
+
+    if not _passkeys_available():
+        return None
+    address = str(email or "").strip().lower()
+    if not address or len(address) > 320:
+        return None
+    user = get_user_by_email(db, address)
+    if not user or not user.get("is_active"):
+        return None
+    if not (_passkeys_only() or not user.get("password_hash") or _passkeys.count_passkeys(db, user["id"]) > 0):
+        return None
+    token = _passkeys.issue_ticket(db, "recover", user_id=user["id"], email=user["email"])
+    return token, {k: v for k, v in user.items() if k != "password_hash"}
+
+
+def _recovery_email_body(link: str, email: str) -> Dict[str, str]:
+    minutes = _passkeys.ticket_ttl("recover") // 60
+    return {
+        "subject": "Recover your Morrow account",
+        "body": (
+            f"Someone asked to recover the Morrow account {email}.\n\n"
+            f"To create a new passkey for it, open this link within {minutes} minutes:\n\n{link}\n\n"
+            "The link works once and signs the account out everywhere else. If you didn't ask for "
+            "this, ignore this email: nothing changes without it.\n"
+        ),
+    }
+
+
 @app.post("/auth/password-reset/confirm")
 @limiter.limit(_RATE_AUTH)
 async def auth_password_reset_confirm(body: PasswordResetConfirmBody, request: Request):
     """Set a new password from a reset link. Every existing session of the account is signed out."""
     _require_auth_issuer_enabled()
+    if _passkeys_only():
+        raise HTTPException(403, "This server uses passkeys only, so passwords can't be set. Request a recovery "
+                                 "link to create a new passkey.")
 
     def work():
         with _db() as db:
@@ -24913,6 +25401,1342 @@ async def auth_password_reset_confirm(body: PasswordResetConfirmBody, request: R
 
     await run_in_threadpool(work)
     return JSONResponse({"detail": "Password changed. Sign in with your new password."}, headers={"Cache-Control": "no-store"})
+
+
+# ── Passkeys (services/passkeys.py) and domain team sign-in (services/team_join.py) ────────────
+
+from services import passkeys as _passkeys  # noqa: E402
+from services import signup as _signup  # noqa: E402
+from services import member_policy as _member_policy  # noqa: E402
+from services import member_access as _member_access  # noqa: E402
+from services import team_join as _team_join  # noqa: E402
+from services.auth_issuer import (  # noqa: E402
+    create_passkey_user as _issuer_create_passkey_user,
+    display_label as _issuer_display_label,
+    drop_password as _issuer_drop_password,
+    email_recovery_enabled as _issuer_email_recovery_enabled,
+    set_email_recovery as _issuer_set_email_recovery,
+    has_password as _issuer_has_password,
+    revoke_refresh_sessions as _issuer_revoke_sessions,
+    start_session as _issuer_start_session,
+    verify_password_login as _issuer_verify_password,
+)
+
+_NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+_MAX_CREDENTIAL_JSON = 16384
+
+
+def _passkey_error(exc: "_passkeys.PasskeyError") -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+def _issuer_bearer(request: Request) -> Dict[str, Any]:
+    """The verified built-in-issuer token on this request, or 401."""
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Bearer token required")
+    try:
+        payload = _issuer_verify_token(auth_header[7:])
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token") from None
+    if _session_revocation.is_revoked(payload):
+        raise HTTPException(status_code=401, detail="Token has been revoked")
+    return payload
+
+
+def _check_credential_size(credential: Any) -> None:
+    try:
+        size = len(json.dumps(credential))
+    except Exception:
+        size = _MAX_CREDENTIAL_JSON + 1
+    if size > _MAX_CREDENTIAL_JSON:
+        raise HTTPException(413, "The passkey response is too large.")
+
+
+def _session_or_revoke(db, request: Request, user: Dict[str, Any], event: str = "login.success") -> Dict[str, Any]:
+    """A session for a verified account, only once the sign-in is durably journaled (like /auth/login)."""
+    session = _issuer_start_session(db, user)
+    try:
+        _auth_journal(request, event, user=session["user"], method="passkey", subject=user.get("email") or "")
+    except HTTPException:
+        _issuer_revoke(db, session["refresh_token"])
+        raise
+    return session
+
+
+class PasskeyLoginBeginBody(BaseModel):
+    # Optional: only for authenticators that can't offer their passkeys by themselves.
+    email: str = Field("", max_length=320)
+
+
+class PasskeyFinishBody(BaseModel):
+    challenge_id: str = Field(..., min_length=16, max_length=64)
+    credential: Dict[str, Any]
+
+
+class PasskeyRegisterBeginBody(BaseModel):
+    kind: str = Field(..., min_length=3, max_length=20)
+    token: str = Field("", max_length=256)
+    full_name: str = Field("", max_length=200)
+    # Sign-up only (kind "signup"): the new organization's name, and a field people never see.
+    organization: str = Field("", max_length=200)
+    website: str = Field("", max_length=200)
+
+
+class PasskeyRegisterFinishBody(BaseModel):
+    challenge_id: str = Field(..., min_length=16, max_length=64)
+    credential: Dict[str, Any]
+    token: str = Field("", max_length=256)
+    name: str = Field("", max_length=60)
+    # Account recovery only: remove every other passkey (a lost or stolen device).
+    revoke_other_passkeys: bool = False
+
+
+class PasskeyRenameBody(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+
+
+@app.post("/auth/passkey/login/begin")
+@limiter.limit(_RATE_AUTH)
+async def auth_passkey_login_begin(body: PasskeyLoginBeginBody, request: Request):
+    """Options for navigator.credentials.get(). The challenge is stored server side and works once."""
+    _require_auth_issuer_enabled()
+
+    def work():
+        with _db() as db:
+            return _passkeys.begin_login(db, body.email)
+    try:
+        data = await run_in_threadpool(work)
+    except _passkeys.PasskeyError as exc:
+        raise _passkey_error(exc) from None
+    return JSONResponse(data, headers=_NO_STORE)
+
+
+@app.post("/auth/passkey/login/finish")
+@limiter.limit(_RATE_AUTH)
+async def auth_passkey_login_finish(body: PasskeyFinishBody, request: Request):
+    """Verify the passkey's signature and sign in. Same answer shape as /auth/login."""
+    _require_auth_issuer_enabled()
+    _check_credential_size(body.credential)
+
+    def work():
+        with _db() as db:
+            try:
+                result = _passkeys.finish_login(db, body.challenge_id, body.credential)
+            except _passkeys.PasskeyError as exc:
+                _auth_journal(request, "passkey.clone_suspected" if exc.code == "clone_suspected" else "login.failure",
+                              method="passkey", status_code=exc.status_code, required=False)
+                raise _passkey_error(exc) from None
+            user = _issuer_get_user(db, result["user_id"])
+            if not user or not user.get("is_active"):
+                _auth_journal(request, "login.failure", method="passkey", status_code=401, required=False)
+                raise HTTPException(401, "This account is not active.")
+            return _session_or_revoke(db, request, user)
+    result = await run_in_threadpool(work)
+    return JSONResponse(result, headers=_NO_STORE)
+
+
+def _registration_target(db, request: Request, body: PasskeyRegisterBeginBody) -> Dict[str, Any]:
+    """Who the new passkey is for, and the context register/finish needs. Raises HTTPException."""
+    kind = body.kind.strip().lower()
+    if kind not in _passkeys.REGISTRATION_KINDS:
+        raise HTTPException(400, "Unknown kind of passkey registration.")
+    if kind == "account":
+        payload = _issuer_bearer(request)
+        user = _issuer_get_user(db, str(payload.get("sub") or ""))
+        if not user or not user.get("is_active"):
+            raise HTTPException(401, "Sign in again.")
+        # A stolen access token must not be enough to plant a passkey on an account that already has
+        # one: adding another needs a recent sign-in. The first passkey (moving off a password) doesn't.
+        if _passkeys.count_passkeys(db, user["id"]) > 0 and int(time.time()) - int(payload.get("iat") or 0) > _passkeys.reauth_seconds():
+            raise HTTPException(401, "For your security, sign in again with a passkey, then add the new one.")
+        return {"user_id": user["id"], "email": user["email"], "name": user.get("full_name") or "",
+                "context": {"kind": "account"}}
+    if kind in {"enroll", "recover", "setup"}:
+        ticket = _passkeys.peek_ticket(db, body.token, kind)
+        user = _issuer_get_user(db, ticket["user_id"])
+        if not user or not user.get("is_active"):
+            raise HTTPException(404, "This link isn't valid. Request a new one.")
+        if kind == "setup" and not _account_unconfigured(db, user["id"]):
+            raise HTTPException(409, "This account is already set up. Sign in with its passkey.")
+        return {"user_id": user["id"], "email": user["email"], "name": user.get("full_name") or "",
+                "context": {"kind": kind, "ticket": ticket["token_sha256"]}}
+    if kind == "invite":
+        invitation = _invite_links.usable_invitation(body.token)
+        if not invitation:
+            raise HTTPException(404, "This invitation can't be used to create an account: it may have expired or already been used.")
+        if db.execute("SELECT 1 FROM morrow_users WHERE email=?", (invitation["email"].lower(),)).fetchone():
+            raise HTTPException(409, "An account already exists for this address. Sign in to accept the invitation.")
+        return {"user_id": str(uuid.uuid4()), "email": invitation["email"].lower(), "name": body.full_name.strip(),
+                "context": {"kind": "invite", "ticket": _passkeys.ticket_hash(body.token),
+                            "full_name": body.full_name.strip()}}
+    if kind == "signup":
+        if not _signup_enabled():
+            raise HTTPException(404, "Sign-up isn't open on this server. Ask an admin of your organization for an invite link.")
+        if body.website.strip():
+            # The field is hidden from people; something that fills it in is a script. Same answer as
+            # any malformed request, so it doesn't learn which signal caught it.
+            _auth_journal(request, "signup.refused", method="passkey", status_code=400, required=False)
+            raise HTTPException(400, "This sign-up request isn't valid. Reload the page and try again.")
+        try:
+            _signup.check_budget(db, _client_ip_for_monitoring(request))
+        except _signup.SignupError as exc:
+            _auth_journal(request, "signup.rate_limited", method="passkey", status_code=exc.status_code, required=False)
+            raise HTTPException(exc.status_code, exc.detail) from None
+        full_name = _signup.clean(body.full_name, _signup.MAX_NAME)
+        organization = _signup.clean(body.organization, _signup.MAX_ORGANIZATION)
+        return {"user_id": str(uuid.uuid4()), "email": "", "name": full_name or organization or "Morrow account",
+                "context": {"kind": "signup", "full_name": full_name, "organization": organization}}
+    if kind == "team":
+        ticket = _passkeys.peek_ticket(db, body.token, "team")
+        full_name = _signup.clean(body.full_name, _signup.MAX_NAME)
+        return {"user_id": str(uuid.uuid4()), "email": "", "name": full_name or "Morrow account",
+                "context": {"kind": "team", "ticket": ticket["token_sha256"], "full_name": full_name}}
+    # join
+    ticket = _passkeys.peek_ticket(db, body.token, "join")
+    if db.execute("SELECT 1 FROM morrow_users WHERE email=?", (ticket["email"],)).fetchone():
+        raise HTTPException(409, "An account already exists for this address. Sign in instead.")
+    try:
+        _team_join.check_join_allowed(ticket["org_id"], ticket["domain"])
+    except _team_join.JoinError as exc:
+        _auth_journal(request, "team_join.refused", subject=ticket["email"], status_code=exc.status_code, required=False)
+        raise HTTPException(exc.status_code, exc.detail) from None
+    return {"user_id": str(uuid.uuid4()), "email": ticket["email"], "name": body.full_name.strip(),
+            "context": {"kind": "join", "ticket": ticket["token_sha256"], "full_name": body.full_name.strip()}}
+
+
+@app.post("/auth/passkey/register/begin")
+@limiter.limit(_RATE_AUTH)
+async def auth_passkey_register_begin(body: PasskeyRegisterBeginBody, request: Request):
+    """Options for navigator.credentials.create(), for one of the kinds in services/passkeys.py."""
+    _require_auth_issuer_enabled()
+
+    def work():
+        with _db() as db:
+            try:
+                target = _registration_target(db, request, body)
+                return _passkeys.begin_registration(db, user_id=target["user_id"], email=target["email"],
+                                                    display_name=target["name"], context=target["context"])
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+def _delete_new_account(db, user_id: str) -> None:
+    db.execute("DELETE FROM morrow_passkeys WHERE user_id=?", (user_id,))
+    db.execute("DELETE FROM morrow_users WHERE id=?", (user_id,))
+    db.commit()
+
+
+def _record_team_join(request: Request, user: Dict[str, Any], org_id: str, domain: str) -> None:
+    """Tenant audit log entry for a join, written into the organization joined."""
+    ctx = set_current_organization_id(org_id)
+    try:
+        _audit_event(request, action="domains.team_join.joined", resource_type="user", resource_id=user["id"],
+                     details={"email": user["email"], "domain": domain, "role": _team_join.DEFAULT_ROLE},
+                     actor={"actor_id": user["id"], "actor_role": _team_join.DEFAULT_ROLE})
+    finally:
+        reset_current_organization_id(ctx)
+
+
+def _finish_signup(db, request: Request, user_id: str, context: Dict[str, Any], verified: Dict[str, Any],
+                   passkey_name: str) -> Dict[str, Any]:
+    """Public sign-up: a new organization, its admin account, the passkey, and recovery codes (once)."""
+    if not _signup_enabled():
+        raise HTTPException(404, "Sign-up isn't open on this server.")
+    ip = _client_ip_for_monitoring(request)
+    try:
+        _signup.check_budget(db, ip)
+    except _signup.SignupError as exc:
+        _auth_journal(request, "signup.rate_limited", method="passkey", status_code=exc.status_code, required=False)
+        raise HTTPException(exc.status_code, exc.detail) from None
+    full_name = _signup.clean(context.get("full_name"), _signup.MAX_NAME)
+    org_name = _signup.organization_name(full_name, _signup.clean(context.get("organization"), _signup.MAX_ORGANIZATION))
+    try:
+        org_id = _signup.create_organization(org_name)
+    except Exception:
+        logger.exception("sign-up: the organization could not be created")
+        raise HTTPException(503, "Your account couldn't be created just now. Try again in a minute.") from None
+    try:
+        user = _issuer_create_passkey_user(db, user_id, "", full_name, "admin", org_id)
+    except ValueError:
+        raise HTTPException(409, "This sign-up was already used. Sign in with your passkey.") from None
+    try:
+        passkey = _passkeys.store_credential(db, user_id, verified, passkey_name)
+        codes = _recovery_codes.generate(db, user_id)
+        _signup.record(db, user_id, ip)
+        _signup.add_owner(org_id, user_id, full_name)
+        _signup.record_owner(db, org_id, user_id)
+    except BaseException:
+        _delete_new_account(db, user_id)
+        raise
+    user = _issuer_get_user(db, user_id)
+    _auth_journal(request, "signup.completed", user=user, method="passkey", subject="", required=False)
+    ctx = set_current_organization_id(org_id)
+    try:
+        _audit_event(request, action="auth.signup.completed", resource_type="organization", resource_id=org_id,
+                     details={"organization_name": org_name}, actor={"actor_id": user_id, "actor_role": "admin"})
+    finally:
+        reset_current_organization_id(ctx)
+    session = _session_or_revoke(db, request, user)
+    # The codes are in this answer and never again: only their keyed hashes are stored.
+    return {**session, "passkey": passkey, "recovery_codes": codes,
+            "organization": {"id": org_id, "name": org_name}}
+
+
+def _finish_invite_link(db, request: Request, user_id: str, context: Dict[str, Any], verified: Dict[str, Any],
+                        body: "PasskeyRegisterFinishBody") -> Dict[str, Any]:
+    """An invite link an organization admin handed over: a new viewer account in that organization."""
+    ticket = _passkeys.claim_ticket(db, body.token, "team")
+    org_id = ticket["org_id"]
+    full_name = _signup.clean(context.get("full_name"), _signup.MAX_NAME)
+    try:
+        user = _issuer_create_passkey_user(db, user_id, "", full_name, _team_join.DEFAULT_ROLE, org_id)
+    except ValueError:
+        raise HTTPException(409, "This invite link was already used. Sign in with your passkey.") from None
+    try:
+        passkey = _passkeys.store_credential(db, user_id, verified, body.name)
+        _team_join.add_member(org_id, "", user_id=user_id, email="")
+    except BaseException:
+        _delete_new_account(db, user_id)
+        raise
+    user = _issuer_get_user(db, user_id)
+    _auth_journal(request, "team_join.joined", user=user, method="passkey", subject="", required=False)
+    ctx = set_current_organization_id(org_id)
+    try:
+        _audit_event(request, action="auth.invite_link.joined", resource_type="user", resource_id=user_id,
+                     details={"role": _team_join.DEFAULT_ROLE, "invited_by": ticket.get("user_id") or ""},
+                     actor={"actor_id": user_id, "actor_role": _team_join.DEFAULT_ROLE})
+    finally:
+        reset_current_organization_id(ctx)
+    session = _session_or_revoke(db, request, user)
+    return {**session, "passkey": passkey,
+            "joined": {"org_id": org_id, "organization_name": _invite_links.organization_name(org_id),
+                       "role": _team_join.DEFAULT_ROLE}}
+
+
+@app.post("/auth/passkey/register/finish")
+@limiter.limit(_RATE_AUTH)
+async def auth_passkey_register_finish(body: PasskeyRegisterFinishBody, request: Request):
+    """Verify and store the new passkey, then finish what it was for. The first passkey deletes the password."""
+    _require_auth_issuer_enabled()
+    _check_credential_size(body.credential)
+
+    def work():
+        with _db() as db:
+            try:
+                reg = _passkeys.finish_registration(db, body.challenge_id, body.credential)
+            except _passkeys.PasskeyError as exc:
+                _auth_journal(request, "passkey.refused", method="passkey", status_code=exc.status_code, required=False)
+                raise _passkey_error(exc) from None
+            context, user_id, verified = reg["context"], reg["user_id"], reg["verified"]
+            kind = context.get("kind")
+            if context.get("ticket") and not hmac.compare_digest(str(context["ticket"]), _passkeys.ticket_hash(body.token)):
+                raise HTTPException(400, "This passkey request belongs to a different link. Start again.")
+            try:
+                if kind == "account":
+                    payload = _issuer_bearer(request)
+                    if str(payload.get("sub") or "") != user_id:
+                        raise HTTPException(403, "This passkey request was started by a different account.")
+                    user = _issuer_get_user(db, user_id)
+                    if not user or not user.get("is_active"):
+                        raise HTTPException(401, "Sign in again.")
+                    passkey = _passkeys.store_credential(db, user_id, verified, body.name)
+                    removed = _issuer_drop_password(db, user_id)
+                    _auth_journal(request, "passkey.registered", user=user, method="passkey", subject=user["email"], required=False)
+                    return {"passkey": passkey, "password_removed": removed}
+                if kind in {"enroll", "recover", "setup"}:
+                    if kind == "setup" and not _account_unconfigured(db, user_id):
+                        raise HTTPException(409, "This account is already set up. Sign in with its passkey.")
+                    _passkeys.claim_ticket(db, body.token, kind)
+                    user = _issuer_get_user(db, user_id)
+                    if not user or not user.get("is_active"):
+                        raise HTTPException(404, "This link isn't valid. Request a new one.")
+                    passkey = _passkeys.store_credential(db, user_id, verified, body.name)
+                    revoked = 0
+                    if kind == "recover":
+                        if body.revoke_other_passkeys:
+                            revoked = _passkeys.remove_other_passkeys(db, user_id, passkey["id"])
+                        # Whoever held a session before the recovery is signed out.
+                        _issuer_revoke_sessions(db, user_id=user_id)
+                    removed = _issuer_drop_password(db, user_id)
+                    _auth_journal(request, "account_recovery.completed" if kind == "recover" else "passkey.registered",
+                                  user=user, method="passkey", subject=user["email"], required=False)
+                    session = _session_or_revoke(db, request, user)
+                    return {**session, "passkey": passkey, "password_removed": removed, "other_passkeys_removed": revoked}
+                if kind == "invite":
+                    invitation = _invite_links.usable_invitation(body.token)
+                    if not invitation:
+                        raise HTTPException(404, "This invitation can't be used to create an account: it may have expired or already been used.")
+                    try:
+                        user = _issuer_create_passkey_user(db, user_id, invitation["email"], str(context.get("full_name") or ""),
+                                                           "viewer", invitation["org_id"])
+                    except ValueError:
+                        raise HTTPException(409, "An account already exists for this address. Sign in to accept the invitation.") from None
+                    try:
+                        passkey = _passkeys.store_credential(db, user_id, verified, body.name)
+                        _platform_access.accept_invitation_for_user(body.token, user_id=user_id, email=user["email"])
+                    except _platform_access.InvitationError as exc:
+                        _delete_new_account(db, user_id)
+                        raise HTTPException(exc.status_code, exc.detail) from None
+                    except BaseException:
+                        _delete_new_account(db, user_id)
+                        raise
+                    user = _issuer_get_user(db, user_id)
+                    session = _session_or_revoke(db, request, user)
+                    return {**session, "passkey": passkey}
+                if kind == "signup":
+                    return _finish_signup(db, request, user_id, context, verified, body.name)
+                if kind == "team":
+                    return _finish_invite_link(db, request, user_id, context, verified, body)
+                # join: every rule is checked again, DNS included, before the link is used up.
+                ticket = _passkeys.peek_ticket(db, body.token, "join")
+                try:
+                    _team_join.check_join_allowed(ticket["org_id"], ticket["domain"])
+                except _team_join.JoinError as exc:
+                    _auth_journal(request, "team_join.refused", subject=ticket["email"], status_code=exc.status_code, required=False)
+                    raise HTTPException(exc.status_code, exc.detail) from None
+                ticket = _passkeys.claim_ticket(db, body.token, "join")
+                try:
+                    user = _issuer_create_passkey_user(db, user_id, ticket["email"], str(context.get("full_name") or ""),
+                                                       _team_join.DEFAULT_ROLE, ticket["org_id"])
+                except ValueError:
+                    raise HTTPException(409, "An account already exists for this address. Sign in instead.") from None
+                try:
+                    passkey = _passkeys.store_credential(db, user_id, verified, body.name)
+                    _team_join.add_member(ticket["org_id"], ticket["domain"], user_id=user_id, email=user["email"])
+                except BaseException:
+                    _delete_new_account(db, user_id)
+                    raise
+                user = _issuer_get_user(db, user_id)
+                _auth_journal(request, "team_join.joined", user=user, method="passkey", subject=user["email"], required=False)
+                _record_team_join(request, user, ticket["org_id"], ticket["domain"])
+                session = _session_or_revoke(db, request, user)
+                return {**session, "passkey": passkey, "joined": {"org_id": ticket["org_id"], "domain": ticket["domain"],
+                                                                  "role": _team_join.DEFAULT_ROLE}}
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.get("/auth/passkeys")
+async def auth_list_passkeys(request: Request):
+    """The signed-in account's passkeys (never their keys)."""
+    _require_auth_issuer_enabled()
+    payload = _issuer_bearer(request)
+
+    def work():
+        with _db() as db:
+            uid = str(payload.get("sub") or "")
+            return {"passkeys": _passkeys.list_passkeys(db, uid), "has_password": _issuer_has_password(db, uid),
+                    "passkeys_only": _passkeys.passkeys_only()}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.patch("/auth/passkeys/{credential_id}")
+async def auth_rename_passkey(credential_id: str, body: PasskeyRenameBody, request: Request):
+    _require_auth_issuer_enabled()
+    payload = _issuer_bearer(request)
+
+    def work():
+        with _db() as db:
+            try:
+                if not _passkeys.rename_passkey(db, str(payload.get("sub") or ""), credential_id, body.name):
+                    raise HTTPException(404, "No such passkey on your account.")
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+            return {"passkeys": _passkeys.list_passkeys(db, str(payload.get("sub") or ""))}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.delete("/auth/passkeys/{credential_id}")
+async def auth_remove_passkey(credential_id: str, request: Request):
+    """Remove a passkey. The last one can't be removed: the account would have no way in."""
+    _require_auth_issuer_enabled()
+    payload = _issuer_bearer(request)
+
+    def work():
+        uid = str(payload.get("sub") or "")
+        with _db() as db:
+            try:
+                if not _passkeys.remove_passkey(db, uid, credential_id):
+                    raise HTTPException(404, "No such passkey on your account.")
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+            user = _issuer_get_user(db, uid)
+            _auth_journal(request, "passkey.removed", user=user, method="passkey", subject=(user or {}).get("email") or "",
+                          required=False)
+            return {"passkeys": _passkeys.list_passkeys(db, uid)}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+# â”€â”€ Sign in with SOQLAB (services/soqlab_id.py) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+#
+# Off unless MORROW_SOQLAB_ID_ISSUER, _CLIENT_ID, _CLIENT_SECRET and _LINK_KEY are all set: then every
+# route below answers 404 and /auth/config says soqlab_id_enabled=false, so the console shows nothing.
+
+from services import soqlab_id as _soqlab_id  # noqa: E402
+
+
+def _require_soqlab_id() -> None:
+    if not AUTH_ISSUER_ENABLED or not _soqlab_id.enabled():
+        raise HTTPException(404, "Sign in with SOQLAB isn't turned on here.")
+
+
+def _soqlab_error(exc: "_soqlab_id.SoqlabIdError") -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+class SoqlabStartBody(BaseModel):
+    purpose: str = Field(..., min_length=4, max_length=10)
+    # recover: the recovery ticket (from a recovery code or an emailed recovery link).
+    token: str = Field("", max_length=256)
+    # recover: also remove this account's Morrow passkeys (a lost or stolen device).
+    revoke_other_passkeys: bool = False
+    # signup: as for /auth/passkey/register/begin, kind "signup".
+    full_name: str = Field("", max_length=200)
+    organization: str = Field("", max_length=200)
+    website: str = Field("", max_length=200)
+    return_to: str = Field("console", max_length=10)
+
+
+class SoqlabCallbackBody(BaseModel):
+    code: str = Field(..., min_length=1, max_length=512)
+    state: str = Field(..., min_length=16, max_length=512)
+    flow: str = Field(..., min_length=16, max_length=128)
+    iss: str = Field("", max_length=512)
+    token: str = Field("", max_length=256)
+
+
+def _soqlab_session(db, request: Request, user: Dict[str, Any], event: str = "login.success") -> Dict[str, Any]:
+    session = _issuer_start_session(db, user)
+    try:
+        _auth_journal(request, event, user=session["user"], method="soqlab", subject=user.get("email") or "")
+    except HTTPException:
+        _issuer_revoke(db, session["refresh_token"])
+        raise
+    return session
+
+
+def _recent_bearer(db, request: Request) -> Dict[str, Any]:
+    """The signed-in, active account behind this request, signed in recently (as for adding a passkey)."""
+    payload = _issuer_bearer(request)
+    user = _issuer_get_user(db, str(payload.get("sub") or ""))
+    if not user or not user.get("is_active"):
+        raise HTTPException(401, "Sign in again.")
+    if int(time.time()) - int(payload.get("iat") or 0) > _passkeys.reauth_seconds():
+        raise HTTPException(401, "For your security, sign in again, then link SOQLAB.")
+    return user
+
+
+@app.post("/auth/soqlab/start")
+@limiter.limit(_RATE_AUTH)
+async def auth_soqlab_start(body: SoqlabStartBody, request: Request):
+    """Start a round trip to SOQLAB ID: {authorize_url, flow}. The page keeps `flow` (sessionStorage)."""
+    _require_soqlab_id()
+    purpose = body.purpose.strip().lower()
+
+    def work():
+        with _db() as db:
+            try:
+                if purpose == "login":
+                    return _soqlab_id.start(db, "login", return_to=body.return_to)
+                if purpose == "link":
+                    user = _recent_bearer(db, request)
+                    if _soqlab_id.link_of_user(db, user["id"]):
+                        raise HTTPException(409, "This account is already linked to a SOQLAB passkey.")
+                    return _soqlab_id.start(db, "link", user_id=user["id"], return_to=body.return_to)
+                if purpose == "recover":
+                    ticket = _passkeys.peek_ticket(db, body.token, "recover")
+                    user = _issuer_get_user(db, ticket["user_id"])
+                    if not user or not user.get("is_active"):
+                        raise HTTPException(404, "This link isn't valid. Request a new one.")
+                    return _soqlab_id.start(db, "recover", user_id=user["id"], return_to=body.return_to,
+                                            context={"ticket": ticket["token_sha256"],
+                                                     "revoke_other_passkeys": bool(body.revoke_other_passkeys)})
+                if purpose == "signup":
+                    if not _signup_enabled():
+                        raise HTTPException(404, "Sign-up isn't open on this server. Ask an admin of your organization for an invite link.")
+                    if body.website.strip():
+                        _auth_journal(request, "signup.refused", method="soqlab", status_code=400, required=False)
+                        raise HTTPException(400, "This sign-up request isn't valid. Reload the page and try again.")
+                    try:
+                        _signup.check_budget(db, _client_ip_for_monitoring(request))
+                    except _signup.SignupError as exc:
+                        _auth_journal(request, "signup.rate_limited", method="soqlab", status_code=exc.status_code, required=False)
+                        raise HTTPException(exc.status_code, exc.detail) from None
+                    return _soqlab_id.start(db, "signup", user_id=_soqlab_id.new_user_id(), return_to=body.return_to,
+                                            context={"full_name": _signup.clean(body.full_name, _signup.MAX_NAME),
+                                                     "organization": _signup.clean(body.organization, _signup.MAX_ORGANIZATION)})
+                raise HTTPException(400, "Unknown kind of SOQLAB sign-in.")
+            except _soqlab_id.SoqlabIdError as exc:
+                raise _soqlab_error(exc) from None
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.get("/auth/soqlab/callback", include_in_schema=False)
+async def auth_soqlab_callback_page(request: Request):
+    """Where SOQLAB ID sends the browser back. Hands the answer to the page that started the round trip
+    (which holds the tab's `flow` secret); nothing is used up here."""
+    _require_soqlab_id()
+    q = request.query_params
+    state = str(q.get("state") or "")[:512]
+
+    def work():
+        with _db() as db:
+            return _soqlab_id.return_path(db, state) if state else "/ui/"
+    path = await run_in_threadpool(work)
+    params = {"soqlab_state": state, "soqlab_iss": str(q.get("iss") or "")[:512]}
+    if q.get("error"):
+        params["soqlab_error"] = str(q.get("error"))[:64]
+        params["soqlab_error_description"] = str(q.get("error_description") or "")[:64]
+    else:
+        params["soqlab_code"] = str(q.get("code") or "")[:512]
+    return RedirectResponse(path + "?" + urllib.parse.urlencode(params), status_code=303, headers=_NO_STORE)
+
+
+def _finish_soqlab_signup(db, request: Request, user_id: str, context: Dict[str, Any], sub: str) -> Dict[str, Any]:
+    """Sign-up through SOQLAB: a new organization, its admin account linked to the new SOQLAB passkey,
+    and recovery codes (shown once). Same rules and budgets as a passkey sign-up (_finish_signup)."""
+    if not _signup_enabled():
+        raise HTTPException(404, "Sign-up isn't open on this server.")
+    if _soqlab_id.user_of_sub(db, sub):
+        raise HTTPException(409, "This SOQLAB passkey already has a Morrow account. Sign in with SOQLAB instead.")
+    ip = _client_ip_for_monitoring(request)
+    try:
+        _signup.check_budget(db, ip)
+    except _signup.SignupError as exc:
+        _auth_journal(request, "signup.rate_limited", method="soqlab", status_code=exc.status_code, required=False)
+        raise HTTPException(exc.status_code, exc.detail) from None
+    full_name = _signup.clean(context.get("full_name"), _signup.MAX_NAME)
+    org_name = _signup.organization_name(full_name, _signup.clean(context.get("organization"), _signup.MAX_ORGANIZATION))
+    try:
+        org_id = _signup.create_organization(org_name)
+    except Exception:
+        logger.exception("sign-up: the organization could not be created")
+        raise HTTPException(503, "Your account couldn't be created just now. Try again in a minute.") from None
+    try:
+        user = _issuer_create_passkey_user(db, user_id, "", full_name, "admin", org_id)
+    except ValueError:
+        raise HTTPException(409, "This sign-up was already used. Sign in with SOQLAB.") from None
+    try:
+        _soqlab_id.bind(db, user_id, sub)
+        codes = _recovery_codes.generate(db, user_id)
+        _signup.record(db, user_id, ip)
+        _signup.add_owner(org_id, user_id, full_name)
+        _signup.record_owner(db, org_id, user_id)
+    except BaseException:
+        _soqlab_id.unbind(db, user_id)
+        _delete_new_account(db, user_id)
+        raise
+    user = _issuer_get_user(db, user_id)
+    _auth_journal(request, "signup.completed", user=user, method="soqlab", subject="", required=False)
+    ctx = set_current_organization_id(org_id)
+    try:
+        _audit_event(request, action="auth.signup.completed", resource_type="organization", resource_id=org_id,
+                     details={"organization_name": org_name, "sign_in": "soqlab"}, actor={"actor_id": user_id, "actor_role": "admin"})
+    finally:
+        reset_current_organization_id(ctx)
+    session = _soqlab_session(db, request, user)
+    return {**session, "recovery_codes": codes, "organization": {"id": org_id, "name": org_name}}
+
+
+@app.post("/auth/soqlab/callback")
+@limiter.limit(_RATE_AUTH)
+async def auth_soqlab_callback(body: SoqlabCallbackBody, request: Request):
+    """Finish a round trip: check it, exchange the code, then sign in, link, recover or sign up."""
+    _require_soqlab_id()
+
+    def refused(status: int, detail: str):
+        _auth_journal(request, "soqlab.refused", method="soqlab", status_code=status, required=False)
+        return HTTPException(status, detail)
+
+    def work():
+        with _db() as db:
+            try:
+                flow = _soqlab_id.claim(db, body.state, body.flow)
+                claims = _soqlab_id.exchange(flow, body.code, body.iss)
+            except _soqlab_id.SoqlabIdError as exc:
+                raise refused(exc.status_code, exc.detail) from None
+            sub, purpose = claims["sub"], flow["purpose"]
+            try:
+                if purpose == "login":
+                    user = _issuer_get_user(db, _soqlab_id.user_of_sub(db, sub)) if _soqlab_id.user_of_sub(db, sub) else None
+                    if not user:
+                        raise refused(404, "No Morrow account uses this SOQLAB passkey yet. Sign in with your Morrow passkey, "
+                                           "then link SOQLAB under Sign-in & recovery.")
+                    if not user.get("is_active"):
+                        raise refused(401, "This account is not active.")
+                    _soqlab_id.touch(db, sub)
+                    return {**_soqlab_session(db, request, user), "purpose": "login"}
+                if purpose == "link":
+                    payload = _issuer_bearer(request)
+                    if str(payload.get("sub") or "") != flow["user_id"]:
+                        raise refused(403, "This link was started by a different account. Sign in as that account and start again.")
+                    user = _issuer_get_user(db, flow["user_id"])
+                    if not user or not user.get("is_active"):
+                        raise refused(401, "Sign in again.")
+                    _soqlab_id.bind(db, user["id"], sub)
+                    _auth_journal(request, "soqlab.linked", user=user, method="soqlab", subject=user.get("email") or "", required=False)
+                    return {"purpose": "link", "linked": True}
+                if purpose == "recover":
+                    if not hmac.compare_digest(str(flow["context"].get("ticket") or ""), _passkeys.ticket_hash(body.token)):
+                        raise refused(400, "This SOQLAB passkey request belongs to a different recovery link. Start again.")
+                    _passkeys.claim_ticket(db, body.token, "recover")
+                    user = _issuer_get_user(db, flow["user_id"])
+                    if not user or not user.get("is_active"):
+                        raise refused(404, "This link isn't valid. Request a new one.")
+                    _soqlab_id.bind(db, user["id"], sub, replace=True)
+                    revoked = _passkeys.remove_other_passkeys(db, user["id"], "") if flow["context"].get("revoke_other_passkeys") else 0
+                    _issuer_revoke_sessions(db, user_id=user["id"])
+                    removed = _issuer_drop_password(db, user["id"])
+                    _auth_journal(request, "account_recovery.completed", user=user, method="soqlab", subject=user.get("email") or "", required=False)
+                    session = _soqlab_session(db, request, user)
+                    return {**session, "purpose": "recover", "password_removed": removed, "other_passkeys_removed": revoked}
+                return {**_finish_soqlab_signup(db, request, flow["user_id"], flow["context"], sub), "purpose": "signup"}
+            except _soqlab_id.SoqlabIdError as exc:
+                raise refused(exc.status_code, exc.detail) from None
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.get("/auth/soqlab/link")
+async def auth_soqlab_link_status(request: Request):
+    """Whether the signed-in account is linked to a SOQLAB passkey (never the pairwise ID itself)."""
+    _require_soqlab_id()
+    payload = _issuer_bearer(request)
+
+    def work():
+        uid = str(payload.get("sub") or "")
+        with _db() as db:
+            link = _soqlab_id.link_of_user(db, uid)
+            other_ways = _passkeys.count_passkeys(db, uid) > 0 or _issuer_has_password(db, uid)
+            return {"linked": bool(link), "linked_at": (link or {}).get("created_at"),
+                    "last_used_at": (link or {}).get("last_used_at"), "can_unlink": bool(link) and other_ways,
+                    "issuer_host": _soqlab_id.issuer_host()}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.delete("/auth/soqlab/link")
+async def auth_soqlab_unlink(request: Request):
+    """Unlink: delete Morrow's link, then ask SOQLAB ID to forget it. Refused when it's the only way in."""
+    _require_soqlab_id()
+    payload = _issuer_bearer(request)
+
+    def work():
+        uid = str(payload.get("sub") or "")
+        with _db() as db:
+            if not _soqlab_id.link_of_user(db, uid):
+                raise HTTPException(404, "This account isn't linked to a SOQLAB passkey.")
+            if _passkeys.count_passkeys(db, uid) == 0 and not _issuer_has_password(db, uid):
+                raise HTTPException(409, "SOQLAB is the only way into this account. Add a Morrow passkey first, then unlink.")
+            sub = _soqlab_id.unbind(db, uid)
+            user = _issuer_get_user(db, uid)
+            _auth_journal(request, "soqlab.unlinked", user=user, method="soqlab", subject=(user or {}).get("email") or "", required=False)
+        return {"linked": False, "forgotten_by_soqlab": _soqlab_id.remote_unlink(sub)}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+# ── Recovery without email (services/recovery_codes.py) ───────────────────────────────────────
+
+from services import recovery_codes as _recovery_codes  # noqa: E402
+
+
+class RecoveryCodeRedeemBody(BaseModel):
+    code: str = Field(..., min_length=1, max_length=64)
+
+
+class EmailRecoveryBody(BaseModel):
+    enabled: bool
+
+
+def _recovery_code_error(exc: "_recovery_codes.RecoveryCodeError") -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+def _recent_sign_in(payload: Dict[str, Any]) -> bool:
+    return int(time.time()) - int(payload.get("iat") or 0) <= _passkeys.reauth_seconds()
+
+
+def _signed_in_user(db, payload: Dict[str, Any]) -> Dict[str, Any]:
+    user = _issuer_get_user(db, str(payload.get("sub") or ""))
+    if not user or not user.get("is_active"):
+        raise HTTPException(401, "Sign in again.")
+    return user
+
+
+def _account_unconfigured(db, user_id: str) -> bool:
+    """No passkey and no password yet: an account waiting for its setup link."""
+    return _passkeys.count_passkeys(db, user_id) == 0 and not _issuer_has_password(db, user_id)
+
+
+def _recovery_summary(db, user: Dict[str, Any]) -> Dict[str, Any]:
+    codes = _recovery_codes.status(db, user["id"])
+    return {"recovery_codes": codes, "has_email": bool(user.get("email")),
+            "email_recovery": _issuer_email_recovery_enabled(db, user["id"]),
+            "email_recovery_available": _password_reset_available()}
+
+
+@app.get("/auth/recovery-codes")
+async def auth_recovery_codes_status(request: Request):
+    """How the signed-in account can get back in: unused recovery codes left, and emailed recovery."""
+    _require_auth_issuer_enabled()
+    payload = _issuer_bearer(request)
+
+    def work():
+        with _db() as db:
+            return _recovery_summary(db, _signed_in_user(db, payload))
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.post("/auth/recovery-codes")
+@limiter.limit(_RATE_AUTH)
+async def auth_recovery_codes_generate(request: Request):
+    """A new set of recovery codes, returned this once. The previous set stops working in the same commit.
+
+    Needs a recent sign-in, like adding a passkey: a stolen access token must not be enough to mint
+    a way back into the account.
+    """
+    _require_auth_issuer_enabled()
+    payload = _issuer_bearer(request)
+    if not _passkeys.available():
+        raise HTTPException(404, "Recovery codes need passkeys, which aren't set up on this server.")
+    if not _recent_sign_in(payload):
+        raise HTTPException(401, "For your security, sign in again, then make new recovery codes.")
+
+    def work():
+        with _db() as db:
+            user = _signed_in_user(db, payload)
+            try:
+                codes = _recovery_codes.generate(db, user["id"])
+            except _recovery_codes.RecoveryCodeError as exc:
+                raise _recovery_code_error(exc) from None
+            _auth_journal(request, "recovery_codes.generated", user=user, method="passkey",
+                          subject=user.get("email") or "", required=False)
+            return {"codes": codes, **_recovery_summary(db, user)}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.post("/auth/recovery-codes/redeem")
+@limiter.limit(_RATE_AUTH)
+async def auth_recovery_code_redeem(body: RecoveryCodeRedeemBody, request: Request):
+    """Use one recovery code. Answers with a short-lived ticket that can only register a new passkey
+    (POST /auth/passkey/register/begin|finish, kind "recover"); it is not a session."""
+    _require_auth_issuer_enabled()
+    if not _passkeys.available():
+        raise HTTPException(404, "Recovery codes need passkeys, which aren't set up on this server.")
+
+    def work():
+        with _db() as db:
+            try:
+                user_id = _recovery_codes.redeem(db, body.code)
+            except _recovery_codes.RecoveryCodeError as exc:
+                _auth_journal(request, "recovery_code.refused", method="recovery_code", status_code=exc.status_code,
+                              required=False)
+                raise _recovery_code_error(exc) from None
+            user = _issuer_get_user(db, user_id)
+            if not user or not user.get("is_active"):
+                _auth_journal(request, "recovery_code.refused", method="recovery_code", status_code=401, required=False)
+                raise HTTPException(401, "This account is not active.")
+            ttl = _recovery_codes.ticket_ttl()
+            ticket = _passkeys.issue_ticket(db, "recover", user_id=user["id"], email=user.get("email") or "", ttl=ttl)
+            # The session this ticket can lead to is journaled (required) by register/finish; this
+            # event is best effort so a journal outage can't burn a code without giving anything back.
+            _auth_journal(request, "recovery_code.used", user=user, method="recovery_code",
+                          subject=user.get("email") or "", required=False)
+            return {"recovery_token": ticket, "expires_in": ttl, "account": _issuer_display_label(user),
+                    "recovery_codes_remaining": _recovery_codes.remaining(db, user["id"])}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.put("/auth/email-recovery")
+@limiter.limit(_RATE_AUTH)
+async def auth_set_email_recovery(body: EmailRecoveryBody, request: Request):
+    """Switch emailed recovery (lost-passkey and password-reset links) on or off for the signed-in account.
+
+    Off only while the account holds unused recovery codes, so switching it off never leaves the
+    account without a way back in. On only for an account that has an email.
+    """
+    _require_auth_issuer_enabled()
+    payload = _issuer_bearer(request)
+    if not _recent_sign_in(payload):
+        raise HTTPException(401, "For your security, sign in again, then change how you recover your account.")
+
+    def work():
+        with _db() as db:
+            user = _signed_in_user(db, payload)
+            if body.enabled and not user.get("email"):
+                raise HTTPException(409, "This account has no email address, so there is nowhere to send a recovery link.")
+            if not body.enabled and _recovery_codes.remaining(db, user["id"]) == 0:
+                raise HTTPException(409, "Make recovery codes first. Without them or email, losing your passkeys "
+                                         "would lock you out.")
+            _issuer_set_email_recovery(db, user["id"], body.enabled)
+            _auth_journal(request, "email_recovery.changed", user=user, method="passkey",
+                          subject=user.get("email") or "", required=False)
+            return _recovery_summary(db, user)
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+# ── Accounts an administrator sets up (email optional) ──────────────────────────────────────────
+
+class AccountSetupBody(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=200)
+    role: str = Field("viewer", max_length=40)
+    # Optional: for notifications and emailed recovery. Sign-in never needs it.
+    email: str = Field("", max_length=320)
+
+
+def _setup_link(token: str) -> str:
+    """The link leaves the process (handed to the person), so its origin comes from configuration,
+    never from the Host header: MORROW_PUBLIC_BASE_URL, else the first configured WebAuthn origin."""
+    base = _invite_links.public_base_url_only() or ((_passkeys.relying_party() or {}).get("origins") or [""])[0]
+    return f"{base.rstrip('/')}/reset-password#setup={token}"
+
+
+def _setup_answer(db, user: Dict[str, Any]) -> Dict[str, Any]:
+    token = _passkeys.issue_ticket(db, "setup", user_id=user["id"], email=user.get("email") or "")
+    return {"user": {k: user.get(k) for k in ("id", "email", "full_name", "role", "org_id")},
+            "setup_link": _setup_link(token), "expires_in": _passkeys.ticket_ttl("setup")}
+
+
+@app.post("/auth/accounts")
+@limiter.limit(_RATE_AUTH)
+async def auth_create_setup_account(body: AccountSetupBody, request: Request):
+    """Create an account in the caller's organization (admin) and answer with a single-use setup link.
+
+    The account has no password and no passkey until the person opens the link and creates a
+    passkey. It needs no email: a display name is enough to sign in with a passkey and to recover
+    with recovery codes. Hand the link over yourself; nothing is emailed.
+    """
+    _require_auth_issuer_enabled()
+    _, org_id = _require_issuer_admin(request)
+    if not _passkeys.available():
+        raise HTTPException(404, "Setup links need passkeys, which aren't set up on this server.")
+    role = body.role.strip().lower() or "viewer"
+    if role not in VALID_USER_ROLES:
+        raise HTTPException(400, f"role must be one of: {', '.join(sorted(VALID_USER_ROLES))}")
+    email = body.email.strip().lower()
+    if email and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,63}", email):
+        raise HTTPException(400, "That email address doesn't look right. Leave it empty if the person has none.")
+
+    def work():
+        with _db() as db:
+            try:
+                user = _issuer_create_passkey_user(db, str(uuid.uuid4()), email, " ".join(body.full_name.split()), role, org_id)
+            except ValueError:
+                raise HTTPException(409, "An account already exists for this address.") from None
+            answer = _setup_answer(db, user)
+        _auth_journal(request, "account_setup.issued", user=user, method="passkey", subject=email, required=False)
+        _audit_event(request, action="auth.account_setup.created", resource_type="user", resource_id=user["id"],
+                     details={"role": role, "has_email": bool(email)})
+        return answer
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.post("/auth/accounts/{user_id}/setup-link")
+@limiter.limit(_RATE_AUTH)
+async def auth_reissue_setup_link(user_id: str, request: Request):
+    """A new setup link for an account in the caller's organization that has never been set up (admin).
+
+    Refused once the account has a passkey or a password: a setup link must never become a way for
+    an administrator to take over an account someone already uses. The previous link stops working.
+    """
+    _require_auth_issuer_enabled()
+    _, org_id = _require_issuer_admin(request)
+    if not _passkeys.available():
+        raise HTTPException(404, "Setup links need passkeys, which aren't set up on this server.")
+
+    def work():
+        with _db() as db:
+            user = _issuer_get_user(db, user_id)
+            if not user or user.get("org_id") != org_id or not user.get("is_active"):
+                raise HTTPException(404, "User not found")
+            if not _account_unconfigured(db, user["id"]):
+                raise HTTPException(409, "This account is already set up. Its owner signs in with their passkey, "
+                                         "or recovers it with a recovery code.")
+            answer = _setup_answer(db, user)
+        _auth_journal(request, "account_setup.issued", user=user, method="passkey", subject=user.get("email") or "",
+                      required=False)
+        _audit_event(request, action="auth.account_setup.reissued", resource_type="user", resource_id=user["id"])
+        return answer
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.post("/auth/accounts/{user_id}/recovery-link")
+@limiter.limit(_RATE_AUTH)
+async def auth_issue_recovery_link(user_id: str, request: Request):
+    """A single-use recovery link for a member of the caller's organization who lost every passkey (admin).
+
+    What "ask an admin of your organization" means on a server that emails nothing. The link opens
+    /reset-password#recover=..., registers a new passkey, signs the account out everywhere else and
+    can remove its other passkeys, exactly like a recovery code. It lives as long as an emailed
+    recovery link (MORROW_ACCOUNT_RECOVERY_TTL_SECONDS, default 30 minutes), a newer one replaces it,
+    and issuing it is journaled and written to the organization's audit log. An account that was never
+    set up gets a setup link instead (POST /auth/accounts/{user_id}/setup-link).
+
+    Who may issue one. A recovery link is a way into the account, so an admin may issue one only for
+    a member who is not an admin. One for an admin, or for the organization's owner, needs the owner
+    (services/signup.py, morrow_org_owners), or a platform operator through
+    POST /platform/accounts/{user_id}/recovery-link. Nobody issues one for their own account: they
+    use a recovery code. A refusal is journaled and audited like an issue.
+    """
+    _require_auth_issuer_enabled()
+    admin, org_id = _require_issuer_admin(request)
+    if not _passkeys.available():
+        raise HTTPException(404, "Recovery links need passkeys, which aren't set up on this server.")
+    caller_id = str(admin.get("sub") or "")
+
+    def refuse(user: Dict[str, Any], reason: str, detail: str) -> None:
+        _auth_journal(request, "account_recovery.refused", user=user, method="passkey", subject=user.get("email") or "",
+                      status_code=403, required=False)
+        _audit_event(request, action="auth.account_recovery.issued", resource_type="user", resource_id=user["id"],
+                     decision="deny", reason=reason, details={"issued_by": caller_id, "role": user.get("role") or ""})
+        raise HTTPException(403, detail)
+
+    def work():
+        with _db() as db:
+            user = _issuer_get_user(db, user_id)
+            if not user or user.get("org_id") != org_id or not user.get("is_active"):
+                raise HTTPException(404, "User not found")
+            if user["id"] == caller_id:
+                refuse(user, "own_account", "You can't make a recovery link for your own account. "
+                                            "Use one of your recovery codes.")
+            owner_id = _signup.owner_of(db, org_id)
+            privileged = user["id"] == owner_id or str(user.get("role") or "").strip().lower() in _RECOVERY_PRIVILEGED_ROLES
+            if privileged and (not owner_id or caller_id != owner_id):
+                refuse(user, "owner_required", "Only the organization's owner can make a recovery link for an admin. "
+                                               "If the owner can't, ask Morrow support.")
+            if _account_unconfigured(db, user["id"]):
+                raise HTTPException(409, "This account was never set up. Make it a setup link instead.")
+            token = _passkeys.issue_ticket(db, "recover", user_id=user["id"], email=user.get("email") or "")
+        _auth_journal(request, "account_recovery.issued", user=user, method="passkey", subject=user.get("email") or "",
+                      required=False)
+        _audit_event(request, action="auth.account_recovery.issued", resource_type="user", resource_id=user["id"],
+                     details={"issued_by": caller_id, "as": "owner" if privileged else "admin"})
+        return {"user": {k: user.get(k) for k in ("id", "email", "full_name", "role", "org_id")},
+                "recovery_link": _account_link("recover", token), "expires_in": _passkeys.ticket_ttl("recover")}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+#: Roles whose recovery link only the organization's owner (or a platform operator) may issue.
+_RECOVERY_PRIVILEGED_ROLES = frozenset({"admin", "owner", "org_admin", "platform_admin"})
+
+
+@app.post("/platform/accounts/{user_id}/recovery-link")
+@limiter.limit(_RATE_AUTH)
+async def platform_issue_recovery_link(user_id: str, request: Request):
+    """A recovery link for any set-up account, issued by a platform operator (operator or owner role).
+
+    The way back in for an organization's owner, or for an admin of an organization with no recorded
+    owner. Needs a fresh MFA step-up like other destructive operator actions, and is journaled,
+    written to the organization's audit log and to the platform admin log.
+    """
+    _require_auth_issuer_enabled()
+    actor = _require_platform_admin(request, _PLATFORM_ADMIN_WRITE_ROLES)
+    _operator_auth.require_step_up(actor, "issue an account recovery link")
+    if not _passkeys.available():
+        raise HTTPException(404, "Recovery links need passkeys, which aren't set up on this server.")
+    operator_id = str(actor.get("actor_id") or "platform")[:160]
+
+    def work():
+        with _db() as db:
+            user = _issuer_get_user(db, user_id)
+            if not user or not user.get("is_active"):
+                raise HTTPException(404, "User not found")
+            if _account_unconfigured(db, user["id"]):
+                raise HTTPException(409, "This account was never set up. Make it a setup link instead.")
+            token = _passkeys.issue_ticket(db, "recover", user_id=user["id"], email=user.get("email") or "")
+        org_id = str(user.get("org_id") or "")
+        _auth_journal(request, "account_recovery.issued", user=user, method="passkey", subject=user.get("email") or "",
+                      required=False)
+        ctx = set_current_organization_id(org_id)
+        try:
+            _audit_event(request, action="auth.account_recovery.issued", resource_type="user", resource_id=user["id"],
+                         details={"issued_by": operator_id, "as": "platform_operator"},
+                         actor={"actor_id": operator_id, "actor_role": "platform_operator"})
+        finally:
+            reset_current_organization_id(ctx)
+        _record_platform_admin_event(org_id, "platform.account_recovery_issued", details={"user_id": user["id"]})
+        return {"user": {k: user.get(k) for k in ("id", "email", "full_name", "role", "org_id")},
+                "recovery_link": _account_link("recover", token), "expires_in": _passkeys.ticket_ttl("recover")}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+# ── Invite links an organization admin hands over (no email) ────────────────────────────────────
+
+class InviteLinkPreviewBody(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+
+
+def _account_link(kind: str, token: str) -> str:
+    """/reset-password#<kind>=token or /join#invite=token. Origin from configuration, like _setup_link."""
+    base = (_invite_links.public_base_url_only() or ((_passkeys.relying_party() or {}).get("origins") or [""])[0]).rstrip("/")
+    if kind == "team":
+        return f"{base}/join#invite={token}"
+    return f"{base}/reset-password#{kind}={token}"
+
+
+def _invite_link_rows(db, org_id: str) -> List[Dict[str, Any]]:
+    now = int(time.time())
+    rows = db.execute(
+        "SELECT token_sha256, user_id, created_at, expires_at FROM morrow_auth_tickets "
+        "WHERE purpose='team' AND org_id=? AND used_at IS NULL AND expires_at>=? ORDER BY created_at DESC LIMIT 200",
+        (org_id, now),
+    ).fetchall()
+    return [{"id": str(r[0])[:16], "created_by": r[1] or "", "created_at": int(r[2] or 0), "expires_at": int(r[3] or 0)}
+            for r in rows]
+
+
+@app.post("/auth/invite-links")
+@limiter.limit(_RATE_AUTH)
+async def auth_create_invite_link(request: Request):
+    """A single-use invite link into the caller's organization (admin). Nothing is sent: hand it over.
+
+    Whoever opens it creates a passkey and becomes a viewer of the organization (an admin raises the
+    role afterwards). No email or domain is involved. It expires after MORROW_INVITE_LINK_TTL_SECONDS
+    (default 7 days) and can be revoked before it is used.
+    """
+    _require_auth_issuer_enabled()
+    admin, org_id = _require_issuer_admin(request)
+    if not _passkeys.available():
+        raise HTTPException(404, "Invite links need passkeys, which aren't set up on this server.")
+
+    def work():
+        with _db() as db:
+            # Several links may be outstanding at once (one per person), so none replaces another.
+            token = _passkeys.issue_ticket(db, "team", user_id=str(admin.get("sub") or ""), org_id=org_id,
+                                           replace_previous=False)
+        _auth_journal(request, "invite_link.issued", user={"id": admin.get("sub"), "org_id": org_id, "role": "admin"},
+                      method="passkey", subject="", required=False)
+        _audit_event(request, action="auth.invite_link.created", resource_type="organization", resource_id=org_id,
+                     details={"role": _team_join.DEFAULT_ROLE, "id": _passkeys.ticket_hash(token)[:16]})
+        return {"invite_link": _account_link("team", token), "id": _passkeys.ticket_hash(token)[:16],
+                "role": _team_join.DEFAULT_ROLE, "expires_in": _passkeys.ticket_ttl("team")}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.get("/auth/invite-links")
+async def auth_list_invite_links(request: Request):
+    """The organization's invite links that are still open (admin). The links themselves are never shown again."""
+    _require_auth_issuer_enabled()
+    _, org_id = _require_issuer_admin(request)
+
+    def work():
+        with _db() as db:
+            return {"invite_links": _invite_link_rows(db, org_id), "role": _team_join.DEFAULT_ROLE}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.delete("/auth/invite-links/{link_id}")
+@limiter.limit(_RATE_AUTH)
+async def auth_revoke_invite_link(link_id: str, request: Request):
+    """Revoke an open invite link of the caller's organization (admin)."""
+    _require_auth_issuer_enabled()
+    admin, org_id = _require_issuer_admin(request)
+    if not re.fullmatch(r"[0-9a-f]{16}", str(link_id or "")):
+        raise HTTPException(404, "No such invite link.")
+
+    def work():
+        with _db() as db:
+            match = [r for r in db.execute(
+                "SELECT token_sha256 FROM morrow_auth_tickets WHERE purpose='team' AND org_id=? AND used_at IS NULL",
+                (org_id,)).fetchall() if str(r[0]).startswith(link_id)]
+            if len(match) != 1:
+                raise HTTPException(404, "No such invite link.")
+            db.execute("DELETE FROM morrow_auth_tickets WHERE token_sha256=? AND purpose='team' AND org_id=?",
+                       (match[0][0], org_id))
+            db.commit()
+            rows = _invite_link_rows(db, org_id)
+        _auth_journal(request, "invite_link.revoked", user={"id": admin.get("sub"), "org_id": org_id, "role": "admin"},
+                      method="passkey", subject="", required=False)
+        _audit_event(request, action="auth.invite_link.revoked", resource_type="organization", resource_id=org_id,
+                     details={"id": link_id})
+        return {"invite_links": rows}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.post("/auth/invite-links/preview")
+@limiter.limit(_RATE_AUTH)
+async def auth_invite_link_preview(body: InviteLinkPreviewBody, request: Request):
+    """What an invite link is for: the organization's name and the role. Uses nothing up."""
+    _require_auth_issuer_enabled()
+
+    def work():
+        with _db() as db:
+            try:
+                ticket = _passkeys.peek_ticket(db, body.token, "team")
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+        return {"organization_name": _invite_links.organization_name(ticket["org_id"]),
+                "role": _team_join.DEFAULT_ROLE, "expires_at": ticket["expires_at"]}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+# ── Public sign-up with a passkey (services/signup.py) ──────────────────────────────────────────
+
+@app.get("/signup", include_in_schema=False)
+def public_signup_page():
+    from fastapi.responses import FileResponse
+
+    path = os.path.join(BASE_DIR, "static", "signup.html")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="signup.html not found")
+    return FileResponse(path, media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-store, must-revalidate"})
+
+
+# ── Domain team sign-in ──────────────────────────────────────────────────────────────────────────
+
+class TeamJoinRequestBody(BaseModel):
+    email: str = Field(..., min_length=3, max_length=320)
+
+
+class TeamJoinPreviewBody(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+
+
+class DomainJoinPolicyBody(BaseModel):
+    enabled: bool
+
+
+_NO_EMAIL_JOIN = ("Morrow doesn't email sign-in links. Ask an admin of your organization for an invite link: "
+                  "open it, create a passkey, and you're in.")
+_TEAM_JOIN_SENT = ("If your organization lets people with this address join, we've emailed you a link. "
+                   "Check your inbox and spam folder.")
+
+
+def _team_join_error(exc: "_team_join.JoinError") -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/wall", include_in_schema=False)
+def public_wall_page():
+    """Wall mode (services/display_links.py): the page reads its display link from the URL fragment and
+    sends it only to /api/public/wall. Nothing from another origin, nothing indexed, no Referer."""
+    from fastapi.responses import FileResponse
+
+    path = os.path.join(BASE_DIR, "static", "wall.html")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="wall.html not found")
+    return FileResponse(path, media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-store, must-revalidate", "X-Robots-Tag": "noindex, nofollow",
+                                 "Content-Security-Policy": _WALL_CSP})
+
+
+@app.get("/join", include_in_schema=False)
+def public_team_join_page():
+    from fastapi.responses import FileResponse
+
+    path = os.path.join(BASE_DIR, "static", "join.html")
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="join.html not found")
+    return FileResponse(path, media_type="text/html; charset=utf-8",
+                        headers={"Cache-Control": "no-store, must-revalidate", "X-Robots-Tag": "noindex, nofollow"})
+
+
+@app.post("/auth/team-join/request")
+@limiter.limit(_RATE_AUTH)
+async def auth_team_join_request(body: TeamJoinRequestBody, request: Request):
+    """Email a single-use join link when the address's domain admits new members. Same answer otherwise."""
+    _require_auth_issuer_enabled()
+    if _passkeys_only():
+        # Nothing is emailed on a passkeys-only server. An organization admin makes an invite link
+        # (POST /auth/invite-links) and hands it over; the join-policy rows stay as they were.
+        _auth_journal(request, "team_join.refused", subject="", status_code=410, required=False)
+        raise HTTPException(410, _NO_EMAIL_JOIN)
+    try:
+        domain = _team_join.email_domain(body.email)
+    except _team_join.JoinError as exc:
+        raise _team_join_error(exc) from None
+    if _team_join.is_free_mail(domain):
+        raise HTTPException(400, f"Use your work email address: {domain} is a free email provider, so it can't show "
+                                 "which organization you belong to.")
+    base = _invite_links.public_base_url_only()
+    if not _platform_mail.configured() or not base or not _passkeys.available():
+        raise HTTPException(503, "Joining by email isn't available on this server. Ask your administrator for an invitation.")
+    address = body.email.strip().lower()
+
+    def work():
+        org_id = _team_join.resolve(domain)
+        if not org_id:
+            _auth_journal(request, "team_join.requested", subject=address, status_code=200, required=False)
+            return
+        with _db() as db:
+            if db.execute("SELECT 1 FROM morrow_users WHERE email=?", (address,)).fetchone():
+                # An existing account signs in (or recovers); no link, and the same answer.
+                _auth_journal(request, "team_join.requested", subject=address, status_code=200, required=False)
+                return
+        try:
+            _team_join.check_join_allowed(org_id, domain)
+        except _team_join.JoinError as exc:
+            _auth_journal(request, "team_join.refused", subject=address, status_code=exc.status_code, required=False)
+            if exc.code == "dns_unavailable":
+                raise _team_join_error(exc) from None
+            return
+        with _db() as db:
+            token = _passkeys.issue_ticket(db, "join", email=address, org_id=org_id, domain=domain)
+        _auth_journal(request, "team_join.requested", subject=address, status_code=200, required=False)
+        link = f"{base}/join#token={token}"
+        message = _team_join.email_body(link, _invite_links.organization_name(org_id), address,
+                                        _passkeys.ticket_ttl("join") // 60)
+
+        def send():
+            result = _platform_mail.send_text([address], message["subject"], message["body"])
+            if not result.get("ok"):
+                logger.warning("[TeamJoin] join email not sent: %s", result.get("error") or "unknown error")
+        threading.Thread(target=send, name="team-join-mail", daemon=True).start()
+
+    await run_in_threadpool(work)
+    return JSONResponse({"detail": _TEAM_JOIN_SENT}, headers=_NO_STORE)
+
+
+@app.post("/auth/team-join/preview")
+@limiter.limit(_RATE_AUTH)
+async def auth_team_join_preview(body: TeamJoinPreviewBody, request: Request):
+    """What a join link is for: the organization's name and the masked address. Uses nothing up."""
+    _require_auth_issuer_enabled()
+
+    def work():
+        with _db() as db:
+            try:
+                ticket = _passkeys.peek_ticket(db, body.token, "join")
+            except _passkeys.PasskeyError as exc:
+                raise _passkey_error(exc) from None
+        return {"organization_name": _invite_links.organization_name(ticket["org_id"]),
+                "email_masked": _invite_links.mask_email(ticket["email"]), "domain": ticket["domain"],
+                "role": _team_join.DEFAULT_ROLE, "expires_at": ticket["expires_at"]}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+@app.get("/domain-join")
+def api_domain_join(request: Request):
+    """Team sign-in for each verified domain of this organization, and who joined that way."""
+    _require_role(request, allowed_roles=["admin"], action="domains.team_join.list", resource_type="domain")
+    org = _org(request)
+    return {"api_version": "v1", "available": _passkeys.available() and _platform_mail.configured() and not _passkeys_only(),
+            "invite_links_available": _passkeys.available(),
+            "default_role": _team_join.DEFAULT_ROLE, "policies": _team_join.list_policies(org),
+            "joined": _team_join.list_joins(org)}
+
+
+@app.put("/domain-join/{domain}")
+@limiter.limit("20/minute")
+def api_set_domain_join(domain: str, body: DomainJoinPolicyBody, request: Request):
+    """Switch team sign-in on or off for one verified domain (admin). Switching on re-checks DNS now."""
+    action = "domains.team_join.enable" if body.enabled else "domains.team_join.disable"
+    _require_role(request, allowed_roles=["admin"], action=action, resource_type="domain", resource_id=domain[:120])
+    try:
+        policy = _team_join.set_policy(_org(request), domain, body.enabled, actor=_actor_id(request))
+    except _team_join.JoinError as exc:
+        _audit_event(request, action=action, resource_type="domain", resource_id=domain[:120], decision="deny",
+                     reason=exc.detail[:200])
+        raise _team_join_error(exc) from None
+    _audit_event(request, action=action, resource_type="domain", resource_id=policy["domain"],
+                 details={"enabled": policy["enabled"]})
+    return {"api_version": "v1", "policy": policy}
 
 
 # ── Verified domains (services/domain_verification) ───────────────────────────────────────────
@@ -25113,6 +26937,11 @@ async def auth_me(request: Request):
     user_id = payload.get("sub")
     with _db() as db:
         user = _issuer_get_user(db, user_id)
+        if user:
+            user["has_password"] = _issuer_has_password(db, user_id)
+            user["passkey_count"] = _passkeys.count_passkeys(db, user_id)
+            user["recovery_codes_remaining"] = _recovery_codes.remaining(db, user_id)
+            user["email_recovery"] = _issuer_email_recovery_enabled(db, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return user
@@ -25241,29 +27070,151 @@ def _require_issuer_admin(request: Request) -> tuple[Dict[str, Any], str]:
         raise HTTPException(status_code=401, detail="Invalid token") from None
     if _session_revocation.is_revoked(payload):
         raise HTTPException(status_code=401, detail="Token has been revoked")
-    if payload.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin role required")
     org_id = str(payload.get("org_id") or "").strip()
     if not org_id:
         raise HTTPException(status_code=403, detail="Token carries no organization")
+    # The token proves who is asking; whether they are an admin is read from the records now, not
+    # from the role the token was issued with (services/member_access.py). A demotion or deactivation
+    # also revokes their tokens; this keeps the answer right even for a token that slipped past.
+    try:
+        access = _member_access.effective_access(org_id, str(payload.get("sub") or ""))
+    except Exception:
+        logging.exception("[AUTH] access lookup failed")
+        raise HTTPException(status_code=503, detail="Couldn't check your access. Try again.") from None
+    if not access["active"] or access["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required")
     return payload, org_id
 
 
 @app.get("/auth/users")
 async def auth_list_users(request: Request):
-    """List users in the caller's organization (admin only)."""
+    """List users in the caller's organization (admin only).
+
+    Also says who owns the organization (`owner_id`, "" when none is recorded) and who is asking
+    (`you`), so the console offers only the changes the caller may make (services/member_policy.py).
+    """
     _require_auth_issuer_enabled()
-    _, org_id = _require_issuer_admin(request)
+    admin, org_id = _require_issuer_admin(request)
     with _db() as db:
         users = _issuer_list_users(db, org_id)
-    return {"users": users}
+        owner_id = _signup.owner_of(db, org_id)
+    return {"users": users, "owner_id": owner_id, "you": str(admin.get("sub") or "")}
+
+
+def _owner_of_org(organization_id: str) -> str:
+    """The organization's recorded owner, "" when none is recorded. 503 when it can't be read."""
+    try:
+        with _db() as db:
+            return _signup.owner_of(db, organization_id)
+    except Exception as exc:
+        text = str(exc).lower()
+        if "no such table" in text or ("morrow_org_owners" in text and "does not exist" in text):
+            # The built-in sign-in isn't set up here (it creates the table), so no owner was recorded.
+            return ""
+        logging.exception("[AUTH] owner lookup failed for %s", organization_id)
+        raise HTTPException(503, "Couldn't check who owns this organization. Try again.") from None
+
+
+def _issuer_identities(organization_id: str, *ids: Any) -> Dict[str, Any]:
+    """Every id and email a person is known by in this organization, and their account's role.
+
+    Older routes name people by email, newer ones by account id; the owner is recorded by account id.
+    """
+    known = {str(v).strip() for v in ids if str(v or "").strip()}
+    roles: set = set()
+    try:
+        with _db() as db:
+            for value in list(known):
+                user = _issuer_get_user(db, value)
+                if not user and "@" in value:
+                    user = _issuer_get_user_by_email(db, value.lower())
+                if user and str(user.get("org_id") or "") == organization_id:
+                    known.update({str(user.get("id") or ""), str(user.get("email") or "").lower()})
+                    roles.add(str(user.get("role") or "").strip().lower())
+    except Exception:
+        logging.debug("[AUTH] account lookup failed for a member change", exc_info=True)
+    return {"ids": {v for v in known if v}, "roles": roles}
+
+
+def _first_id(ids: set) -> str:
+    """An account id when there is one, else an email."""
+    return (sorted(v for v in ids if "@" not in v) or sorted(ids) or [""])[0]
+
+
+def _guard_member_change(request: Request, *, org_id: str, caller_ids: Any, target_ids: Any,
+                         target_roles: Any = (), action: str, new_role: str = "", target_label: str = "") -> str:
+    """Refuse (403, journaled and audited with decision deny) a member change the caller may not make.
+
+    The rules are in services/member_policy.py. Returns the organization's owner id ("" if none) when
+    the change is allowed. Platform operators don't come through here: they use /platform routes.
+    """
+    owner_id = _owner_of_org(org_id)
+    caller = _issuer_identities(org_id, *caller_ids)
+    target = _issuer_identities(org_id, *target_ids)
+    roles = {str(r or "").strip().lower() for r in target_roles if str(r or "").strip()} | target["roles"]
+    refusal = _member_policy.check(owner_id=owner_id, caller_ids=caller["ids"], target_ids=target["ids"],
+                                   target_roles=roles, action=action, new_role=new_role)
+    if refusal is None and action == _member_policy.REMOVE and caller["ids"] & target["ids"]:
+        # Deactivating or removing yourself is refused when nobody else could administer the
+        # organization afterwards (an organization without a recorded owner could end up with none).
+        try:
+            others = _member_access.other_active_admins(org_id, target["ids"])
+        except Exception:
+            logging.exception("[AUTH] admin count failed for a member change")
+            raise HTTPException(503, "Couldn't check who else administers this organization. Try again.") from None
+        if others == 0:
+            refusal = _member_policy.last_admin()
+    if refusal is None:
+        return owner_id
+    target_id, caller_id = _first_id(target["ids"]), _first_id(caller["ids"])
+    _auth_journal(request, "member_change.refused",
+                  user={"id": target_id, "org_id": org_id, "role": (sorted(roles) or [""])[0]},
+                  method="jwt", subject=target_label, status_code=403, required=False)
+    _audit_event(request, action=f"auth.member.{action}", resource_type="user", resource_id=target_id,
+                 decision="deny", reason=refusal.reason,
+                 details={"by": caller_id, "new_role": new_role, "owner_recorded": bool(owner_id)})
+    raise HTTPException(403, refusal.detail)
+
+
+def _apply_member_change(request: Request, *, org_id: str, ids: Any, kind: str, role: str = "",
+                         console_role: str = "", profile: Optional[Dict[str, str]] = None, create: bool = False,
+                         by: str = "", owner_id: str = "") -> Dict[str, Any]:
+    """Apply an allowed change through services/member_access.py: the account and the membership move
+    together, and lowered access takes the person's tokens with it. Journaled and audited. 404 when
+    nothing records the person in the organization."""
+    try:
+        result = _member_access.apply(org_id, ids, kind, role=role, console_role=console_role, profile=profile,
+                                      create=create, actor=by, reason=f"member {kind}")
+    except _member_access.NotFound:
+        raise HTTPException(status_code=404, detail="User not found") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    _auth_journal(request, "member_change.applied",
+                  user={"id": result["user_id"], "org_id": org_id, "role": result["role"]},
+                  method="jwt", required=False)
+    _audit_event(request, action=f"auth.member.{kind}", resource_type="user", resource_id=result["user_id"],
+                 details={"by": by, "from": result["previous_role"], "to": result["role"],
+                          "active": result["active"], "as": "owner" if owner_id and owner_id == by else "admin",
+                          "access_tokens_revoked": result["access_tokens_revoked"],
+                          "refresh_sessions_revoked": result["refresh_sessions_revoked"],
+                          "api_keys_revoked": result["api_keys_revoked"], "rebound_to": result["rebound_to"]})
+    return result
+
+
+def _access_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: result[key] for key in ("role", "active", "access_tokens_revoked", "refresh_sessions_revoked",
+                                         "api_keys_revoked")}
 
 
 @app.put("/auth/users/{user_id}/role")
 async def auth_update_role(user_id: str, request: Request):
-    """Update a user's role within the caller's organization (admin only)."""
+    """Update a user's role within the caller's organization (admin only).
+
+    Only the organization's owner changes an admin's role or makes someone an admin, and nobody
+    changes their own role (services/member_policy.py). Other admins manage members who aren't admins.
+    """
     _require_auth_issuer_enabled()
-    _, org_id = _require_issuer_admin(request)
+    admin, org_id = _require_issuer_admin(request)
     try:
         body = await request.json()
     except Exception:
@@ -25274,28 +27225,139 @@ async def auth_update_role(user_id: str, request: Request):
     if role not in VALID_USER_ROLES:
         raise HTTPException(status_code=400, detail=f"role must be one of: {', '.join(sorted(VALID_USER_ROLES))}")
     with _db() as db:
-        ok = _issuer_update_role(db, user_id, role, org_id)
-    if not ok:
+        user = _issuer_get_user(db, user_id)
+    if not user or user.get("org_id") != org_id:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"ok": True}
+    caller_id = str(admin.get("sub") or "")
+    owner_id = _guard_member_change(request, org_id=org_id, caller_ids=[caller_id], target_ids=[user["id"]],
+                                    target_roles=[user.get("role")], action=_member_policy.ROLE, new_role=role,
+                                    target_label=user.get("email") or "")
+    result = await run_in_threadpool(lambda: _apply_member_change(
+        request, org_id=org_id, ids=[user["id"]], kind=_member_access.ROLE, role=role, by=caller_id,
+        owner_id=owner_id))
+    return {"ok": True, **_access_summary(result)}
 
 
 @app.post("/auth/users/{user_id}/deactivate")
 async def auth_deactivate_user(user_id: str, request: Request):
-    """Deactivate a user account in the caller's organization (admin only)."""
+    """Deactivate a user account in the caller's organization (admin only).
+
+    Only the organization's owner deactivates an admin, and nobody deactivates the owner from inside
+    the organization (services/member_policy.py).
+    """
     _require_auth_issuer_enabled()
-    _, org_id = _require_issuer_admin(request)
+    admin, org_id = _require_issuer_admin(request)
     with _db() as db:
-        ok = _issuer_deactivate(db, user_id, org_id)
-    if not ok:
+        user = _issuer_get_user(db, user_id)
+    if not user or user.get("org_id") != org_id:
         raise HTTPException(status_code=404, detail="User not found")
-    return {"ok": True}
+    caller_id = str(admin.get("sub") or "")
+    owner_id = _guard_member_change(request, org_id=org_id, caller_ids=[caller_id], target_ids=[user["id"]],
+                                    target_roles=[user.get("role")], action=_member_policy.REMOVE,
+                                    target_label=user.get("email") or "")
+    result = await run_in_threadpool(lambda: _apply_member_change(
+        request, org_id=org_id, ids=[user["id"]], kind=_member_access.DEACTIVATE, by=caller_id, owner_id=owner_id))
+    return {"ok": True, **_access_summary(result)}
+
+
+class OwnerTransferBody(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=200)
+
+
+@app.post("/auth/organization/owner/transfer")
+@limiter.limit(_RATE_AUTH)
+async def auth_transfer_ownership(body: OwnerTransferBody, request: Request):
+    """The owner hands the organization to another active admin of it.
+
+    Needs a recent sign-in (MORROW_PASSKEY_REAUTH_SECONDS, as for adding a passkey or making recovery
+    codes): a stolen access token must not be enough to give the organization away. The previous
+    owner stays an admin; the new owner may then change their role. Journaled and audited, and so is
+    a refusal.
+    """
+    _require_auth_issuer_enabled()
+    admin, org_id = _require_issuer_admin(request)
+    caller_id = str(admin.get("sub") or "")
+
+    def refuse(reason: str, detail: str, user: Optional[Dict[str, Any]] = None, status: int = 403) -> None:
+        _auth_journal(request, "org_owner.refused", user=user or {"id": caller_id, "org_id": org_id, "role": "admin"},
+                      method="jwt", subject=(user or {}).get("email") or "", status_code=status, required=False)
+        _audit_event(request, action="auth.org_owner.transferred", resource_type="organization", resource_id=org_id,
+                     decision="deny", reason=reason, details={"by": caller_id, "to": str(body.user_id)[:200]})
+        raise HTTPException(status, detail)
+
+    def work():
+        with _db() as db:
+            owner_id = _signup.owner_of(db, org_id)
+            if not owner_id or owner_id != caller_id:
+                refuse("owner_required", "Only the organization's owner can transfer ownership.")
+            if not _recent_sign_in(admin):
+                refuse("reauth_required", "For your security, sign in again, then transfer ownership.", status=401)
+            user = _issuer_get_user(db, body.user_id)
+            if not user or user.get("org_id") != org_id:
+                raise HTTPException(404, "User not found")
+            if user["id"] == caller_id:
+                refuse("own_account", "You already own this organization.", user)
+            access = _member_access.effective_access(org_id, user["id"])
+            if not user.get("is_active") or not access["active"] or access["role"] != "admin":
+                refuse("not_admin", "Ownership goes to an active admin of this organization. Make them an admin first.", user)
+            _signup.set_owner(db, org_id, user["id"])
+        _auth_journal(request, "org_owner.transferred", user=user, method="jwt", subject=user.get("email") or "",
+                      required=False)
+        _audit_event(request, action="auth.org_owner.transferred", resource_type="organization", resource_id=org_id,
+                     details={"from": caller_id, "to": user["id"]})
+        return {"ok": True, "owner_id": user["id"], "previous_owner_id": caller_id}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+
+
+class PlatformOwnerBody(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=200)
+    reason: str = Field(..., min_length=3, max_length=500)
+
+
+@app.put("/platform/customers/{organization_id}/owner")
+@limiter.limit(_RATE_AUTH)
+async def platform_set_org_owner(organization_id: str, body: PlatformOwnerBody, request: Request):
+    """Record or replace an organization's owner: a platform operator (operator or owner role).
+
+    For an organization made before owners were recorded or by an operator, and for one whose owner
+    is gone. The account must be an active admin of the organization. Needs a fresh MFA step-up and
+    is journaled, written to the organization's audit log and to the platform admin log.
+    """
+    _require_auth_issuer_enabled()
+    actor = _require_platform_admin(request, _PLATFORM_ADMIN_WRITE_ROLES)
+    _operator_auth.require_step_up(actor, "set an organization's owner")
+    operator_id = str(actor.get("actor_id") or "platform")[:160]
+    organization_id = str(organization_id or "").strip()
+
+    def work():
+        with _db() as db:
+            user = _issuer_get_user(db, body.user_id)
+            if not user or str(user.get("org_id") or "") != organization_id:
+                raise HTTPException(404, "No account with that id in this organization.")
+            access = _member_access.effective_access(organization_id, user["id"])
+            if not user.get("is_active") or not access["active"] or access["role"] != "admin":
+                raise HTTPException(409, "The owner must be an active admin of the organization. Make them an admin first.")
+            previous = _signup.set_owner(db, organization_id, user["id"])
+        _auth_journal(request, "org_owner.set", user=user, method="jwt", subject=user.get("email") or "", required=False)
+        ctx = set_current_organization_id(organization_id)
+        try:
+            _audit_event(request, action="auth.org_owner.set", resource_type="organization", resource_id=organization_id,
+                         details={"by": operator_id, "as": "platform_operator", "from": previous, "to": user["id"]},
+                         actor={"actor_id": operator_id, "actor_role": "platform_operator"})
+        finally:
+            reset_current_organization_id(ctx)
+        _record_platform_admin_event(organization_id, "platform.org_owner_set", reason=body.reason,
+                                     details={"user_id": user["id"], "previous_owner_id": previous})
+        return {"ok": True, "organization_id": organization_id, "owner_id": user["id"], "previous_owner_id": previous}
+    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
 
 
 @app.post("/auth/change-password")
 async def auth_change_password(request: Request):
     """Change the authenticated user's password."""
     _require_auth_issuer_enabled()
+    if _passkeys_only():
+        raise HTTPException(403, "This server uses passkeys only, so there is no password to change.")
     auth_header = request.headers.get("authorization", "")
     if not auth_header.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Bearer token required")
@@ -25506,9 +27568,18 @@ from services import domain_verification as _domain_verification_schema  # noqa:
 from services import migration_milestones as _migration_milestones_schema  # noqa: E402
 from services import pq_rollout as _pq_rollout_schema  # noqa: E402
 register_deferred_schema("domain_verification", _domain_verification_schema.init_tables)
+register_deferred_schema("team_join", _team_join.init_tables)
+from services import pq_ready as _pq_ready_schema  # noqa: E402
+register_deferred_schema("pq_ready", _pq_ready_schema.init_tables)
+from services import not_ready as _not_ready_schema  # noqa: E402
+from services import tranco as _tranco_schema  # noqa: E402
+register_deferred_schema("not_ready", _not_ready_schema.init_tables)
+register_deferred_schema("tranco", _tranco_schema.init_tables)
 register_deferred_schema("code_hosts", _code_hosts_schema.init_tables)
 register_deferred_schema("migration_milestones", _migration_milestones_schema.init_tables)
 register_deferred_schema("crypto_switch", _crypto_switch_schema.init_tables)
+register_deferred_schema("fire_drill", _fire_drill.init_tables)
+register_deferred_schema("display_links", _display_links.init_tables)
 register_deferred_schema("pq_rollout", _pq_rollout_schema.init_tables)
 
 # The rule-based answerer is a first-class provider ("builtin"), so "no AI configured"
@@ -25522,6 +27593,154 @@ try:
     register_deferred_schema("llm_org_provider", _llm_org_config.init_tables)
 except Exception:  # pragma: no cover - the provider layer must not break startup
     pass
+
+@app.get("/instrument/rank", include_in_schema=False)
+def instrument_private_rank(request: Request):
+    """Your own verified domains against the league, for your organisation only.
+
+    The public league shows sector averages and names nobody; this is where an organisation sees
+    where its own domains stand. Only domains the organisation has verified (DNS TXT) are ranked.
+    """
+    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+                  action="read", resource_type="organization", resource_id="*")
+    from services import domain_verification, league
+
+    domains = domain_verification.verified_domains(current_organization_id())
+    body = league.private_rank(domains)
+    body["verified_domains"] = len(domains)
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/instrument/pq-ready", include_in_schema=False)
+def instrument_pq_ready_mine(request: Request):
+    """Your verified domains and whether each is on the public post-quantum ready list (and why not)."""
+    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+                  action="read", resource_type="organization", resource_id="*")
+    from services import pq_ready
+
+    return JSONResponse({"domains": pq_ready.for_org(current_organization_id())}, headers={"Cache-Control": "no-store"})
+
+
+class _PqReadyChoice(BaseModel):
+    listed: bool
+
+
+@app.put("/instrument/pq-ready/{domain}", include_in_schema=False)
+def instrument_pq_ready_choose(domain: str, choice: _PqReadyChoice, request: Request):
+    """An admin lists or unlists one of the organisation's verified domains. Unlisting is immediate."""
+    _require_role(request, ["admin", "owner"], action="update", resource_type="pq_ready_listing", resource_id=domain)
+    from services import domain_verification, pq_ready
+
+    actor = str(_actor_from_request(request).get("actor_id") or "")
+    try:
+        if choice.listed:
+            body = pq_ready.opt_in(current_organization_id(), domain, actor)
+        else:
+            body = pq_ready.opt_out(current_organization_id(), domain, actor)
+    except pq_ready.ListingError as exc:
+        return JSONResponse({"detail": exc.detail, "error": exc.code}, status_code=exc.status_code)
+    except domain_verification.DomainError as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    _audit_event(request, action="pq_ready.listed" if choice.listed else "pq_ready.unlisted",
+                 resource_type="pq_ready_listing", resource_id=body["domain"])
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+class _NotReadyReply(BaseModel):
+    text: str = Field(default="", max_length=2000)
+
+
+@app.get("/instrument/replies", include_in_schema=False)
+def instrument_replies_mine(request: Request):
+    """Your organisation's replies on the "Not yet post-quantum" list."""
+    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+                  action="read", resource_type="organization", resource_id="*")
+    from services import not_ready
+
+    return JSONResponse({"replies": not_ready.my_replies(current_organization_id()), "max": not_ready.REPLY_MAX},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.put("/instrument/replies/{domain}", include_in_schema=False)
+def instrument_reply_set(domain: str, reply: _NotReadyReply, request: Request):
+    """Right of reply: one dated plain-text statement on a domain the organisation has verified."""
+    _require_role(request, ["admin", "owner"], action="update", resource_type="not_ready_reply", resource_id=domain)
+    from services import domain_verification, not_ready
+
+    try:
+        body = not_ready.set_reply(current_organization_id(), domain, reply.text,
+                                   str(_actor_from_request(request).get("actor_id") or ""))
+    except not_ready.ReplyError as exc:
+        return JSONResponse({"detail": exc.detail, "error": exc.code}, status_code=exc.status_code)
+    except domain_verification.DomainError as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    _audit_event(request, action="not_ready.reply_set", resource_type="not_ready_reply", resource_id=body["domain"],
+                 details={"length": len(body["text"])})
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/instrument/replies/{domain}", include_in_schema=False)
+def instrument_reply_delete(domain: str, request: Request):
+    _require_role(request, ["admin", "owner"], action="delete", resource_type="not_ready_reply", resource_id=domain)
+    from services import domain_verification, not_ready
+
+    try:
+        removed = not_ready.delete_reply(current_organization_id(), domain)
+    except domain_verification.DomainError as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    _audit_event(request, action="not_ready.reply_removed", resource_type="not_ready_reply", resource_id=domain)
+    return JSONResponse({"removed": removed}, headers={"Cache-Control": "no-store"})
+
+
+# Vendor check, the change feed and sector reports (routers/public_reports.py): the public API under
+# /api/public, and the organisation's own saved vendor lists under /instrument/vendor-checks.
+from routers.public_reports import create_public_reports_router, create_vendor_console_router  # noqa: E402
+from services import vendor_check as _vendor_check_schema  # noqa: E402
+
+register_deferred_schema("vendor_check", _vendor_check_schema.init_tables)
+app.include_router(create_public_reports_router(_PlatformAdminDeps(
+    client_ip=lambda request: _client_ip_for_monitoring(request),
+)))
+app.include_router(create_vendor_console_router(_PlatformAdminDeps(
+    require_role=lambda request, roles, action, resource_type, resource_id="": _require_role(
+        request, roles, action=action, resource_type=resource_type, resource_id=resource_id),
+    org_id=lambda: current_organization_id(),
+    actor_id=lambda request: str(_actor_from_request(request).get("actor_id") or ""),
+    audit=lambda request, action, resource_type, resource_id, details: _audit_event(
+        request, action=action, resource_type=resource_type, resource_id=resource_id, details=details),
+    client_ip=lambda request: _client_ip_for_monitoring(request),
+)))
+
+# Paste anything (services/paste_anything.py, routers/paste.py): the home input also reads a certificate, a
+# server or SSH configuration, a CBOM, a repository link or a capture. In memory only; nothing is stored or fetched.
+from routers.paste import create_paste_router  # noqa: E402
+
+app.include_router(create_paste_router(_PlatformAdminDeps(
+    client_ip=lambda request: _client_ip_for_monitoring(request),
+)))
+
+# Watch mode and domain claims (services/watch.py, routers/watch.py): re-checks watched domains on
+# the Celery beat tick and tells watchers what changed by push, webhook and a private feed; owners
+# claim a domain with the existing DNS TXT proof. No email anywhere in it.
+from routers.watch import create_watch_router as _create_watch_router  # noqa: E402
+from services import watch as _watch_schema  # noqa: E402
+
+register_deferred_schema("watch", _watch_schema.init_tables)
+from services import safe_badge as _safe_badge_schema  # noqa: E402
+
+register_deferred_schema("safe_badge", _safe_badge_schema.init_tables)
+app.include_router(_create_watch_router(_PlatformAdminDeps(
+    require_role=_require_role,
+    org_id=lambda: current_organization_id(),
+    audit=_audit_event,
+)))
+
+# The instrument views and /plain (routers/instrument.py). Included last: its /{domain} route
+# answers only a single dotted segment that no earlier route claimed.
+app.include_router(_instrument.create_instrument_router(_PlatformAdminDeps(
+    static_dir=os.path.join(BASE_DIR, "static"),
+    client_ip=lambda request: _client_ip_for_monitoring(request),
+)))
 
 # Public demo mode (MORROW_DEMO_MODE=1): throwaway workspaces and the write allowlist. Last, so it runs first.
 _demo_mode.attach(app)

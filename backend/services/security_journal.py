@@ -23,6 +23,24 @@ AUTH_EVENTS = {
     "saml.success", "saml.failure", "refresh.success", "refresh.failure",
     "logout.revoked", "logout.no_session", "logout.failure", "token.rejected", "auth.rate_limited",
     "invite_register.refused", "password_reset.requested", "password_reset.refused", "password_reset.completed",
+    # Passkeys (services/passkeys.py), account recovery and domain team sign-in (services/team_join.py).
+    "passkey.registered", "passkey.removed", "passkey.refused", "passkey.clone_suspected",
+    "passkey_enrollment.required", "account_recovery.requested", "account_recovery.completed",
+    "team_join.requested", "team_join.refused", "team_join.joined",
+    # Recovery without email (services/recovery_codes.py), the emailed-recovery switch, and accounts an
+    # administrator creates with a setup link (possibly without an email).
+    "recovery_codes.generated", "recovery_code.used", "recovery_code.refused", "email_recovery.changed",
+    "account_setup.issued",
+    # Sign in with SOQLAB (services/soqlab_id.py): linking and unlinking an account.
+    "soqlab.linked", "soqlab.unlinked", "soqlab.refused",
+    # Public sign-up with a passkey (services/signup.py), invite links an admin hands over, and the
+    # recovery link an admin issues for a member who lost every passkey and recovery code.
+    "signup.completed", "signup.refused", "signup.rate_limited", "invite_link.issued", "invite_link.revoked",
+    "account_recovery.issued", "account_recovery.refused",
+    # Member changes only the organization's owner may make (services/member_policy.py), and ownership.
+    "member_change.refused", "org_owner.transferred", "org_owner.set", "org_owner.refused",
+    # A role change, deactivation, reactivation or removal that went through (services/member_access.py).
+    "member_change.applied",
 }
 
 
@@ -192,7 +210,7 @@ def _insert(kind, values):
 
 
 def record_auth(event_type, *, user=None, method="password", source_ip="", user_agent="", subject="", status_code=200):
-    if event_type not in AUTH_EVENTS or method not in {"password", "saml", "jwt", "refresh_token", "api_key"}:
+    if event_type not in AUTH_EVENTS or method not in {"password", "passkey", "recovery_code", "saml", "jwt", "refresh_token", "api_key", "soqlab"}:
         raise ValueError("Unsupported authentication event")
     # Identity is supplied only after authentication, never from a requested role/org or failed email.
     user = user or {}

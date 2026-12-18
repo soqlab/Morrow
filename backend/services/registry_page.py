@@ -30,34 +30,29 @@ import json
 from typing import Any, Dict, Iterable, List, Optional, Tuple  # noqa: F401
 
 from services import public_check as _check
+from services import site_chrome as _chrome
 
-#: The chrome every public document on this site shares, so a record page does not look like it
-#: came from somewhere else. Deliberately without fabric.js/motion.js: a record is read, not
-#: animated, and this page's whole point is to be fast and complete on first paint.
-# Only two sheets. static/check.css once rendered black text on a black ground because its token
-# names collided with another sheet's; the fix that lasts is to load the one sheet that defines the
-# page shell and then one sheet of our own, with a literal fallback on every token we read.
+#: The chrome every public page on this site shares (services/site_chrome.py), so a record page does
+#: not look like it came from somewhere else: the instrument's tokens and the front page's header and
+#: footer, in both themes. registry.css is this page's own sheet, on those tokens. The one script,
+#: static/feel.js, only adds to a page that is already complete: the theme switch, numbers and rows
+#: that arrive, a "Copied" answer and what changed since your last visit. Without it nothing is lost.
 _STYLES = (
-    "/ui/public.css?v=7",
-    "/ui/registry.css?v=20261004",
+    "/ui/registry.css?v=20261118-feel",
 )
 
-_NAV = (
-    ("/", "Platform"),
-    ("/security", "Security"),
-    ("/pricing", "Pricing"),
-    ("/check", "Free check"),
-    ("/support", "Contact"),
-)
+#: Bumped whenever the page's markup changes, and part of the record's ETag (routers/public_check.py):
+#: a browser holding the old page must not be answered 304 and keep it.
+PAGE_VERSION = "2026-11-19-preflight"
 
-_FOOTER_LINKS = (
-    ("/public-check/terms", "Terms of use"),
-    ("/public-check/acceptable-use", "Acceptable use"),
-    ("/abuse", "Abuse &amp; opt-out"),
-    ("/public-check/privacy", "Checker privacy"),
-    ("/scanner", "Scanner identity"),
-    ("/support", "Support"),
-)
+#: "Your connection, right now", after the footer so its arrival moves nothing on the page.
+_CONN_SCRIPT = "/ui/conn-line.js?v=20261116"
+#: Done, on a record that is not quantum-safe (services/make_safe_done.py).
+DONE_STYLE = "/ui/make-safe-done.css?v=20261119-shield"
+DONE_SCRIPT = "/ui/make-safe-done.js?v=20261119-shield"
+#: Before you switch: pre-flight (services/preflight.py, static/preflight.js), next to Make it safe.
+PREFLIGHT_STYLE = "/ui/preflight.css?v=20261119"
+PREFLIGHT_SCRIPT = "/ui/preflight.js?v=20261119"
 
 #: posture -> (badge fill, page accent class). Green for both post-quantum outcomes, amber for
 #: classical, grey for the two cases where nothing was established.
@@ -190,8 +185,12 @@ def _head(title: str, description: str, canonical: str, *,
         # /r/{anything} is unbounded crawl space: any string is a URL. A page with no record must
         # never be indexable, or a crawler will mine the namespace forever.
         tags.append('<meta name="robots" content="noindex, follow">')
+    tags.append(_chrome.head_assets().rstrip("\n"))
     for href in _STYLES:
         tags.append(f'<link rel="stylesheet" href="{href}">')
+    # Fills #conn-line with this browser's own key exchange (Cloudflare's /cdn-cgi/trace); empty
+    # where that path does not exist. A file on this origin, so the strict CSP allows it.
+    tags.append(f'<script src="{_CONN_SCRIPT}" defer></script>')
     if json_ld is not None:
         # A data block, not a script: CSP does not execute it, and the crawlers it is for read the
         # HTML without enforcing CSP. json.dumps escapes "<" as < via ensure_ascii, so this
@@ -204,28 +203,21 @@ def _head(title: str, description: str, canonical: str, *,
 
 
 def _chrome_open() -> str:
-    nav = "".join(f'<a href="{href}">{label}</a>' for href, label in _NAV)
     return (
-        '<body class="public-document registry-page">\n'
-        '<a class="skip-link" href="#record">Skip to the record</a>\n'
-        '<main class="doc-shell">\n'
-        '  <header class="topbar">\n'
-        '    <a class="brand" href="/launch"><span class="brand-mark" aria-hidden="true"></span>'
-        "<span>Morrow</span></a>\n"
-        f'    <nav class="nav" aria-label="Public navigation">{nav}'
-        '<a class="nav-cta" href="/ui/">Open console &#8599;</a></nav>\n'
-        "  </header>\n"
+        '<body class="ins registry-page">\n'
+        '<a class="skip" href="#record">Skip to the record</a>\n'
+        + _chrome.HEADER +
+        '<main class="i-main rec" id="main">\n'
     )
 
 
 def _chrome_close() -> str:
-    links = " / ".join(f'<a href="{href}">{label}</a>' for href, label in _FOOTER_LINKS)
+    # The connection line stays after the footer: its arrival must move nothing on the page.
     return (
-        '  <footer>\n'
-        "    <span>Morrow / Public registry</span>\n"
-        f"    <nav>{links}</nav>\n"
-        "  </footer>\n"
-        "</main>\n</body>\n</html>\n"
+        "</main>\n"
+        + _chrome.FOOTER +
+        '<p class="conn-line" id="conn-line"></p>\n'
+        "</body>\n</html>\n"
     )
 
 
@@ -370,12 +362,17 @@ def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: 
     description = (str(verdict.get("headline") or "") + ". "
                    + str(verdict.get("explanation") or ""))[:300]
 
+    # What this browser compares on its next visit (static/feel.js): the current observation, never
+    # a past one, and the posture it showed. Kept in the visitor's own browser; nothing is sent.
+    seen = "" if is_historical else _seen_attrs(
+        domain, f"obs:{entry.get('observation_id') or ''}:{entry.get('observations') or ''}",
+        _check.POSTURE_LABEL.get(posture, "unknown"))
     parts: List[str] = [
         _head(title, description, canonical,
               noindex=is_historical,
               json_ld=None if is_historical else _json_ld(domain, canonical, entry)),
         _chrome_open(),
-        f'  <section class="record-head accent-{esc(accent)}" id="record">',
+        f'  <section class="record-head accent-{esc(accent)}" id="record"{seen}>',
         '    <p class="eyebrow">Public post-quantum record</p>',
         f"    <h1>{esc(domain)}</h1>",
         f'    <p class="posture-line"><span class="pill pill-{esc(accent)}">'
@@ -387,7 +384,7 @@ def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: 
         f"      <dt>Observed</dt><dd>{esc(shown.get('observed_at') or '')}</dd>",
         f"      <dt>Last confirmed</dt><dd>{esc(shown.get('last_seen_at') or '')}</dd>",
         f"      <dt>First recorded</dt><dd>{esc(entry.get('first_seen_at') or '')}</dd>",
-        f"      <dt>Observations</dt><dd>{esc(entry.get('observations') or 1)}</dd>",
+        f"      <dt>Observations</dt><dd data-count>{esc(entry.get('observations') or 1)}</dd>",
         "    </dl>",
     ]
 
@@ -397,11 +394,28 @@ def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: 
             f'The current record is at <a href="{esc(base)}/r/{esc(domain)}">/r/{esc(domain)}</a>.</p>')
 
     # The one control on the page, and it is a link: the record stays complete with no JavaScript.
+    # Make it safe is the primary action: the exact change for this host's stack, then a watched
+    # re-check and a signed proof (services/make_safe.py). A post-quantum host links its proof.
+    pq = posture in (_check.POSTURE_MORROW_READY, _check.POSTURE_HYBRID)
+    # The proof is issued from the live grade, so both buttons go to the grade's Make it safe panel.
+    primary = f'<a class="btn" href="/{esc(domain)}#make-safe">{"Its quantum-safe proof" if pq else "Make it safe"}</a> '
     parts.append(
-        f'    <p class="actions"><a class="btn" href="/check?domain={esc(domain)}">Run this check '
-        f'again</a> <a href="/r/{esc(domain)}/export.json">Download JSON</a> '
-        f'<a href="/r/{esc(domain)}/cbom.json">Download CBOM</a></p>')
+        f'    <p class="actions">{primary}'
+        f'<a href="/{esc(domain)}">See its live grade</a> '
+        f'<a href="/r/{esc(domain)}/export.json">Download JSON</a> '
+        f'<a href="/r/{esc(domain)}/cbom.json">Download CBOM</a> '
+        f'<button type="button" class="btn btn-quiet" data-copy-text="{esc(canonical)}" hidden>Copy link</button></p>')
+    if not is_historical:
+        parts.append(_SINCE)
     parts.append("  </section>")
+    if not is_historical:
+        parts.append(_watch_strip(domain))
+    if not pq and not is_historical:
+        parts[0] = _with_done(parts[0])
+        parts.append(_done_mount(domain))
+    if not is_historical:
+        parts[0] = _with_preflight(parts[0])
+        parts.append(_preflight_section(domain, base))
 
     # ── What was measured
     parts.append('  <section class="panel"><h2>What was measured</h2>')
@@ -483,7 +497,9 @@ def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: 
         f'width="{badge_size(posture)[0]}" height="{badge_size(posture)[1]}"></p>'
         "<p>Paste this into a README. It renders the current posture, not this snapshot, and it "
         "is served from stored data -- showing the badge never starts a check.</p>"
-        f"<pre><code>{esc(snippet)}</code></pre></section>")
+        f'<pre><code id="badge-md">{esc(snippet)}</code></pre>'
+        '<p class="copy-row"><button type="button" class="btn" data-copy-from="badge-md" hidden>Copy Markdown</button></p>'
+        "</section>")
 
     # ── Limits, honestly
     limits = _list_block("What this does not tell you", result.get("limits") or [])
@@ -497,33 +513,140 @@ def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: 
         "from public data. It is not an audit, and it says nothing about anything else the "
         "operator runs. If this is your domain and you want it gone, "
         '<a href="/abuse">opt out</a>: the record is hidden and the domain is refused before DNS. '
-        'If you saw the handshake in your logs, <a href="/scanner">this is what connected to '
+        'If you saw the handshake in your logs, <a href="/about-scanner">this is what connected to '
         "you</a>.</p></section>")
     parts.append(_chrome_close())
     return "\n".join(p for p in parts if p)
 
 
-def render_missing(domain: str, origin: str) -> str:
-    """For a domain with no record. Returned with 404 and noindex, never as a blank record."""
+#: Filled by static/feel.js from what this browser saw last time; empty and hidden otherwise.
+_SINCE = '    <p class="feel-since" id="feel-since" role="status" hidden></p>'
+
+
+def _seen_attrs(domain: str, value: str, label: str) -> str:
+    return (f' data-seen-key="{esc(domain)}" data-seen-value="{esc(value)}"'
+            f' data-seen-label="{esc(label)}"')
+
+
+def _watch_strip(domain: str) -> str:
+    """A reason to come back: the instrument's own watch (instrument-watch.js), one click away.
+
+    The wording is the watch panel's own. The link opens the domain's page at its Watch panel,
+    which starts the watch for a signed-in visitor and offers the free passkey account otherwise.
+    """
+    d = esc(domain)
+    return (f'  <section class="watch-strip" aria-label="Watch {d}">'
+            f'<p><b>Get told when {d} changes: watch it.</b> Morrow re-checks it every day and tells you by '
+            "browser notification, webhook or a private feed. The account is free: one passkey, no email.</p>"
+            f'<a class="btn" href="/{d}#watch">Watch this domain</a></section>')
+
+
+def _with_done(head: str) -> str:
+    return head.replace("</head>", f'<link rel="stylesheet" href="{DONE_STYLE}">\n'
+                        f'<script src="{DONE_SCRIPT}" defer></script>\n</head>')
+
+
+def _with_preflight(head: str) -> str:
+    return head.replace("</head>", f'<link rel="stylesheet" href="{PREFLIGHT_STYLE}">\n'
+                        f'<script src="{PREFLIGHT_SCRIPT}" defer></script>\n</head>')
+
+
+def _preflight_section(domain: str, base: str) -> str:
+    """Before you switch: pre-flight. The frame is complete without JavaScript (what it is, what it
+    covers, the inside test, the API for a terminal); static/preflight.js shows the button, reads the
+    newest stored run without sending anything, and runs one only when the person presses it."""
+    d = esc(domain)
+    api = f"{esc(base)}/api/public/preflight/{d}"
+    lanes = "".join(
+        f'<li class="pf-lane" data-id="{lid}"><div class="pf-name"><b>{name}</b><span class="pf-size">{hint}</span></div>'
+        '<div class="pf-track" aria-hidden="true"><span class="pf-bar"></span><span class="pf-mark"></span></div>'
+        '<div class="pf-out"><span class="pf-res">Not sent</span></div></li>'
+        for lid, name, hint in (("classical", "Classical hello", "about 250 bytes, one TCP segment"),
+                                ("pq", "Post-quantum hello", "about 1,750 bytes, two TCP segments"),
+                                ("pq_split", "Post-quantum, in two parts", "the same hello, sent in two pieces")))
+    return ('  <section class="panel preflight" id="preflight" aria-labelledby="pf-h">'
+            '<h2 id="pf-h">Before you switch: pre-flight</h2>'
+            f'<div data-preflight="{d}"><div class="pf" data-state="idle">'
+            '<p class="pf-lede">Browsers that offer post-quantum key exchange send a much larger first message '
+            '(the ClientHello), often too large for one network packet, and some firewalls and load balancers drop it. '
+            f'Check the path to <b>{d}</b> before you switch: Morrow sends a classical hello and a post-quantum one, '
+            'side by side.</p>'
+            f'<ol class="pf-race" aria-label="The hellos Morrow sends">{lanes}</ol>'
+            '<p class="pf-axis pf-fine" aria-hidden="true"></p>'
+            '<div class="pf-act"><button type="button" class="i-btn solid pf-go" hidden>Run pre-flight</button>'
+            '<span class="pf-fine pf-say" role="status" aria-live="polite">Up to six connections to port 443 from '
+            "Morrow's server, closed after the first answer.</span></div>"
+            '<div class="pf-verdict" tabindex="-1" hidden></div>'
+            f'<noscript><p class="pf-fine">The side-by-side run needs JavaScript. From a terminal: '
+            f'<code>curl {api}</code></p></noscript>'
+            f'<p class="pf-scope">This is an outside test: it covers the public path from the internet to {d}, not '
+            'your internal networks. <a class="pf-inside" '
+            'href="https://github.com/soqlab/Morrow/blob/main/tools/preflight/README.md" rel="noopener">'
+            'Test from inside your network</a></p></div></div></section>')
+
+
+def _done_mount(domain: str) -> str:
+    """Done (static/make-safe-done.js): where the host's DNS provider documents a one-change fix
+    (Cloudflare: proxy the record), the page offers it here. The script reads the plan and fills
+    this mount; with no one-click fix, or without JavaScript, it stays empty and hidden."""
+    return (f'  <section class="panel done-mount" id="done" data-morrow-done="{esc(domain)}" hidden '
+            'aria-label="Make it safe: done"></section>')
+
+
+def _graded_lines(domain: str, graded: Optional[Dict[str, Any]]) -> List[str]:
+    """What the page says when the quick grade has seen the domain but the full check has not.
+
+    The grade (live grade, badge, Make it safe, the signed proof) and the full free check keep
+    separate records, so a domain can have a proof and no full record. Saying "nobody has checked
+    it" next to a link from its own proof would read as a contradiction.
+    """
+    if not graded:
+        return ['    <p class="lede">There is no record for this domain: nobody has run the free check '
+                "on it yet.</p>"]
+    day = str(graded.get("scanned_at") or "")[:10]
+    grade = esc(graded.get("grade") or "?")
+    kex = "post-quantum" if graded.get("post_quantum") else "classical"
+    lines = [f'    <p class="lede">Its connection has been graded ({grade}, {kex} key exchange, '
+             f"last on {esc(day)}), but nobody has run the full free check yet, so there is no "
+             "full record.</p>"]
+    if graded.get("post_quantum"):
+        lines.append(f'    <p><a href="/r/{esc(domain)}/proof">See its signed quantum-safe proof</a></p>')
+    return lines
+
+
+def render_missing(domain: str, origin: str, graded: Optional[Dict[str, Any]] = None) -> str:
+    """For a domain with no record. Returned with 404 and noindex, never as a blank record.
+
+    graded is the latest quick-grade row for the domain, if there is one.
+    """
     base = origin.rstrip("/")
     title = f"No record yet for {domain} | Morrow"
     description = (f"{domain} has not been checked by the public post-quantum readiness "
                    "checker, so there is no record to show.")
+    done = bool(graded) and not graded.get("post_quantum")
+    head = _head(title, description, f"{base}/r/{domain}", noindex=True)
+    seen = ""
+    if graded:
+        grade = str(graded.get("grade") or "?")
+        seen = _seen_attrs(domain, f"grade:{grade}:{graded.get('scanned_at') or ''}", f"grade {grade}")
     return "\n".join([
-        _head(title, description, f"{base}/r/{domain}", noindex=True),
+        _with_preflight(_with_done(head) if done else head) if graded else (_with_done(head) if done else head),
         _chrome_open(),
-        '  <section class="record-head accent-none" id="record">',
+        f'  <section class="record-head accent-none" id="record"{seen}>',
         '    <p class="eyebrow">Public post-quantum record</p>',
         f"    <h1>{esc(domain)}</h1>",
-        '    <p class="lede">There is no record for this domain: nobody has run the free check '
-        "on it yet.</p>",
-        f'    <p class="actions"><a class="btn" href="/check?domain={esc(domain)}">'
-        "Run the check</a></p>",
+        *_graded_lines(domain, graded),
+        f'    <p class="actions"><a class="btn" href="/{esc(domain)}#make-safe">Make it safe</a> '
+        f'<a href="/{esc(domain)}">See its live grade</a></p>',
         '    <p class="fine">Running it contacts this endpoint once on port 443, the way a '
         'browser does. The <a href="/public-check/acceptable-use">acceptable-use policy</a> '
         "applies: check hosts you own, a supplier you are assessing, or a domain you are "
         "researching in good faith.</p>",
+        *([_SINCE] if graded else []),
         "  </section>",
+        *([_watch_strip(domain)] if graded else []),
+        *([_done_mount(domain)] if done else []),
+        *([_preflight_section(domain, base)] if graded else []),
         _chrome_close(),
     ])
 
@@ -551,8 +674,8 @@ def render_refused(domain: str, covered: str, origin: str) -> str:
         "no connection was made.</p>",
         '    <p class="fine">If you operate this domain and want that reversed, or you reached '
         'this page by accident, <a href="/abuse">the opt-out page</a> explains both directions. '
-        'What the service does and does not send is described on <a href="/scanner">scanner '
-        "identity</a>.</p>",
+        'What the service does and does not send is described on <a href="/about-scanner">what '
+        "connects to your server</a>.</p>",
         "  </section>",
         _chrome_close(),
     ])

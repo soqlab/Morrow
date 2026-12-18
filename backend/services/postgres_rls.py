@@ -15,6 +15,7 @@ ORG_SCOPED_TABLES: List[str] = [
     "collections",
     "credentials",
     "scan_results",
+    "asset_scan_latest",
     "scans",
     "schedules",
     "repositories",
@@ -79,6 +80,39 @@ ORG_SCOPED_TABLES: List[str] = [
     "crypto_switch_incidents",
     "crypto_switch_items",
     "pq_rollouts",
+    # Domain team sign-in (services/team_join.py): which verified domains admit people, and who joined.
+    "org_domain_join_policies",
+    "org_domain_joins",
+    # Post-quantum signing (services/pq_signing.py): a tenant's public keys, their history, and the
+    # signatures it put on the public record. Public reads of them run in a named platform scope.
+    "pq_signing_keys",
+    "pq_signing_key_events",
+    "pq_signatures",
+    "pq_signature_entries",
+    "pq_signature_revocations",
+    # The opt-in public post-quantum ready list (services/pq_ready.py): which domains an org listed.
+    "pq_ready_listings",
+    # Owners' replies on the "Not yet post-quantum" list (services/not_ready.py).
+    "not_ready_replies",
+    # Vendor check reports and saved vendor lists (services/vendor_check.py); org_id is empty for an
+    # anonymous report. Reads by link and the background runner use a named platform scope.
+    "vendor_check_reports",
+    # Watch mode and domain claims (services/watch.py): who watches what, what changed, where it is
+    # delivered, and which organization claimed a domain by DNS.
+    "watch_domains",
+    "watch_events",
+    "watch_push_subscriptions",
+    "watch_channels",
+    "watch_feed_tokens",
+    "domain_claims",
+    # The live safe badge switch (services/safe_badge.py): which claimed domain shows the badge.
+    "safe_badges",
+    # Quantum fire drills (services/fire_drill.py): each drill's result and the organization's cadence.
+    "fire_drills",
+    "fire_drill_schedules",
+    # Wall mode display links (services/display_links.py): hashed screen tokens. The token lookup runs
+    # in a named platform scope; the wall then reads as the link's organization only.
+    "display_links",
 ]
 
 #: The column that carries the tenant, per table. Anything absent here uses ``organization_id``.
@@ -100,6 +134,26 @@ TENANT_COLUMNS: Dict[str, str] = {
     "crypto_switch_incidents": "org_id",
     "crypto_switch_items": "org_id",
     "pq_rollouts": "org_id",
+    "org_domain_join_policies": "org_id",
+    "org_domain_joins": "org_id",
+    "pq_signing_keys": "org_id",
+    "pq_signing_key_events": "org_id",
+    "pq_signatures": "org_id",
+    "pq_signature_entries": "org_id",
+    "pq_signature_revocations": "org_id",
+    "pq_ready_listings": "org_id",
+    "not_ready_replies": "org_id",
+    "vendor_check_reports": "org_id",
+    "watch_domains": "org_id",
+    "watch_events": "org_id",
+    "watch_push_subscriptions": "org_id",
+    "watch_channels": "org_id",
+    "watch_feed_tokens": "org_id",
+    "domain_claims": "org_id",
+    "safe_badges": "org_id",
+    "fire_drills": "org_id",
+    "fire_drill_schedules": "org_id",
+    "display_links": "org_id",
 }
 
 #: Every column name that means "this row belongs to that tenant".

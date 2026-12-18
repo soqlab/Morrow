@@ -5,21 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Privacy Policy | Morrow</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/ui/public.css?v=7">
-  <link rel="stylesheet" href="/ui/design.css?v=20260918-idle">
-<link rel="stylesheet" href="/ui/experience.css?v=20260918-idle"><script src="/ui/fabric.js?v=20260915-perf2" defer></script><script src="/ui/motion.js?v=20260918-idle" defer></script></head>
-<body class="public-document"><div class="page-fabric" data-fabric="ambient" data-fabric-pointer="off" data-fabric-theme="light" aria-hidden="true"></div>
-  <main class="doc-shell">
-    <header class="topbar">
-      <a class="brand" href="/launch"><span class="brand-mark" aria-hidden="true"></span><span>Morrow</span></a>
-      <nav class="nav" aria-label="Public navigation"><a href="/">Platform</a><a href="/security">Security</a><a href="/pricing">Pricing</a><a href="/airlock-deployment">Deployment</a><a href="/support">Contact</a><a href="/trial">Sign up</a><a class="nav-cta" href="/ui/">Sign in &#8599;</a></nav>
-    </header>
+<link rel="stylesheet" href="/ui/instrument.css?v=20261119-one">
+<link rel="stylesheet" href="/ui/feel.css?v=20261119-one">
+<script src="/ui/feel.js?v=20261119-one"></script>
+<link rel="stylesheet" href="/ui/doc.css?v=20261113">
+</head>
+<body class="ins doc" data-ch="ref">
+<a class="skip" href="#content">Skip to the content</a>
+<header class="i-top">
+  <div class="i-top-in">
+    <a class="i-mark" href="/">MORROW</a>
+    <div class="i-top-right">
+      <a class="i-cmd-btn i-cmd-link" href="/"><span aria-hidden="true">&rsaquo;</span><span class="t">Check a domain</span></a>
+      <button type="button" class="i-theme" data-theme-toggle hidden><span class="i-theme-ic" aria-hidden="true"></span><span class="i-theme-t">Theme</span></button>
+    </div>
+  </div>
+</header>
+<main class="doc-shell" id="content">
 
     <section class="doc-hero">
       <div>
         <span class="eyebrow">Privacy Template</span>
         <h1>Privacy Policy</h1>
-        <p class="lead">Last updated: 2026-08-20. This page describes the intended production privacy boundary for Morrow pilots and deployments.</p>
+        <p class="lead">Last updated: 2026-11-15. This page describes the intended production privacy boundary for Morrow pilots and deployments.</p>
       </div>
       <aside class="doc-meta">
         <b>Counsel review required</b>
@@ -34,6 +42,11 @@
         <li>Cryptographic evidence: approved targets, TLS metadata, certificate metadata, algorithm families, CBOM fingerprints, firmware hashes, runtime handshake proofs, policy results, and remediation state.</li>
         <li>Operational data: API logs, audit events, security events, support records, and usage metrics needed to operate and secure the service.</li>
       </ul>
+    </section>
+
+    <section class="doc-section">
+      <h2>Sign In With SOQLAB</h2>
+      <p>If you choose to sign in with a SOQLAB passkey, the passkey is kept by SOQLAB ID at id.soqlab.com, not by Morrow. Morrow receives only an ID that SOQLAB made for Morrow alone, plus the fact that a passkey was used. It receives no name, no email address and nothing about other SOQLAB products: Q-Lab gets a different ID for you, and neither product sees the other's data. Morrow keeps that ID with your account, and when you last signed in with it, until you unlink it under Sign-in &amp; recovery; unlinking deletes it here and asks SOQLAB ID to forget the link too. Your Morrow passkeys keep working either way. Linking is never required.</p>
     </section>
 
     <section class="doc-section">
@@ -58,13 +71,55 @@
     <section class="doc-section">
       <h2>The Free Public Checker</h2>
       <p>This policy covers accounts and the paid product. The free, no-account readiness check at <a href="/check">/check</a> is different in kind: it has two subjects rather than one, because a visitor with no account can cause a connection to a host they may not own. It therefore has its own notice, covering what is recorded about the person asking and what is recorded and published about the party being checked.</p>
-      <p>Read the <a href="/public-check/privacy">privacy notice for the free checker</a>, and the <a href="/abuse">abuse and opt-out page</a> if you operate a domain and do not want it checked. The <a href="/scanner">scanner identity page</a> identifies the traffic for an operator who found it in their logs.</p>
+      <p>Read the <a href="/public-check/privacy">privacy notice for the free checker</a>, and the <a href="/abuse">abuse and opt-out page</a> if you operate a domain and do not want it checked. The <a href="/about-scanner">scanner identity page</a> identifies the traffic for an operator who found it in their logs.</p>
+    </section>
+
+    <section class="doc-section" id="paste">
+      <h2>What You Paste On The Home Page</h2>
+      <p>The home page input also reads a certificate, a server or SSH configuration file, a CycloneDX CBOM, a repository link or a traffic capture (.pcap). What happens to it:</p>
+      <ul>
+        <li>It is sent to Morrow's own server, read in memory and discarded when the answer is sent. It is not written to a database, a file or a log, and it is not used for anything else. Nothing is kept even when you are signed in.</li>
+        <li>Morrow connects to nothing because of it: no host, address or repository named in it is contacted. A repository link is answered without fetching the repository.</li>
+        <li>A private key is refused before anything reads it, and the page tells you to treat that key as exposed. In your browser, a pasted private key is recognised and cleared without being sent at all.</li>
+        <li>As for every request, Morrow's traffic monitor records your address, the path, the status code, how long it took and your browser's user agent; never the content. Your address is also counted, as a salted hash, against the same per-minute limit as the public grade.</li>
+        <li>The answer repeats only what it was asked about: the TLS settings, algorithm names and certificate fields it read. Other lines of a configuration file are never shown back.</li>
+      </ul>
+    </section>
+
+    <section class="doc-section" id="safe-badge">
+      <h2>The Safe Badge On Other Sites</h2>
+      <p>The owner of a domain they have claimed in Morrow by DNS can paste Morrow's quantum-safe badge on their own site. When someone visits that site, their browser loads the badge image from Morrow. What that request leaves behind:</p>
+      <ul>
+        <li>No cookies are set or read, and the image runs no script and loads nothing from anyone else: no fonts, no other images, no third-party requests.</li>
+        <li>No referrer: the snippet asks the browser not to send the address of the page the badge is on.</li>
+        <li>It is not written to Morrow's traffic monitor, so Morrow keeps no IP address, browser or page address for it. Morrow's application log notes the route pattern (not the domain), the status code and how long it took.</li>
+        <li>The web server's standard access line (the connecting address and status, without the address requested) goes to the hosting platform's log stream, as for every request, and the hosting provider's network may briefly log the connection.</li>
+      </ul>
+      <p>What the badge shows comes only from Morrow's own daily check of the domain, never from the visitor. Browsers and caches may keep the image for up to an hour.</p>
+    </section>
+
+    <section class="doc-section" id="your-connection">
+      <h2>Your Connection, Right Now</h2>
+      <p>To show which key exchange your browser used to reach Morrow, the home page and each <code>/r/</code> record read Cloudflare's <code>/cdn-cgi/trace</code> on this site from your own browser; that answer also holds your IP address, which the page never shows, stores or sends anywhere, and only the key exchange name is used.</p>
     </section>
 
     <section class="doc-section">
       <h2>Contact</h2>
-      <p>Privacy requests: customers can raise them through <b>Feedback</b> in the console or with their named account contact, who will route them to the privacy owner. If you are not yet a customer, contact us through the <a href="/pilot">pilot request</a> page.</p>
+      <p>Privacy requests: customers can raise them through <b>Feedback</b> in the console or with their named account contact, who will route them to the privacy owner. If you do not have an account, use the contact route on the <a href="/support">support</a> page.</p>
     </section>
   </main>
+<footer class="i-foot">
+  <div class="i-foot-in">
+    <span id="i-build" data-build><a href="/trust">Which commit this server runs</a></span>
+    <a href="/plain">Plain version</a>
+    <a href="/trust">No tracking: checked live</a>
+    <a href="/legal">Legal &amp; trust</a>
+    <a href="/abuse">Opt a domain out</a>
+    <a href="/about-scanner">What connects to your server</a>
+    <a href="/watching">Watching</a>
+    <a href="/support">Support</a>
+    <a href="/ui/">Sign in</a>
+  </div>
+</footer>
 </body>
 </html>
