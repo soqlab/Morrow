@@ -157,6 +157,18 @@ or not reached gets that answer instead. `GET /api/public/risk-sentence?host=&st
 (`state`: `safe`, `at_risk`, `no_tls`, `unknown`) returns the sentence and what it was built from;
 `GET /api/public/grade/<domain>` carries it as `risk` for the default kind of data.
 
+## Web, mail and DNS: the whole domain
+
+`GET /api/public/domain/{domain}` (services/domain_check.py; `?fresh=1` re-checks, `?stored=1` only reads) answers in three rows, `rows.web`, `rows.mail` and `rows.dns`, each with `tone` (good, warn, bad, unknown, none), `label`, `headline`, `todo` and `facts`, plus the raw parts. The panel shows on /<domain>, on /r/<domain> and on the proof page.
+
+* **Web** is this grade, from the store when it is under an hour old, else one check (charged once).
+* **Mail**: the MX records (RFC 7505 null MX means no mail; a subdomain without MX uses its zone), who runs the mail (from the MX names; a label only), MTA-STS (`_mta-sts` TXT and, when present, the policy's mode from `https://mta-sts.<domain>/.well-known/mta-sts.txt`, at most 64 KB), TLS-RPT (`_smtp._tls` TXT) and DANE (`_25._tcp.<mx>` TLSA). With `MORROW_PUBLIC_MAIL_CHECK=1` and outbound port 25 open, each of the first `MORROW_PUBLIC_MAIL_MAX_MX` (2) MX hosts gets two connections: banner, EHLO, STARTTLS, then this grade's own ClientHello (post-quantum groups first) to read the group chosen; and banner, EHLO, STARTTLS, a full handshake (pyOpenSSL, to read the served chain on Python 3.11), QUIT. Never MAIL FROM or RCPT. SMTP replies are parsed strictly (one code per reply, at most 2 KB a line, 64 lines, 16 KB a connection); bytes after the STARTTLS go-ahead are refused. MX hosts that resolve to non-public addresses are refused by the same guard as the grade; opted-out mail hosts are skipped.
+* **DNS**: DS at the parent and DNSKEY in the zone give signed, unsigned or "keys but no DS"; each algorithm is named. Every DNSSEC algorithm in use (RSA, ECDSA, EdDSA, DSA, GOST) is breakable by a large quantum computer and no post-quantum DNSSEC algorithm is standardised (IETF Internet-Drafts only: draft-westerbaan-dnssec-mldsa, draft-kaizer-dnsop-ml-dsa-mtl-dnssec; checked 2026-12-18). A signature only has to resist forgery while it is relied on, so this is not a harvest-now-decrypt-later exposure. CAA is read from the name up to its zone (RFC 8659).
+
+Port 25: Render blocks outbound port 25 on every service (https://render.com/docs/outbound-connections), so morrow.soqlab.com runs with the mail-server check off and the mail row says the mail servers' encryption was not measured from this server, and why. `GET /api/public/domain-health` reports the flag and a cached port-25 egress test (one TCP connection to `MORROW_PUBLIC_MAIL_EGRESS_TARGET`, banner, QUIT). A self-hosted copy on a network that allows port 25 can turn the check on.
+
+Budgets: per client IP 10 a minute (`MORROW_PUBLIC_DOMAIN_IP_PER_MINUTE`), fresh re-checks as the grade's, 12 checks of one domain an hour, 600 an hour in all; answers are stored in `public_domain_checks` and reused for the grade's cache period.
+
 ## Fixes
 
 Each fix has the fields `{id, title, applies_to, snippet, notes, requires}`.
