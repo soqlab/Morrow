@@ -15,6 +15,8 @@ What a report says, and how
     or the oldest week when the history is shorter; with under four weeks there is none.
   * The sample is stated: sites in the list, graded, not reachable at their latest attempt, not
     graded yet, and how many were left out because they opted out of being checked.
+  * A sector may carry one short ``context`` line from sectors.json (why that sector matters for
+    harvest-now-decrypt-later, and what is and is not checked); it is shown as written.
   * "As of" is the newest stored check among the sector's graded sites. The URL is stable:
     /report/<sector id>; the CSV is /api/public/report/<sector>.csv.
 
@@ -169,6 +171,7 @@ def _build() -> Dict[str, Any]:
         share = round(ready / graded, 4) if graded else None
         reports[sid] = {
             "id": sid, "name": s["name"], "url": "/report/" + sid, "csv": "/api/public/report/" + sid + ".csv",
+            "context": str(s.get("context") or ""),
             "as_of": as_of, "rubric_version": public_grade.RUBRIC_VERSION,
             "sample": {"listed": len(mine), "graded": graded, "unreachable": unreachable, "not_graded_yet": never,
                        "opted_out_left_out": left_out},

@@ -350,7 +350,8 @@ def create_instrument_router(deps: Any) -> APIRouter:
         weeks = "".join(f"<tr><td>{_e(p['week'])}</td><td>{_e(p['graded'])}</td><td>{_e(p['ready'])}</td>"
                         f"<td>{_e(sector_report.pct(p['share']))}</td></tr>" for p in reversed(r["trend"]))
         body = (f"<h1>{_e(r['name'])}: post-quantum readiness</h1><p><strong>{_e(r['headline']['standard'])}</strong></p>"
-                f"<p>As of {_e(r['as_of'] or '-')} (rubric {_e(r['rubric_version'])}). "
+                + (f"<p>{_e(r['context'])}</p>" if r.get("context") else "")
+                + f"<p>As of {_e(r['as_of'] or '-')} (rubric {_e(r['rubric_version'])}). "
                 f"Sample: {_e(sample['listed'])} sites listed, {_e(sample['graded'])} graded, {_e(sample['unreachable'])} not "
                 f"reachable at their latest attempt, {_e(sample['not_graded_yet'])} not graded yet, "
                 f"{_e(sample['opted_out_left_out'])} left out because they opted out.</p>"
