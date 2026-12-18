@@ -25,7 +25,7 @@ jobs:
           path: arch
           run-id: 50385457423
           github-token: ${{ github.token }}
-      - name: Scan 8 times
+      - name: Scan 40 times
         env:
           MODE: ${{ matrix.mode }}
         run: |
@@ -33,7 +33,7 @@ jobs:
           docker pull -q "$SYFT_IMAGE" >/dev/null
           extra=""; [ "$MODE" = serial ] && extra="--parallelism 1"
           for img in morrow-0.0.0-repro-api.oci.tar morrow-0.0.0-repro.oci.tar; do
-            for i in 1 2 3 4 5 6 7 8; do
+            for i in $(seq 1 40); do
               start=$(date +%s)
               cid="$(docker create --network none "$SYFT_IMAGE" scan oci-archive:/image.oci.tar \
                       -o cyclonedx-json --source-name x --source-version y $extra -q)"
