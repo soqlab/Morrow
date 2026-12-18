@@ -382,9 +382,9 @@ def _cert_entry(cert: Any, now: datetime) -> Dict[str, Any]:
     days = (na - now).days
     return {
         "role": "certificate",
-        "subject": _clean(cert.subject.rfc4514_string(), 300),
-        "issuer": _clean(cert.issuer.rfc4514_string(), 300),
-        "self_signed": cert.subject == cert.issuer,
+        "subject": _clean(_name(cert, "subject"), 300),
+        "issuer": _clean(_name(cert, "issuer"), 300),
+        "self_signed": _self_signed(cert),
         "is_ca": is_ca,
         "dns_names": sans[:10],
         "dns_names_total": len(sans),
@@ -405,13 +405,32 @@ def _cert_entry(cert: Any, now: datetime) -> Dict[str, Any]:
     }
 
 
+def _name(obj: Any, which: str) -> str:
+    """RFC 4514 subject or issuer, or "" when it does not parse.
+
+    cryptography parses names lazily: a certificate that loads can still raise ValueError (malformed
+    name) or TypeError (an attribute whose ASN.1 type does not fit its OID) on first access.
+    """
+    try:
+        return getattr(obj, which).rfc4514_string()
+    except (ValueError, TypeError):
+        return ""
+
+
+def _self_signed(cert: Any) -> bool:
+    try:
+        return bool(cert.subject == cert.issuer)
+    except (ValueError, TypeError):
+        return False
+
+
 def _csr_entry(csr: Any) -> Dict[str, Any]:
     from services.cert_inventory import classify
 
     facts = _public_key_facts(csr)
     verdict = classify(facts)
     tone, sentence = _verdict_words(verdict)
-    return {"role": "request", "subject": _clean(csr.subject.rfc4514_string(), 300), "key": _key_label(facts),
+    return {"role": "request", "subject": _clean(_name(csr, "subject"), 300), "key": _key_label(facts),
             "key_algorithm": facts.get("key_algorithm"), "key_size": facts.get("key_size"),
             "quantum_vulnerable": bool(verdict.get("quantum_vulnerable")), "risk": verdict.get("risk"),
             "tone": tone, "verdict": sentence}
