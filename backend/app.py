@@ -2647,6 +2647,7 @@ def _public_access_policy() -> Dict[str, Any]:
             {"path": "/api/public/badge/{domain}.svg", "purpose": "embeddable quantum-readiness grade badge"},
             {"path": "/api/public/stats", "purpose": "aggregate counts of public grade checks; no names"},
             {"path": "/api/public/history/{domain}", "purpose": "stored public grades for one public domain"},
+            {"path": "/api/public/domain/{domain}", "purpose": "the whole domain in three rows, Web, Mail and DNS: the public grade, MX and mail-server TLS, DNSSEC and CAA; rate limited and cached"},
             {"path": "/api/public/exposure/{domain}", "purpose": "the outside services a public domain loads or points at, each given the same guarded key-exchange check; rate limited and cached"},
             {"path": "/api/public/preflight/{domain}", "purpose": "pre-flight: a classical and a post-quantum ClientHello to port 443 side by side, and whether the larger hello gets through the path; one probe set per domain per few minutes, cached"},
             # The free checker's public documents. A domain owner who found one of our handshakes in
@@ -2659,7 +2660,7 @@ def _public_access_policy() -> Dict[str, Any]:
             {"path": "/scanner", "purpose": "the old scanner identity page; redirects to /about-scanner"},
             {"path": "/about-scanner", "purpose": "the MorrowPQCheck user agent: what the grade, outside-service and watch checks send, how often, and the opt-out"},
             {"path": "/threat", "purpose": "the quantum threat board: cited evidence of how close a quantum computer that breaks RSA is, and why Morrow says the year it does"},
-            {"path": "/api/public/threat", "purpose": "the threat board's reviewed dataset, its estimate and its sources; /threat.atom lists its editions"},
+            {"path": "/api/public/threat", "purpose": "the threat board's reviewed dataset, its estimate and its sources; /threat.atom lists its editions; /threat/rumours is the checked answer the front page shows to Is RSA broken?"},
             {"path": "/api/public/paste", "purpose": "paste anything: reads a certificate, a server or SSH configuration, a CycloneDX CBOM, a repository link or a .pcap in memory and answers; stores and fetches nothing; rate limited per IP"},
             {"path": "/api/public/claim/{domain}", "purpose": "whether a domain's owner claimed it by DNS, since when, and their public reply; never who"},
             {"path": "/api/public/watch-feed/{token}.atom", "purpose": "a person's private feed of changes on the domains they watch; the random token is the credential"},

@@ -29,6 +29,8 @@ import html
 import json
 from typing import Any, Dict, Iterable, List, Optional, Tuple  # noqa: F401
 
+from services import domain_check as _domain_check
+from services import domain_check_page as _dc_page
 from services import public_check as _check
 from services import site_chrome as _chrome
 
@@ -44,7 +46,7 @@ _STYLES = (
 
 #: Bumped whenever the page's markup changes, and part of the record's ETag (routers/public_check.py):
 #: a browser holding the old page must not be answered 304 and keep it.
-PAGE_VERSION = "2026-12-18-p256"
+PAGE_VERSION = "2026-12-18-whole-domain-p256"
 
 #: "Your connection, right now", after the footer so its arrival moves nothing on the page.
 _CONN_SCRIPT = "/ui/conn-line.js?v=20261116"
@@ -471,6 +473,9 @@ def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: 
         parts[0] = _with_done(parts[0])
         parts.append(_done_mount(domain))
     if not is_historical:
+        # Web, mail and DNS (services/domain_check.py): the newest stored whole-domain answer, never a check.
+        parts[0] = _dc_page.with_assets(parts[0])
+        parts.append(_dc_page.panel(domain, _domain_check.stored(domain), base))
         parts[0] = _with_preflight(parts[0])
         parts.append(_preflight_section(domain, base))
 
@@ -688,7 +693,7 @@ def render_missing(domain: str, origin: str, graded: Optional[Dict[str, Any]] = 
         grade = str(graded.get("grade") or "?")
         seen = _seen_attrs(domain, f"grade:{grade}:{graded.get('scanned_at') or ''}", f"grade {grade}")
     return "\n".join([
-        _with_preflight(_with_done(head) if done else head) if graded else (_with_done(head) if done else head),
+        _dc_page.with_assets(_with_preflight(_with_done(head) if done else head)) if graded else (_with_done(head) if done else head),
         _chrome_open(),
         f'  <section class="record-head accent-none" id="record"{seen}>',
         '    <p class="eyebrow">Public post-quantum record</p>',
@@ -705,6 +710,7 @@ def render_missing(domain: str, origin: str, graded: Optional[Dict[str, Any]] = 
         *([chain_banner(domain, chain)] if graded else []),
         *([_watch_strip(domain)] if graded else []),
         *([_done_mount(domain)] if done else []),
+        *([_dc_page.panel(domain, _domain_check.stored(domain), base)] if graded else []),
         *([_preflight_section(domain, base)] if graded else []),
         _chrome_close(),
     ])

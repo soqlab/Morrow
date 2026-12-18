@@ -1215,7 +1215,11 @@
       var outside = panel("", "Who else is exposing you", '<div id="tp-body"></div>', { ch: "atlas", id: "tp" });
       // The March 2027 certificate deadline (chain-deadline.js), straight under the risk: it is the nearest date.
       var chainBlock = window.MorrowChain ? window.MorrowChain.html(r, { domain: d }) : "";
-      $("#d-body").innerHTML = riskHtml() + chainBlock + gradeBlock + '<div id="hv-wrap"></div>' + what + preflight + '<div id="w-wrap"></div>' + outside + evidence;
+      // Web, mail and DNS (domain-check.js): the whole domain in three rows, checked along with the grade.
+      var dcKit = window.MorrowDomain;
+      var whole = dcKit ? panel("", "Web, mail and DNS", '<div id="dc-box">' + dcKit.html(d) + "</div>", { ch: "grade", id: "whole" }) : "";
+      $("#d-body").innerHTML = riskHtml() + chainBlock + gradeBlock + whole + '<div id="hv-wrap"></div>' + what + preflight + '<div id="w-wrap"></div>' + outside + evidence;
+      if (dcKit) dcKit.mount($("#dc-box"), d, { auto: true });
       if (pre) pre.mount($("#pf-box"), d);
       if (location.hash === "#preflight" && !render.scrolled) { render.scrolled = true; var pfp = $("#preflight"); if (pfp) pfp.scrollIntoView({ block: "start" }); }
       paintTp();

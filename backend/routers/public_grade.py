@@ -14,6 +14,9 @@
   GET /api/public/risk-sentence           the quantum risk in one sentence (services/risk_sentence.py):
                                           ?host=&state=&fixable=&data=&jur=&observed=&others=
   GET /api/public/exposure/{domain}       the outside services it depends on, worst first; ?fresh=1
+  GET /api/public/domain/{domain}         the whole domain: Web, Mail and DNS rows (services/domain_check.py);
+                                          ?fresh=1 re-checks; ?stored=1 only reads the newest stored answer
+  GET /api/public/domain-health           whether the mail-server check is on and port 25 egress works
   GET /api/public/build                   the running commit (services/build_info.py)
   GET /api/public/deploys                 the hash-chained deploy log (services/deploy_log.py)
   GET /api/public/manifest                signed hashes of every /ui/ file (services/page_manifest.py)
@@ -175,6 +178,40 @@ def create_public_grade_router(deps: Any) -> APIRouter:
         except _grade.GradeError as exc:
             return JSONResponse(exc.as_dict(), status_code=exc.status_code, headers=_error_headers(exc))
         return JSONResponse(result, headers={"Cache-Control": "no-store" if _truthy(fresh) else _RESULT_CACHE})
+
+    # The whole domain: Web, Mail and DNS in one answer (services/domain_check.py). Same budgets and
+    # cache period as the grade; ?stored=1 only reads the newest stored answer and never checks.
+    @router.get("/domain/{domain}")
+    async def public_domain(request: Request, domain: str, fresh: str = "", stored: str = ""):
+        from services import domain_check
+
+        try:
+            if _truthy(stored):
+                result = await run_in_threadpool(_stored_domain, domain)
+            else:
+                result = await run_in_threadpool(domain_check.check, domain, _ip(request), _truthy(fresh))
+        except _grade.GradeError as exc:
+            return JSONResponse(exc.as_dict(), status_code=exc.status_code, headers=_error_headers(exc))
+        return JSONResponse(result, headers={"Cache-Control": "no-store" if _truthy(fresh) else _RESULT_CACHE})
+
+    def _stored_domain(domain: str) -> Any:
+        from services import domain_check, public_check
+
+        host = _grade.normalize(domain)
+        covered = public_check.opted_out(host)
+        if covered:
+            raise _grade.GradeError(403, "refused_optout", f"{covered} has asked not to be checked by this service.")
+        result = domain_check.stored(host)
+        if result is None:
+            raise _grade.GradeError(404, "not_checked", f"Morrow has not checked the whole of {host} yet.")
+        return result
+
+    # Whether this server can reach port 25 at all, and whether the mail-server check is switched on.
+    @router.get("/domain-health")
+    async def public_domain_health():
+        from services import domain_check
+
+        return JSONResponse(await run_in_threadpool(domain_check.health), headers={"Cache-Control": _SHORT_CACHE})
 
     @router.get("/stats")
     async def public_grade_stats():
