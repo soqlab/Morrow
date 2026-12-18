@@ -2,8 +2,8 @@
 
 The list
 --------
-Exactly the explicit ``domains`` of ``backend/league/sectors.json``, deduplicated (829 domains in
-eight sectors when this was written; ``list_size`` in the API reports the live number). Each is the
+Exactly the explicit ``domains`` of ``backend/league/sectors.json``, deduplicated (881 domains in
+nine sectors when this was written; ``list_size`` in the API reports the live number). Each is the
 main public domain of a named organisation of that sector. Nothing is added from a ranking, a
 crawl or a guess, and the classifier never guesses either: an exact domain wins, then a
 registry-reserved suffix rule (.gov, .edu, .ac.<cc>, .nhs.uk ...), and anything else is
@@ -407,6 +407,7 @@ def _build() -> Dict[str, Any]:
             counts[r["grade"]] = counts.get(r["grade"], 0) + 1
         sectors.append({
             "id": s["id"], "name": s["name"], "method": s.get("method", ""), "sources": list(s.get("sources", [])),
+            "context": str(s.get("context") or ""),
             "count": len(mine), "graded": len(graded), "grades": counts,
             "pq_share": round(sum(1 for r in graded if r["post_quantum"]) / len(graded), 4) if graded else None,
         })

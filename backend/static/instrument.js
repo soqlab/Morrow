@@ -114,7 +114,7 @@
   /* Places: everything Morrow can show, reached by typing, from Ctrl+K, or by a link inside an
      answer. There is no menu. The console's views are places too (opened at /ui/#<view>). */
   var PLACES = [
-    { t: "Sector averages", h: "/league", k: "league sectors averages banks government health", g: "Public" },
+    { t: "Sector averages", h: "/league", k: "league sectors averages banks government health space satellites", g: "Public" },
     { t: "Check your vendors", h: "/vendors", k: "vendors suppliers third party list csv buyer supply chain check", g: "Public" },
     { t: "What changed", h: "/changes", k: "changes feed news became ready dropped regressed rss atom", g: "Public" },
     { t: "Sector reports", h: "/report", k: "report reports sector share trend percent citable csv banks", g: "Public" },
@@ -1915,7 +1915,7 @@
       var weeks = depth === "expert" && pts.length ? '<div class="i-table-wrap"><table class="i-table"><thead><tr><th>Week of</th><th class="num">Graded</th><th class="num">Ready</th><th class="num">Share</th></tr></thead><tbody>' +
         pts.slice().reverse().map(function (p) { return '<tr><td class="mono">' + esc(p.week) + '</td><td class="num">' + num(p.graded) + '</td><td class="num">' + num(p.ready) + '</td><td class="num">' + pct(p.share) + "</td></tr>"; }).join("") + "</tbody></table></div>" : "";
       $("#rp-body").innerHTML =
-        panel("", R.name, '<dl class="readouts">' + reading("Post-quantum ready", cnt(pct(R.ready_share))) + reading("Ready / graded", cnt(num(R.ready)) + " / " + cnt(num(S.graded))) +
+        panel("", R.name, (R.context ? '<p class="i-muted rp-context">' + esc(R.context) + "</p>" : "") + '<dl class="readouts">' + reading("Post-quantum ready", cnt(pct(R.ready_share))) + reading("Ready / graded", cnt(num(R.ready)) + " / " + cnt(num(S.graded))) +
           reading("Compared with", c ? esc(pct(c.share) + ", " + c.month) : "no earlier week") + reading("As of", esc(stamp(R.as_of))) + reading("Rubric", esc(R.rubric_version)) + "</dl>" +
           (S.graded ? '<p><span class="bar">' + segs + '</span></p><p class="i-fine mono">' + ["A", "B", "C", "D", "E", "F"].map(function (g) { return g + " " + num((R.grades || {})[g] || 0); }).join(" · ") + "</p>" : ""), { ch: "league" }) +
         panel("", "Week by week", trendLine(pts, "", R.name + ": weekly share post-quantum ready, 0 to 100%") +
