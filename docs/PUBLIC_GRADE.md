@@ -365,11 +365,20 @@ log is returned) with the newest entry naming the running commit. Exit 0 verifie
 
 ### League
 
-`backend/league/sectors.json` (ported from the soqlab.com league) defines eight sectors. The league
-list is exactly the explicit `domains` of every sector, deduplicated: 829 domains when this was
+`backend/league/sectors.json` (ported from the soqlab.com league) defines nine sectors. The league
+list is exactly the explicit `domains` of every sector, deduplicated: 881 domains when this was
 written (`list_size` reports the live number, after opt-outs). A domain's sector is its exact entry
 first, then a registry-reserved suffix rule (`.gov`, `.edu`, `.ac.<cc>`, `.nhs.uk` ...); anything
 else is `unclassified`. Nothing is guessed from names or content.
+
+The ninth sector, "Space & satellites", lists the main public websites of satellite operators, launch
+providers and spacecraft makers, space agencies, Earth-observation and satellite-data companies and
+ground-station networks. A sector may carry one `context` line, shown on its report: for space, that
+satellites keep the cryptography they were launched with for years, much of it in hardware, and their
+downlinks can be recorded now and decrypted later. Only each organisation's website is graded, with the
+same single TLS handshake; no satellite, ground station or radio link is contacted. Two agencies are left
+out because their bare domain has no address (isro.gov.in, jaxa.jp: their sites live under `www.`), and
+the league grades the bare domain.
 
 `services/league.py` `tick(max_domains=20)` grades up to N domains whose newest attempt (a stored
 grade under the current rubric, or a recorded miss) is older than 7 days, never-tried first. It

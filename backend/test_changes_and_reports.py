@@ -197,6 +197,24 @@ def test_an_unknown_sector_is_a_404_and_the_index_lists_every_sector():
 # ── routes ───────────────────────────────────────────────────────────────────
 
 
+def test_a_sector_context_line_shows_on_its_report_only(monkeypatch):
+    import app as application
+
+    application.limiter.enabled = False
+    space = {"id": "space", "name": "Space", "method": "named", "sources": [], "suffixes": [], "suffix_patterns": [],
+             "context": "Only the public website is graded.", "domains": ["orbit.example"]}
+    monkeypatch.setattr(league, "load_spec", lambda path=None: {"sectors": SPEC["sectors"] + [space]})
+    _reset()
+    assert sector_report.report("space")["context"] == "Only the public website is graded."
+    assert sector_report.report("finance")["context"] == ""
+    with TestClient(application.app, raise_server_exceptions=False) as client:
+        assert client.get("/api/public/report/space").json()["context"] == "Only the public website is graded."
+        assert "<p>Only the public website is graded.</p>" in client.get("/plain/report/space").text
+        assert "public website is graded" not in client.get("/plain/report/finance").text
+    js = open(os.path.join(os.path.dirname(__file__), "static", "instrument.js"), encoding="utf-8").read()
+    assert "R.context ? " in js and "esc(R.context)" in js
+
+
 def test_the_routes_and_their_rate_limit(monkeypatch):
     import app as application
 
