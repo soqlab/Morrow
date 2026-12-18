@@ -2647,6 +2647,7 @@ def _public_access_policy() -> Dict[str, Any]:
             {"path": "/api/public/badge/{domain}.svg", "purpose": "embeddable quantum-readiness grade badge"},
             {"path": "/api/public/stats", "purpose": "aggregate counts of public grade checks; no names"},
             {"path": "/api/public/history/{domain}", "purpose": "stored public grades for one public domain"},
+            {"path": "/api/public/domain/{domain}", "purpose": "the whole domain in three rows, Web, Mail and DNS: the public grade, MX and mail-server TLS, DNSSEC and CAA; rate limited and cached"},
             {"path": "/api/public/exposure/{domain}", "purpose": "the outside services a public domain loads or points at, each given the same guarded key-exchange check; rate limited and cached"},
             {"path": "/api/public/preflight/{domain}", "purpose": "pre-flight: a classical and a post-quantum ClientHello to port 443 side by side, and whether the larger hello gets through the path; one probe set per domain per few minutes, cached"},
             # The free checker's public documents. A domain owner who found one of our handshakes in
