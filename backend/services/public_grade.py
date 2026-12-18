@@ -17,7 +17,9 @@ The rubric (``RUBRIC_VERSION``; full text and reasoning in docs/PUBLIC_GRADE.md)
   A  hybrid post-quantum key exchange (e.g. X25519MLKEM768) chosen when offered alongside
      classical groups, TLS 1.3, TLS 1.0/1.1 disabled, no weakness below.
   B  post-quantum key exchange, but a weakness remains: TLS 1.0/1.1 enabled, weak TLS 1.2
-     ciphers accepted, or the certificate expires in under 14 days.
+     ciphers accepted, the certificate expires in under 14 days, or the group is pure ML-KEM
+     with no classical half (hybrid is graded above pure post-quantum for the general internet).
+  The ML-KEM level (NIST category 1/3/5, CNSA 2.0 for ML-KEM-1024) is reported, never penalised.
   C  TLS 1.3 with forward-secret classical key exchange only -- recorded traffic is at risk.
   D  TLS 1.2 at most, forward-secret (EC)DHE.
   E  legacy: TLS 1.0/1.1 enabled with no TLS 1.3, or weak ciphers (3DES, RC4, NULL, EXPORT, DES,
@@ -102,6 +104,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from services import decrypt_window as _decrypt_window
+from services import pq_levels as _pq_levels
 
 logger = logging.getLogger(__name__)
 
@@ -749,6 +752,10 @@ def grade_from_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     group = str(facts.get("kx_group") or "")
     post_quantum = family in ("pq_hybrid", "pq_pure")
     hybrid = family == "pq_hybrid"
+    pure_pq = family == "pq_pure"
+    # NIST security category and CNSA 2.0 status of the ML-KEM inside the group, shown, never
+    # penalised: ML-KEM-768 is the right level for the general internet (services/pq_levels.py).
+    level = _pq_levels.describe_key_exchange(group) if post_quantum else None
     legacy = versions["1.0"] or versions["1.1"]
     weak = [c for c in (facts.get("weak_ciphers_accepted") or []) if c]
     rsa_kx = facts.get("rsa_kx_accepted") is True
@@ -768,6 +775,15 @@ def grade_from_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
                           + "), so clients that use it get no forward secrecy")
     if expiring:
         weaknesses.append(f"the certificate expires in {days} days")
+    if pure_pq:
+        # Hybrid above pure post-quantum for the general internet: a hybrid keeps the session safe
+        # while either half holds, so a future flaw in ML-KEM alone (structured lattices are young;
+        # see the 2026-11 lattice results and NSA's 2026-12 advice to prefer hybrids and stay agile)
+        # leaves the classical half standing. Pure ML-KEM has nothing underneath. CNSA 2.0 lets US
+        # national security systems run pure ML-KEM-1024; this grade is for public sites.
+        weaknesses.append(f"it uses {group or 'ML-KEM'} alone, with no classical half: if a flaw is found in "
+                          "ML-KEM nothing else protects the session, so a hybrid such as X25519MLKEM768 is the "
+                          "recommended choice for the general internet")
 
     if not facts.get("tls"):
         grade, cause = "F", "no_tls"
@@ -782,8 +798,11 @@ def grade_from_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
                        + str(facts.get("negotiated_cipher") or "unknown suite") + ").")
     elif post_quantum:
         grade, cause = ("B", "pq_with_weakness") if weaknesses else ("A", "pq")
-        reasons.append(f"Post-quantum key exchange negotiated: {group}.")
+        reasons.append(f"Post-quantum key exchange negotiated: {group}"
+                       + (" (hybrid: ML-KEM plus a classical curve, safe while either holds)." if hybrid else "."))
         reasons.extend(w[0].upper() + w[1:] + "." for w in weaknesses)
+        if level:
+            reasons.append(level["explanation"])
     elif (legacy and not versions["1.3"]) or weak:
         grade, cause = "E", "legacy"
         if legacy and not versions["1.3"]:
@@ -811,7 +830,7 @@ def grade_from_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
     server_software = facts.get("server_header") or None
     platform = str(facts.get("platform") or detect_platform(server_software))
     needs = {
-        "pq": not post_quantum and bool(facts.get("tls")),
+        "pq": (not post_quantum or pure_pq) and bool(facts.get("tls")),
         "protocols": legacy,
         "ciphers": rsa_kx or bool(weak),
         "certificate": cert_invalid or expiring,
@@ -821,6 +840,7 @@ def grade_from_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
         "post_quantum": post_quantum, "versions": versions, "weaknesses": weaknesses,
         "forward_secrecy": forward_secrecy, "cert": cert, "exposure": exposure,
         "pq_accepted": list(facts.get("pq_groups_accepted") or []), "kx_observed": bool(facts.get("kx_observed")),
+        "level": level,
     }
     summaries = _summaries(ctx)
     return {
@@ -831,7 +851,9 @@ def grade_from_facts(facts: Dict[str, Any]) -> Dict[str, Any]:
                 "untested": list(facts.get("tls_untested") or [])},
         "key_exchange": {"group": group, "post_quantum": post_quantum, "hybrid": hybrid,
                          "offered_pq_groups_accepted": list(facts.get("pq_groups_accepted") or []),
-                         "observed": bool(facts.get("kx_observed"))},
+                         "observed": bool(facts.get("kx_observed")),
+                         # {kem, nist_category, cnsa_2_0, hybrid, label, explanation, source}, or null.
+                         "security_level": level},
         "certificate": {
             "key_type": str(cert.get("key_type") or ""),
             "key_bits": cert.get("key_bits") if isinstance(cert.get("key_bits"), int) else None,
@@ -867,28 +889,28 @@ def _summaries(c: Dict[str, Any]) -> Dict[str, str]:
         summary = f"{d} protects new connections against future quantum decryption."
         executive = (f"{d} already uses post-quantum encryption for new connections, so traffic recorded "
                      "today cannot be decrypted later by a quantum computer. Nothing to do.")
-        if c["hybrid"]:
-            engineer = (f"Negotiates {group} (hybrid post-quantum) under TLS 1.3 when offered alongside classical "
-                        "groups; TLS 1.0/1.1 disabled; forward secrecy throughout.")
-            crypto = (f"Server selected {group}, a hybrid of ML-KEM (FIPS 203) and an elliptic-curve DH, from a "
-                      "ClientHello offering hybrid and classical groups; confidentiality holds if either component "
-                      "holds. Accepted hybrids: " + (", ".join(c["pq_accepted"]) or group) + ". " + sig_note)
-        else:
-            # Pure ML-KEM is post-quantum and keeps its A, but the advice for the web is a hybrid: it
-            # stays safe while either half holds (NCSC, 1 Dec 2026: keep cryptographic agility).
-            engineer = (f"Negotiates {group} (post-quantum, ML-KEM alone) under TLS 1.3; TLS 1.0/1.1 disabled; "
-                        "forward secrecy throughout. Consider preferring the hybrid X25519MLKEM768, which stays "
-                        "safe as long as either of its halves holds.")
-            crypto = (f"Server selected {group}: ML-KEM (FIPS 203) with no classical component, so confidentiality "
-                      "rests on ML-KEM alone. A hybrid such as X25519MLKEM768 holds if either ML-KEM or X25519 "
-                      "holds, which hedges against a future attack on module lattices. " + sig_note)
+        # Only a hybrid reaches A: pure ML-KEM is capped at B (grade_from_facts), so the hybrid wording
+        # here is always true.
+        engineer = (f"Negotiates {group} (hybrid post-quantum) under TLS 1.3 when offered alongside classical "
+                    "groups; TLS 1.0/1.1 disabled; forward secrecy throughout.")
+        crypto = (f"Server selected {group}, a hybrid of ML-KEM (FIPS 203) and an elliptic-curve DH, from a "
+                  "ClientHello offering hybrid and classical groups; confidentiality holds if either component "
+                  "holds. Accepted hybrids: " + (", ".join(c["pq_accepted"]) or group) + ". " + sig_note)
     elif grade == "B":
         summary = f"{d} uses post-quantum key exchange, but {weak}."
-        executive = (f"{d} already uses post-quantum encryption, so recorded traffic is protected, but a "
-                     f"housekeeping issue remains: {weak}.")
+        executive = (f"{d} already uses post-quantum encryption, so recorded traffic is protected, but "
+                     + ("one change is recommended" if c["post_quantum"] and not c["hybrid"] and len(items) == 1
+                        else "a housekeeping issue remains") + f": {weak}.")
         engineer = f"Negotiates {group} under TLS 1.3, but: {weak}. See the fixes."
-        crypto = (f"Key exchange {group} includes ML-KEM (FIPS 203), so harvest-now-decrypt-later does not apply "
-                  f"to new sessions; remaining issues are classical hygiene ({weak}). " + sig_note)
+        if c["hybrid"]:
+            crypto = (f"Key exchange {group} includes ML-KEM (FIPS 203), so harvest-now-decrypt-later does not apply "
+                      f"to new sessions; remaining issues are classical hygiene ({weak}). " + sig_note)
+        else:
+            crypto = (f"Key exchange {group} is ML-KEM (FIPS 203) with no classical component, so "
+                      "harvest-now-decrypt-later does not apply to new sessions unless ML-KEM itself falls. A hybrid "
+                      "(X25519MLKEM768, or SecP384r1MLKEM1024 for CNSA-minded systems) keeps the session key "
+                      "secure while either half holds, which is why it is graded above pure post-quantum for "
+                      f"general internet use. Issues: {weak}. " + sig_note)
     elif grade in ("C", "D"):
         tls = "TLS 1.3" if grade == "C" else "TLS 1.2 at most"
         summary = (f"{d} uses forward-secret {tls}, but traffic recorded today could be decrypted by a "
@@ -936,6 +958,8 @@ def _summaries(c: Dict[str, Any]) -> Dict[str, str]:
             crypto = ("Static RSA key transport: the premaster secret is encrypted to the certificate's RSA key, "
                       "so compromise of that key (classically, or by Shor's algorithm on a CRQC) decrypts all "
                       "recorded sessions retroactively.")
+    if c.get("level") and grade in ("A", "B"):
+        crypto += " " + c["level"]["explanation"]
     if not c["kx_observed"] and grade not in ("F",):
         crypto += " Note: the server's key-exchange choice could not be read directly, so it is treated as classical."
     return {"summary": summary, "executive": executive, "engineer": engineer, "cryptographer": crypto}

@@ -78,8 +78,8 @@ def test_signature_switch_rsa_2048_to_ml_dsa_uses_certificates_per_stack():
     ("ML-KEM", "X25519", {"kill_switch_require_quantum_safe_fallback": True}, [], "quantum-safe"),
     ("RSA-2048", "RSA-1024", {}, [], "security"),
     ("RSA-4096", "RSA-2048", {"allowed_keys": ["RSA>=3072"]}, [], "3072"),
-    ("ECDSA", "RSA-2048", {"banned_crypto_rules": [{"id": "ban-rsa-2048-eu", "regions": ["eu"], "algorithms": ["rsa-2048"]}]},
-     [{"asset_key": "x:443", "tags": ["eu-west"]}], "ban-rsa-2048-eu"),
+    ("ECDSA", "RSA-3072", {"banned_crypto_rules": [{"id": "ban-rsa-3072-eu", "regions": ["eu"], "algorithms": ["rsa-3072"]}]},
+     [{"asset_key": "x:443", "tags": ["eu-west"]}], "ban-rsa-3072-eu"),
     ("X25519MLKEM768", "ML-DSA-65", {}, [], "like with like"),
     ("ML-KEM", "MLKEM768", {}, [], "covered by the declared break"),
     ("P-256", "P-384", {"kill_switch_min_security_bits": 256}, [], "at least 256"),
@@ -92,8 +92,8 @@ def test_preflight_refuses_fallbacks_weaker_than_policy(broken, fallback, policy
 
 
 def test_regional_ban_does_not_apply_outside_its_region():
-    rule = {"banned_crypto_rules": [{"id": "ban-rsa-2048-eu", "regions": ["eu"], "algorithms": ["rsa-2048"]}]}
-    assert ks.preflight("ECDSA", "RSA-2048", rule, [{"asset_key": "x:443", "tags": ["us-east"]}])["allowed"]
+    rule = {"banned_crypto_rules": [{"id": "ban-rsa-3072-eu", "regions": ["eu"], "algorithms": ["rsa-3072"]}]}
+    assert ks.preflight("ECDSA", "RSA-3072", rule, [{"asset_key": "x:443", "tags": ["us-east"]}])["allowed"]
 
 
 def test_default_fallback_builds_on_the_mesh_profile_emergency_algorithm():
@@ -103,6 +103,76 @@ def test_default_fallback_builds_on_the_mesh_profile_emergency_algorithm():
     assert ks.default_fallback("X25519", [{"profile": profile}]) == "SecP256r1MLKEM768"
     assert ks.default_fallback("SecP256r1MLKEM768", [{"profile": profile}]) == "X25519"
     assert ks.default_fallback("RSA-2048") == "ML-DSA-65"
+
+
+# ── December 2026: P-256 distrust, lattice caution, HQC, SLH-DSA ────────────────────────────────
+
+def test_ecdsa_group_falls_back_to_p384_never_p256():
+    assert ks.GROUPS["ECDSA"]["default"] == "ECDSA-P384"
+    check = ks.preflight("RSA", "ECDSA")
+    assert check["allowed"] and check["fallback"]["name"] == "ECDSA-P384"
+
+
+def test_p256_fallback_is_refused_with_the_chrome_deadline_unless_policy_allows_it():
+    check = ks.preflight("RSA-2048", "ECDSA-P256")
+    assert not check["allowed"]
+    assert any("2027-03-15" in r and "ECDSA-P384" in r for r in check["refusals"]), check["refusals"]
+    allowed = ks.preflight("RSA-2048", "ECDSA-P256", {"kill_switch_allow_p256_fallback": True})
+    assert allowed["allowed"] and any("2027-03-15" in w for w in allowed["warnings"])
+
+
+def test_a_112_bit_fallback_is_refused_by_default_and_allowed_only_by_explicit_policy():
+    check = ks.preflight("ECDSA", "RSA-2048")
+    assert not check["allowed"] and any("RSA-3072" in r and "IR 8547" in r for r in check["refusals"])
+    assert ks.preflight("ECDSA", "RSA-3072")["allowed"]
+    assert ks.preflight("ECDSA", "RSA-2048", {"kill_switch_min_security_bits": 112})["allowed"]
+    assert not ks.preflight("ECDH", "FFDHE2048")["allowed"]
+
+
+def test_hqc_is_catalogued_honestly_and_cannot_be_switched_to_in_tls():
+    names = {a["name"]: a for a in ks.catalogue()["algorithms"]}
+    for name in ("HQC-128", "HQC-192", "HQC-256"):
+        assert names[name]["post_quantum"] and names[name]["deployable_in_tls"] is False
+        assert "not yet standardized" in names[name]["note"]
+    check = ks.preflight("ML-KEM", "HQC-192")
+    assert not check["allowed"] and any("cannot be switched to today" in r for r in check["refusals"])
+    assert ks.resolve("hqc")["name"] == "HQC"
+    assert ks.observed({"key_exchange": "X25519HQC192"}, "kex") == ("hqc", "")
+    assert ks.default_fallback("HQC") == "X25519MLKEM768"
+
+
+def test_ml_kem_break_falls_back_to_x25519_and_says_loudly_it_is_not_quantum_safe():
+    # Decision (2026-12): no other post-quantum group is deployable in TLS, so the fallback stays
+    # classical; X25519 because every client already sends its key share; P-384 only where it was
+    # already the classical half. See crypto_switch._classical_kex_warnings.
+    assert ks.default_fallback("ML-KEM") == "X25519"
+    assert ks.default_fallback("X25519MLKEM768") == "X25519"
+    assert ks.default_fallback("SecP384r1MLKEM1024") == "P-384"
+    check = ks.preflight("ML-KEM", ks.default_fallback("ML-KEM"))
+    assert check["allowed"] and check["quantum_safe"] is False
+    assert check["warnings"][0].startswith("Not quantum-safe: X25519")
+    assert "HQC" in check["warnings"][0]
+    assert any("both halves feed the session key" in w for w in check["warnings"])
+    alts = [a["name"] for a in check["alternatives"]]
+    assert "X25519MLKEM768" not in alts and "P-384" in alts
+    assert alts[-1] == "HQC-192"                       # not deployable: listed last, never first
+    assert ks.preflight("X25519", "X25519MLKEM768")["quantum_safe"] is True
+
+
+def test_ml_dsa_break_offers_p384_now_and_slh_dsa_as_the_quantum_safe_option():
+    assert ks.default_fallback("ML-DSA") == "ECDSA-P384"
+    check = ks.preflight("ML-DSA", "ECDSA-P384")
+    assert check["allowed"] and any(w.startswith("Not quantum-safe") and "SLH-DSA" in w for w in check["warnings"])
+    alts = [a["name"] for a in check["alternatives"]]
+    assert alts[:2] == ["ECDSA-P384", "RSA-3072"]
+    assert {"SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"} <= set(alts)
+    assert not any(a.startswith("ML-DSA") or a == "ECDSA-P256" for a in alts)
+    for name in ("SLH-DSA-SHA2-128s", "SLH-DSA-SHA2-192s", "SLH-DSA-SHA2-256s"):
+        slh = ks.preflight("ML-DSA", name)
+        assert slh["allowed"] and slh["quantum_safe"]
+        assert any("no TLS signature scheme" in w for w in slh["warnings"])
+    assert ks.resolve("slhdsa192s")["name"] == "SLH-DSA-SHA2-192s"
+    assert ks.observed({"key_type": "SLH-DSA", "sig_algorithm": "slh-dsa-sha2-256s"}, "sig") == ("slhdsa", "SLH-DSA-SHA2-256s")
 
 
 def test_switched_needs_the_fallback_and_not_the_broken_algorithm():
