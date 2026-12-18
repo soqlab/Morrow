@@ -8,7 +8,13 @@ Three parts, each built on what Morrow already has:
    CNAME chain and whether the address sits in a CDN's published ranges). ``recipe`` returns the
    change for that stack from ``data/make_safe_recipes.json``, where every snippet and version claim
    carries the vendor URL it was checked against and the date. A stack that cannot be named gets
-   no invented setting: the "unknown" recipe says so and gives the honest next step.
+   no invented setting: the "unknown" recipe says so and gives the honest next step. ``fix_card``
+   sets the change out as one card for the host (where it is made, the change filled in for the
+   host, a preview of what the re-check looks for, a command to check locally), and
+   ``certificate_fix`` adds the stack's certificate step when the grade read a chain with an ECDSA
+   P-256 CA in it (the March 2027 deadline, services/ca_p256.py). Morrow takes no cloud credentials
+   for any of it: the commands are ones the owner runs (Cloudflare's Done stays the one exception,
+   services/make_safe_done.py).
 
 2. **The watch.** After the change, the page asks for a re-check. ``recheck`` runs an ordinary
    fresh grade (services/public_grade.check: the SSRF guard, the opt-out list, the per-IP,
@@ -132,11 +138,30 @@ def stack_ids() -> List[str]:
     return [k for k in recipes()["recipes"] if k != "unknown"]
 
 
-def recipe(stack: str) -> Dict[str, Any]:
-    """The recipe for a stack id, with its id; the honest "unknown" one for anything else."""
+def fill(value: Any, domain: str) -> Any:
+    """Every ``{domain}`` in a recipe's strings replaced by the host."""
+    if isinstance(value, str):
+        return value.replace("{domain}", domain)
+    if isinstance(value, list):
+        return [fill(v, domain) for v in value]
+    if isinstance(value, dict):
+        return {k: fill(v, domain) for k, v in value.items()}
+    return value
+
+
+def _safe_host(domain: Any) -> str:
+    """The host to put into a command: only a strict hostname (letters, digits, dots, hyphens) ever
+    reaches a shell line; anything else becomes example.com."""
+    text = str(domain or "").strip().lower().rstrip(".")
+    return text if len(text) <= 253 and _SHIELD_HOST_RE.match(text) else "example.com"
+
+
+def recipe(stack: str, domain: str = "example.com") -> Dict[str, Any]:
+    """The recipe for a stack id, with its id; the honest "unknown" one for anything else. Commands
+    that name the host are filled in for ``domain``."""
     table = recipes()["recipes"]
     key = stack if stack in table else "unknown"
-    out = copy.deepcopy(table[key])
+    out = fill(copy.deepcopy(table[key]), _safe_host(domain))
     out["id"] = key
     out["checked_on"] = recipes().get("checked_on")
     return out
@@ -164,7 +189,9 @@ def stack_menu() -> List[Dict[str, str]]:
 
 #: Published edge ranges, embedded because a lookup per check would be a dependency on the vendor
 #: being up. Cloudflare: https://www.cloudflare.com/ips-v4 and /ips-v6; Fastly:
-#: https://api.fastly.com/public-ip-list. Both fetched 2026-11-15.
+#: https://api.fastly.com/public-ip-list. Both fetched 2026-11-15. Netlify's apex load balancer
+#: address: https://docs.netlify.com/manage/domains/configure-domains/configure-external-dns/
+#: (checked 2026-12-18).
 IP_RANGES_CHECKED = "2026-11-15"
 IP_RANGES: Dict[str, Tuple[str, ...]] = {
     "cloudflare": (
@@ -181,6 +208,7 @@ IP_RANGES: Dict[str, Tuple[str, ...]] = {
         "167.82.160.0/20", "167.82.224.0/20", "172.111.64.0/18", "185.31.16.0/22", "199.27.72.0/21",
         "199.232.0.0/16", "2a04:4e40::/32", "2a04:4e42::/31", "2a04:4e44::/32",
     ),
+    "netlify": ("75.2.60.5/32",),
 }
 _NETWORKS = {k: tuple(ipaddress.ip_network(n) for n in v) for k, v in IP_RANGES.items()}
 
@@ -199,12 +227,34 @@ CNAME_SUFFIXES: Tuple[Tuple[str, str], ...] = (
     (".edgesuite.net", "akamai"),
     (".akamaiedge.net", "akamai"),
     (".akamaized.net", "akamai"),
+    # The targets each platform's own domain guide tells people to point a hostname at (checked
+    # 2026-12-18): Vercel https://vercel.com/docs/domains/working-with-domains/add-a-domain,
+    # Netlify https://docs.netlify.com/manage/domains/configure-domains/configure-external-dns/,
+    # Render https://render.com/docs/custom-domains, Fly.io https://fly.io/docs/networking/custom-domain/.
+    (".vercel-dns.com", "vercel"),
+    (".netlify.app", "netlify"),
+    (".netlify.com", "netlify"),
+    (".onrender.com", "render"),
+    (".fly.dev", "fly"),
 )
+#: Vercel's per-project CNAME targets carry a number: d1d4fc829fe7bc7c.vercel-dns-017.com.
+_CNAME_PATTERNS: Tuple[Tuple[Any, str], ...] = (
+    (re.compile(r"\.vercel-dns-\d{1,4}\.com$"), "vercel"),
+)
+
+#: An edge platform that runs on another vendor's edge: its signals win, and the other vendor's
+#: become evidence for it. Render's responses carry Cloudflare's Server and CF-Ray headers next to
+#: Render's own Rndr-Id (seen 2026-12-18), and that Cloudflare zone is Render's, not the customer's.
+SUBSUMES: Dict[str, Tuple[str, ...]] = {"render": ("cloudflare",)}
 
 #: Points per signal. A header, a CNAME or a published range each name the edge outright; a
 #: certificate issuer only narrows it down.
 STRONG, WEAK = 3, 1
 _EDGE_KINDS = ("cdn", "cloud_lb")
+
+
+def _name(stack: str) -> str:
+    return str((recipes()["recipes"].get(stack) or {}).get("name") or stack)
 
 
 def _kind(stack: str) -> str:
@@ -254,6 +304,18 @@ def from_headers(server: Optional[str], headers: Optional[Dict[str, str]]) -> Li
         hit("traefik", f"Server: {server}")
     if "microsoft-iis" in s or "microsoft-httpapi" in s:
         hit("iis", f"Server: {server}")
+    if s == "vercel" or "x-vercel-id" in h:
+        hit("vercel", "Server: Vercel" if s == "vercel" else "an X-Vercel-Id response header")
+    if s == "netlify" or "x-nf-request-id" in h:
+        hit("netlify", "Server: Netlify" if s == "netlify" else "an X-Nf-Request-Id response header")
+    if "rndr-id" in h or "x-render-origin-server" in h:
+        hit("render", "Render response headers (Rndr-Id / X-Render-Origin-Server)")
+    if s.startswith("fly/") or "fly-request-id" in h or "fly.io" in via:
+        hit("fly", "Fly.io response headers (Server: Fly / Fly-Request-Id / Via: fly.io)")
+    if s in ("envoy", "istio-envoy"):
+        hit("envoy", f"Server: {server}")
+    elif "x-envoy-upstream-service-time" in h:
+        hit("envoy", "an X-Envoy-Upstream-Service-Time response header", STRONG - 1)
     return out
 
 
@@ -261,12 +323,17 @@ def from_cname(chain: Iterable[str]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for name in chain or ():
         text = "." + str(name or "").lower().rstrip(".")
+        named = ""
         for suffix, stack in CNAME_SUFFIXES:
             if text.endswith(suffix) or (suffix == ".execute-api.amazonaws.com" and ".execute-api." in text
                                          and text.endswith(".amazonaws.com")):
-                out.append({"stack": stack, "signal": "cname", "detail": f"CNAME to {str(name).rstrip('.')}",
-                            "points": STRONG})
+                named = stack
                 break
+        if not named:
+            named = next((stack for pattern, stack in _CNAME_PATTERNS if pattern.search(text)), "")
+        if named:
+            out.append({"stack": named, "signal": "cname", "detail": f"CNAME to {str(name).rstrip('.')}",
+                        "points": STRONG})
     return out
 
 
@@ -315,11 +382,17 @@ def combine(signals: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
     scores: Dict[str, int] = {}
     evidence: Dict[str, List[str]] = {}
+    present = {sig["stack"] for sig in signals}
     for sig in signals:
-        scores[sig["stack"]] = scores.get(sig["stack"], 0) + int(sig["points"])
-        evidence.setdefault(sig["stack"], [])
-        if sig["detail"] not in evidence[sig["stack"]]:
-            evidence[sig["stack"]].append(sig["detail"])
+        stack, detail = sig["stack"], sig["detail"]
+        platform = next((p for p, under in SUBSUMES.items() if stack in under and p in present), None)
+        if platform:
+            # The platform's own edge vendor: evidence for the platform, not a rival edge.
+            stack, detail = platform, f"{detail} ({_name(platform)} runs on {_name(sig['stack'])}'s edge)"
+        scores[stack] = scores.get(stack, 0) + int(sig["points"])
+        evidence.setdefault(stack, [])
+        if detail not in evidence[stack]:
+            evidence[stack].append(detail)
     if not scores:
         return {"stack": "unknown", "confidence": "none", "evidence": [], "alternatives": []}
 
@@ -436,13 +509,17 @@ def plan(host: str, result: Dict[str, Any], chosen: str = "",
             "dns": detected.get("dns"),
         },
         "chosen": stack if chosen in stack_ids() else None,
-        "recipe": recipe(stack),
+        "recipe": recipe(stack, host),
         "stacks": stack_menu(),
         "other_fixes": [f for f in (result.get("fixes") or []) if f.get("id") == "certificate-renew"],
         "proof_url": f"/r/{host}/proof",
     }
     if detected.get("origin_server") and stack == detected["stack"]:
-        out["origin_recipe"] = recipe(detected["origin_server"])
+        out["origin_recipe"] = recipe(detected["origin_server"], host)
+    out["fix_card"] = fix_card(host, out["recipe"], kx.get("group") or "", safe)
+    cert = certificate_fix(host, stack, result)
+    if cert:
+        out["certificate_fix"] = cert
     # Done: one confirmed change at the DNS provider, where the provider documents one that does it.
     from services import make_safe_done
 
@@ -450,6 +527,94 @@ def plan(host: str, result: Dict[str, Any], chosen: str = "",
     # Where there is no one-click fix: Morrow Shield, one command plus DNS (never called one click).
     out["shield"] = None if out["one_click"] else shield_offer(host, detected, safe)
     return out
+
+
+# ── The fix card: one change, a preview, the re-check ───────────────────────
+
+#: The group Morrow's re-check offers first; the one a fixed host should pick.
+TARGET_GROUP = "X25519MLKEM768"
+
+
+def verify_command(host: str) -> str:
+    """A check the owner can run on their own machine. It offers only the hybrid group, so the line
+    prints only when the server accepts it. OpenSSL 3.5's s_client prints "Negotiated TLS1.3 group"
+    (apps/lib/s_cb.c, https://github.com/openssl/openssl/blob/openssl-3.5/apps/lib/s_cb.c, checked
+    2026-12-18)."""
+    host = _safe_host(host)
+    return (f"openssl s_client -connect {host}:443 -servername {host} -groups {TARGET_GROUP} </dev/null 2>/dev/null"
+            " | grep 'Negotiated TLS1.3 group'\n# needs OpenSSL 3.5 or newer on your machine; no output means not yet")
+
+
+def fix_card(host: str, rc: Dict[str, Any], group: str, safe: bool) -> Dict[str, Any]:
+    """The card for the stack's one change: where it is made, the change itself (the recipe's snippet,
+    filled in for this host), what the re-check looks for, and a command to check it locally.
+
+    Morrow takes no cloud credentials here: every command is one the owner runs. The re-check is the
+    ordinary spaced public grade (``recheck``), and a post-quantum answer issues the signed proof."""
+    host = _safe_host(host)
+    cards = recipes().get("fix_cards") or {}
+    card = fill(copy.deepcopy(cards.get(rc["id"]) or cards.get("unknown") or {}), host)
+    support = rc.get("support")
+    if support == "default_on":
+        kind = "check"
+        action = f"{rc['name']} offers it by default, so there is nothing to switch on. If it is still not live, check this:"
+    elif support == "opt_in":
+        kind = "change"
+        action = f"One change on {rc['name']}, then re-check."
+    elif support == "not_documented":
+        kind = "none"
+        action = f"{rc['name']} documents no post-quantum setting yet. The honest next step:"
+    else:
+        kind = "unknown"
+        action = "Morrow could not name what ends TLS here, so it gives no setting. Pick your stack if you know it."
+    return {
+        "stack": rc["id"],
+        "name": rc["name"],
+        "kind": kind,
+        "action": action,
+        "where": card.get("where") or "",
+        "change_label": rc.get("snippet_label") or "",
+        "change": rc.get("snippet") or "",
+        "preview": {
+            "now": group or "a classical key exchange",
+            "after": "a hybrid ML-KEM group" if rc["id"] == "netlify" else TARGET_GROUP,
+            "safe": bool(safe),
+            "how": (f"The re-check connects to {host} on port 443 from outside, as a visitor would, offers "
+                    f"{TARGET_GROUP} first and records the group the server picks. When it picks a post-quantum "
+                    "one, Morrow issues the signed proof."),
+        },
+        "verify_command": verify_command(host),
+        "recheck_url": f"/api/public/make-safe/{host}/recheck",
+        "proof_url": f"/r/{host}/proof",
+        "credentials": False,
+    }
+
+
+def certificate_fix(host: str, stack: str, result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The certificate step for the March 2027 P-256 CA deadline, for this stack, when the grade read
+    the host's chain and found an ECDSA P-256 certificate authority in it (``result["ca_p256"]``, the
+    view from services/ca_p256). None otherwise: Morrow never tells anyone to replace a chain it has
+    not read and found affected."""
+    view = result.get("ca_p256") if isinstance(result.get("ca_p256"), dict) else None
+    if not view or view.get("affected") is not True:
+        return None
+    data = recipes()
+    cards = data.get("fix_cards") or {}
+    card = fill(copy.deepcopy(cards.get(stack) or cards.get("unknown") or {}), _safe_host(host))
+    known = data.get("certificate_sources") or {}
+    chain = view.get("chain") if isinstance(view.get("chain"), dict) else {}
+    return {
+        "headline": str(view.get("headline") or ""),
+        "detail": str(view.get("detail") or ""),
+        "deadlines": [{"who": d.get("who"), "date": d.get("date"), "days_left": d.get("days_left"),
+                       "passed": bool(d.get("passed")), "text": d.get("text")}
+                      for d in (view.get("deadlines") or []) if isinstance(d, dict)],
+        "p256_cas": [str(x) for x in (chain.get("p256_cas") or [])][:6],
+        "text": card.get("certificate") or "",
+        "command": card.get("certificate_command") or "",
+        "sources": [copy.deepcopy(known[k]) for k in card.get("certificate_sources") or [] if k in known],
+        "leaf_note": str(view.get("leaf_note") or ""),
+    }
 
 
 # ── Morrow Shield (shield/ in this repository) ──────────────────────────────
@@ -684,6 +849,10 @@ def recheck(domain: Any, client_ip: str = "", start: bool = False,
         out["result"] = {"grade": result.get("grade"), "scanned_at": result.get("scanned_at"),
                          "key_exchange": kx.get("group") or None, "post_quantum": bool(kx.get("post_quantum")),
                          "summary": result.get("summary")}
+        chain = result.get("ca_p256") if isinstance(result.get("ca_p256"), dict) else None
+        if chain:  # the same fresh grade re-read the certificate chain (services/ca_p256.py)
+            out["result"]["certificate_chain"] = {"affected": chain.get("affected"),
+                                                  "headline": str(chain.get("headline") or "")}
     if state["status"] == STATUS_LIVE:
         out["proof_url"] = f"/r/{host}/proof"
     return out

@@ -1,7 +1,7 @@
 {
   "format": "morrow.make-safe-recipes/v1",
   "about": "How to turn on hybrid post-quantum key exchange (X25519MLKEM768) for each stack that can serve a public HTTPS host. Every recipe was checked against the vendor's own documentation on the date in its sources. Nothing here is a guess: where the vendor documents no support, the recipe says so and gives the honest next step.",
-  "checked_on": "2026-11-15",
+  "checked_on": "2026-12-18",
   "recipes": {
     "cloudflare": {
       "name": "Cloudflare",
@@ -99,7 +99,7 @@
       "confidence": "medium",
       "summary": "API Gateway offers hybrid post-quantum key exchange on security policies with PQ in their name, for REST APIs on Regional or private custom domains only. Edge-optimized endpoints and HTTP or WebSocket APIs have no PQ policy.",
       "snippet_label": "Move the custom domain to a PQ security policy (takes about 15 minutes)",
-      "snippet": "aws apigateway update-domain-name --domain-name <your-domain> \\\n  --patch-operations '[{\"op\":\"replace\",\"path\":\"/securityPolicy\",\"value\":\"SecurityPolicy_TLS13_1_2_PQ_2025_09\"},{\"op\":\"replace\",\"path\":\"/endpointAccessMode\",\"value\":\"BASIC\"}]'",
+      "snippet": "aws apigateway update-domain-name --domain-name {domain} \\\n  --patch-operations '[{\"op\":\"replace\",\"path\":\"/securityPolicy\",\"value\":\"SecurityPolicy_TLS13_1_2_PQ_2025_09\"},{\"op\":\"replace\",\"path\":\"/endpointAccessMode\",\"value\":\"BASIC\"}]'",
       "requires": ["A REST API on a Regional or private custom domain", "A security policy whose name contains PQ"],
       "stays_classical_if": [
         "the API is edge-optimized, or is an HTTP or WebSocket API: AWS offers no PQ policy for these",
@@ -153,23 +153,36 @@
     "google_lb": {
       "name": "Google Cloud Load Balancing",
       "kind": "cloud_lb",
-      "support": "opt_in",
+      "support": "default_on",
       "confidence": "medium",
-      "summary": "Google Cloud's external and internal Application Load Balancers and proxy Network Load Balancers offer X25519MLKEM768 through the post-quantum-key-exchange setting of an SSL policy. Google said it would begin enabling it by default in October 2026; setting ENABLED is the sure way.",
-      "snippet_label": "Turn it on in the SSL policy attached to the load balancer's target proxy",
-      "snippet": "# Already have an SSL policy on the target proxy (add --region REGION for a regional one):\ngcloud compute ssl-policies update SSL_POLICY_NAME --post-quantum-key-exchange ENABLED\n\n# No SSL policy yet: create one and attach it\ngcloud compute ssl-policies create SSL_POLICY_NAME --profile MODERN --min-tls-version 1.2 \\\n  --post-quantum-key-exchange ENABLED\ngcloud compute target-https-proxies update TARGET_HTTPS_PROXY_NAME --ssl-policy SSL_POLICY_NAME",
-      "requires": ["An external or internal Application Load Balancer, or a proxy Network Load Balancer", "An SSL policy with post-quantum-key-exchange ENABLED"],
+      "summary": "Google Cloud has enabled X25519MLKEM768 by default since October 2026 on client connections to its external and internal Application Load Balancers and proxy Network Load Balancers. It is off only where an SSL policy sets post-quantum-key-exchange to DEFERRED.",
+      "snippet_label": "If this host still negotiates a classical group, find the SSL policy that defers it and turn it on",
+      "snippet": "# Which SSL policy is attached, and its setting (add --region REGION for a regional one):\ngcloud compute target-https-proxies describe TARGET_HTTPS_PROXY_NAME --format=\"value(sslPolicy)\"\ngcloud compute ssl-policies describe SSL_POLICY_NAME --format=\"value(postQuantumKeyExchange)\"\n# DEFERRED turns it off. Turn it on:\ngcloud compute ssl-policies update SSL_POLICY_NAME --post-quantum-key-exchange ENABLED",
+      "requires": [
+        "An external or internal Application Load Balancer, or a proxy Network Load Balancer",
+        "No SSL policy with post-quantum-key-exchange DEFERRED"
+      ],
       "stays_classical_if": [
-        "the SSL policy is DEFERRED, or DEFAULT before Google's switch-over",
+        "the SSL policy sets post-quantum-key-exchange to DEFERRED",
         "the host is served by Google's front end without Cloud Load Balancing (for example a default Cloud Run or Firebase address): Google documents no setting there",
         "the visitor's client lacks TLS 1.3 or X25519MLKEM768"
       ],
       "notes": "Detection by Google's front-end headers cannot tell Cloud Load Balancing from other Google-hosted services. This applies to client connections only, not to backends.",
       "sources": [
-        {"title": "Google Cloud: Post-quantum TLS for load balancers", "url": "https://docs.cloud.google.com/load-balancing/docs/post-quantum-tls", "published": "", "checked": "2026-11-15",
-         "quote": "Google Cloud will begin enabling it by default in October 2026."},
-        {"title": "Google Cloud: Use SSL policies", "url": "https://docs.cloud.google.com/load-balancing/docs/use-ssl-policies", "published": "", "checked": "2026-11-15",
-         "quote": "gcloud compute ssl-policies update SSL_POLICY_NAME ... --post-quantum-key-exchange MODE"}
+        {
+          "title": "Google Cloud: Post-quantum TLS for load balancers",
+          "url": "https://docs.cloud.google.com/load-balancing/docs/post-quantum-tls",
+          "published": "",
+          "checked": "2026-12-18",
+          "quote": "Post-quantum key exchange is enabled by default for connections between clients and load balancers."
+        },
+        {
+          "title": "Google Cloud: Use SSL policies",
+          "url": "https://docs.cloud.google.com/load-balancing/docs/use-ssl-policies",
+          "published": "",
+          "checked": "2026-11-15",
+          "quote": "gcloud compute ssl-policies update SSL_POLICY_NAME ... --post-quantum-key-exchange MODE"
+        }
       ]
     },
     "fastly": {
@@ -272,7 +285,7 @@
       "confidence": "high",
       "summary": "Caddy 2.10 and newer (built with Go 1.24+) offer x25519mlkem768 by default. The fix is to upgrade Caddy and remove any curves override.",
       "snippet_label": "Upgrade to Caddy 2.10+, then delete any curves line. The explicit form, if you must set one",
-      "snippet": "caddy version   # must be v2.10.0 or newer\n\nexample.com {\n\ttls {\n\t\tcurves x25519mlkem768 x25519 secp256r1\n\t}\n}",
+      "snippet": "caddy version   # must be v2.10.0 or newer\n\n{domain} {\n\ttls {\n\t\tcurves x25519mlkem768 x25519 secp256r1\n\t}\n}",
       "requires": ["Caddy 2.10.0 or newer (built with Go 1.24 or newer)"],
       "stays_classical_if": ["Caddy is older than 2.10", "a tls block sets curves without x25519mlkem768"],
       "sources": [
@@ -320,6 +333,160 @@
          "quote": "the PQC groups are not enabled by default"},
         {"title": "Microsoft Learn: TLS supported groups in Windows 11 24H2 and later", "url": "https://learn.microsoft.com/en-us/windows/win32/secauthn/tls-supported-groups-in-windows-11-24h2-and-later", "published": "2026-10-20", "checked": "2026-11-15",
          "quote": "These groups are disabled by default, and must be enabled using one of the configuration methods linked at the end of this article."}
+      ]
+    },
+    "vercel": {
+      "name": "Vercel",
+      "kind": "cdn",
+      "support": "default_on",
+      "confidence": "high",
+      "summary": "Vercel enables the X25519MLKEM768 hybrid key exchange by default for TLS 1.3 handshakes, on vercel.app addresses and custom domains alike. There is no setting to turn on.",
+      "snippet_label": "Nothing to enable. If this host still negotiates a classical group, check that Vercel is what answers",
+      "snippet": "# 1. The domain must be valid in Project > Settings > Domains, or from the CLI:\nvercel domains inspect {domain}\n# 2. Nothing in front of Vercel may end TLS first: no other proxy or CDN on this hostname.",
+      "requires": [
+        "The hostname served by Vercel (its A or CNAME record points at Vercel)",
+        "A visitor client using TLS 1.3"
+      ],
+      "stays_classical_if": [
+        "another proxy or CDN in front of Vercel ends TLS first",
+        "the visitor's client, or a TLS-inspecting proxy on its network, does not offer X25519MLKEM768"
+      ],
+      "sources": [
+        {
+          "title": "Vercel: Encryption and TLS",
+          "url": "https://vercel.com/docs/cdn-security/encryption",
+          "published": "2026-12-11",
+          "checked": "2026-12-18",
+          "quote": "Vercel enables the X25519MLKEM768 hybrid key exchange mechanism by default for TLS 1.3 handshakes"
+        },
+        {
+          "title": "Vercel: Add a custom domain",
+          "url": "https://vercel.com/docs/domains/working-with-domains/add-a-domain",
+          "published": "2026-12-01",
+          "checked": "2026-12-18",
+          "quote": "Each project has a unique CNAME record e.g. d1d4fc829fe7bc7c.vercel-dns-017.com."
+        }
+      ]
+    },
+    "netlify": {
+      "name": "Netlify",
+      "kind": "cdn",
+      "support": "default_on",
+      "confidence": "medium",
+      "summary": "Netlify says its edge uses post-quantum key exchange for every site by default, a hybrid of a classical algorithm and ML-KEM when the visitor's browser supports it. Its post does not name the group.",
+      "snippet_label": "Nothing to enable. If this host still negotiates a classical group, check that Netlify is what answers",
+      "snippet": "# The record must point at Netlify: a CNAME to your-site.netlify.app, or for an apex\n# apex-loadbalancer.netlify.com (ALIAS) or 75.2.60.5 (A):\ndig +short {domain}\n# Nothing in front of Netlify may end TLS first: no other proxy or CDN on this hostname.",
+      "requires": [
+        "The hostname served by Netlify (Domain management shows it verified)"
+      ],
+      "stays_classical_if": [
+        "another proxy or CDN in front of Netlify ends TLS first",
+        "the visitor's client does not offer a hybrid ML-KEM group"
+      ],
+      "sources": [
+        {
+          "title": "Netlify: Netlify's post-quantum posture",
+          "url": "https://www.netlify.com/blog/netlify-post-quantum-posture/",
+          "published": "2026-12-18",
+          "checked": "2026-12-18",
+          "quote": "You don't need to do anything to get this protection for traffic to your Netlify site."
+        },
+        {
+          "title": "Netlify: Configure external DNS",
+          "url": "https://docs.netlify.com/manage/domains/configure-domains/configure-external-dns/",
+          "published": "",
+          "checked": "2026-12-18",
+          "quote": "Point the record to Netlify's load balancer IP address: 75.2.60.5."
+        }
+      ]
+    },
+    "render": {
+      "name": "Render",
+      "kind": "cdn",
+      "support": "not_documented",
+      "confidence": "medium",
+      "summary": "Render documents no post-quantum setting, so there is nothing to change on Render. Render's edge answers through Cloudflare (Morrow sees Cloudflare's headers next to Render's), and Cloudflare offers X25519MLKEM768 on the hostnames it proxies over TLS 1.3; the re-check shows what this host really negotiates.",
+      "snippet_label": "No Render setting exists. The honest next step",
+      "snippet": "# Render has no key-exchange setting. Re-check below: if the check sees X25519MLKEM768, you are done.\n# If it stays classical:\n#   1. ask Render support when {domain} will offer X25519MLKEM768, or\n#   2. put a CDN that offers it by default in front of {domain} (for example Cloudflare, proxied).",
+      "requires": [],
+      "stays_classical_if": [
+        "Render's edge does not offer the hybrid group for this hostname: Render publishes nothing either way",
+        "the visitor's client does not offer X25519MLKEM768"
+      ],
+      "sources": [
+        {
+          "title": "Cloudflare: Post-quantum in Cloudflare products",
+          "url": "https://developers.cloudflare.com/ssl/post-quantum-cryptography/pqc-cloudflare-products/",
+          "published": "2026-10-15",
+          "checked": "2026-12-18",
+          "quote": "Visitor key agreement: X25519MLKEM768, for any proxied hostname or HTTPS application behind Cloudflare."
+        }
+      ]
+    },
+    "fly": {
+      "name": "Fly.io",
+      "kind": "cdn",
+      "support": "default_on",
+      "confidence": "high",
+      "summary": "Fly.io's proxy negotiates X25519MLKEM768 by default for public app services since 15 December 2026, falling back to classical groups for clients without it. It applies where Fly's proxy ends TLS.",
+      "snippet_label": "Nothing to enable on Fly's proxy. If this host still negotiates a classical group",
+      "snippet": "# 1. The certificate for this hostname must be issued by Fly:\nfly certs show {domain}\n# 2. Port 443 must use Fly's TLS handler ([http_service] does by default). A port with no\n#    handlers forwards raw TCP, and then your app's own TLS library picks the group.",
+      "requires": [
+        "Port 443 handled by Fly's proxy (the tls handler, or [http_service])"
+      ],
+      "stays_classical_if": [
+        "port 443 has no handlers, so your app ends TLS itself: use the recipe for your app's server",
+        "the visitor's client does not offer X25519MLKEM768"
+      ],
+      "sources": [
+        {
+          "title": "Fly.io changelog: Post-quantum cryptography in fly-proxy and 6PN",
+          "url": "https://fly.io/changelog/post-quantum-cryptography-in-fly-proxy-and-6pn/",
+          "published": "2026-12-15",
+          "checked": "2026-12-18",
+          "quote": "for Fly App public services, fly-proxy negotiates X25519MLKEM768 key-exchange by default"
+        },
+        {
+          "title": "Fly.io: Public network services",
+          "url": "https://docs.fly.io/networking/services",
+          "published": "",
+          "checked": "2026-12-18",
+          "quote": "If you don't specify handlers, we just forward TCP to your app as-is."
+        }
+      ]
+    },
+    "envoy": {
+      "name": "Envoy",
+      "kind": "server",
+      "support": "default_on",
+      "confidence": "high",
+      "summary": "Envoy 1.40.0 (13 October 2026) and newer offer X25519MLKEM768 by default on downstream and upstream TLS, FIPS builds included. Upgrade, and make sure no ecdh_curves list leaves it out.",
+      "snippet_label": "Upgrade to Envoy 1.40 or newer, then check tls_params. The explicit list, if you set one",
+      "snippet": "envoy --version   # 1.40.0 or newer\n\n# DownstreamTlsContext of the listener that serves {domain}:\ncommon_tls_context:\n  tls_params:\n    ecdh_curves:\n    - X25519MLKEM768\n    - X25519\n    - P-256",
+      "requires": [
+        "Envoy 1.40.0 or newer"
+      ],
+      "stays_classical_if": [
+        "Envoy is older than 1.40",
+        "tls_params.ecdh_curves is set without X25519MLKEM768",
+        "the runtime flag envoy.reloadable_features.pqc_default_ecdh_curves is set to false",
+        "a control plane (Istio, Envoy Gateway, Contour) runs an older Envoy: check the version it ships"
+      ],
+      "sources": [
+        {
+          "title": "Envoy 1.40.0 release notes",
+          "url": "https://www.envoyproxy.io/docs/envoy/latest/version_history/v1.40/v1.40.0",
+          "published": "2026-10-13",
+          "checked": "2026-12-18",
+          "quote": "Added X25519MLKEM768 (hybrid post-quantum key exchange) to the default ECDH curves for both upstream and downstream TLS connections (including FIPS builds)."
+        },
+        {
+          "title": "Envoy: TLS architecture overview",
+          "url": "https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/security/ssl",
+          "published": "",
+          "checked": "2026-12-18",
+          "quote": "X25519MLKEM768 is included in the default ECDH curves for both downstream and upstream TLS connections (including FIPS builds)."
+        }
       ]
     },
     "unknown": {
@@ -380,6 +547,194 @@
       "sources": [
         {"title": "JEP 527: Post-Quantum Hybrid Key Exchange for TLS 1.3", "url": "https://openjdk.org/jeps/527", "published": "", "checked": "2026-11-16", "quote": "By default, the JDK\u2019s TLS 1.3 implementation will place the X25519MLKEM768 hybrid scheme at the front of that list, making it the most preferred."}
       ]
+    }
+  },
+  "fix_cards_about": "Per stack: where the one change is made, and what to do when Morrow reads an ECDSA P-256 certificate authority in the host's chain (Chrome, Edge and Apple block such chains from 15 March 2027; services/ca_p256.py). The certificate step is shown only for a chain Morrow read and found affected."
+,
+  "fix_cards": {
+    "cloudflare": {
+      "where": "Cloudflare dashboard: DNS > Records, and SSL/TLS > Edge Certificates",
+      "certificate": "Cloudflare moves the certificates it manages onto P-384-only chains by 15 January 2027, with nothing for you to do. A certificate you uploaded to Cloudflare yourself you must replace, with one whose chain is P-384 or RSA, before 23 February 2027.",
+      "certificate_sources": [
+        "cloudflare"
+      ]
+    },
+    "cloudfront": {
+      "where": "AWS: the CloudFront distribution (nothing to change for key exchange)",
+      "certificate": "ACM assigns the issuing intermediate at random for each key type and does not say which, so an ECDSA certificate can land on a P-256 CA. Request an RSA certificate, whose CAs are RSA, attach it in place of the current one, and Morrow re-reads the chain. CloudFront takes certificates from us-east-1 only.",
+      "certificate_command": "aws acm request-certificate --region us-east-1 --domain-name {domain} \\\n  --validation-method DNS --key-algorithm RSA_2048",
+      "certificate_sources": [
+        "acm"
+      ]
+    },
+    "aws_elb": {
+      "where": "AWS: EC2 > Load balancers > the HTTPS or TLS listener > Security policy",
+      "certificate": "ACM assigns the issuing intermediate at random for each key type and does not say which, so an ECDSA certificate can land on a P-256 CA. Request an RSA certificate, whose CAs are RSA, attach it in place of the current one, and Morrow re-reads the chain.",
+      "certificate_command": "aws acm request-certificate --domain-name {domain} \\\n  --validation-method DNS --key-algorithm RSA_2048",
+      "certificate_sources": [
+        "acm"
+      ]
+    },
+    "aws_apigateway": {
+      "where": "AWS: API Gateway > Custom domain names > {domain}",
+      "certificate": "ACM assigns the issuing intermediate at random for each key type and does not say which, so an ECDSA certificate can land on a P-256 CA. Request an RSA certificate, whose CAs are RSA, attach it in place of the current one, and Morrow re-reads the chain.",
+      "certificate_command": "aws acm request-certificate --domain-name {domain} \\\n  --validation-method DNS --key-algorithm RSA_2048",
+      "certificate_sources": [
+        "acm"
+      ]
+    },
+    "azure_front_door": {
+      "where": "Azure portal: the Front Door profile > Domains > {domain} > TLS key exchange policy",
+      "certificate": "If you brought this certificate from Key Vault, replace it with one whose chain uses P-384 or RSA CA keys. If Front Door manages it, ask Azure support when it moves off the P-256 CA.",
+      "certificate_sources": []
+    },
+    "azure_app_gateway": {
+      "where": "In front of Application Gateway: it has no key-exchange setting of its own",
+      "certificate": "Replace the listener's certificate with one whose chain uses P-384 or RSA CA keys, then upload it to the listener (or to Key Vault, if the listener reads it from there).",
+      "certificate_sources": []
+    },
+    "google_lb": {
+      "where": "Google Cloud: Network services > Load balancing > the SSL policy on the target proxy",
+      "certificate": "Google Cloud issues and renews this certificate. Google Trust Services, which issues many platforms' certificates, says it stops issuing from its P-256 intermediates by 11 January 2027 and that the rest expire by 15 March 2027, so a renewal usually fixes this by itself. If Morrow still reads a P-256 CA in this chain after mid-January, ask Google Cloud support for a chain on P-384 or RSA CA keys. A self-managed certificate you must replace yourself.",
+      "certificate_sources": [
+        "gts"
+      ]
+    },
+    "fastly": {
+      "where": "Fastly control panel: Secure > TLS configurations",
+      "certificate": "If Fastly manages this certificate, ask Fastly support when it moves off the P-256 CA. A certificate you uploaded you must replace with one whose chain uses P-384 or RSA CA keys.",
+      "certificate_sources": []
+    },
+    "akamai": {
+      "where": "Akamai Control Center: Property Manager, the property's rule tree",
+      "certificate": "In Akamai's certificate manager, replace the certificate with one whose chain uses P-384 or RSA CA keys; for an Akamai-managed certificate, ask Akamai support.",
+      "certificate_sources": []
+    },
+    "vercel": {
+      "where": "Vercel dashboard: Project > Settings > Domains (nothing to change for key exchange)",
+      "certificate": "Vercel issues and renews this certificate. Google Trust Services, which issues many platforms' certificates, says it stops issuing from its P-256 intermediates by 11 January 2027 and that the rest expire by 15 March 2027, so a renewal usually fixes this by itself. If Morrow still reads a P-256 CA in this chain after mid-January, ask Vercel support for a chain on P-384 or RSA CA keys. Vercel issues through Google Trust Services, with Let's Encrypt as a fallback.",
+      "certificate_sources": [
+        "gts",
+        "vercel"
+      ]
+    },
+    "netlify": {
+      "where": "Netlify dashboard: Domain management (nothing to change for key exchange)",
+      "certificate": "Netlify issues its certificates through Let's Encrypt, whose ECDSA roots and intermediates are all P-384. A chain with a P-256 CA here is most likely a certificate you uploaded: replace it with one whose chain uses P-384 or RSA CA keys.",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    },
+    "render": {
+      "where": "Render dashboard: the service > Settings > Custom Domains (Render has no key-exchange setting)",
+      "certificate": "Render issues and renews this certificate. Google Trust Services, which issues many platforms' certificates, says it stops issuing from its P-256 intermediates by 11 January 2027 and that the rest expire by 15 March 2027, so a renewal usually fixes this by itself. If Morrow still reads a P-256 CA in this chain after mid-January, ask Render support for a chain on P-384 or RSA CA keys.",
+      "certificate_sources": [
+        "gts"
+      ]
+    },
+    "fly": {
+      "where": "Your app's fly.toml and flyctl",
+      "certificate": "Fly.io issues and renews this certificate. Google Trust Services, which issues many platforms' certificates, says it stops issuing from its P-256 intermediates by 11 January 2027 and that the rest expire by 15 March 2027, so a renewal usually fixes this by itself. If Morrow still reads a P-256 CA in this chain after mid-January, ask Fly.io support for a chain on P-384 or RSA CA keys. A certificate you imported you must replace yourself.",
+      "certificate_sources": [
+        "gts"
+      ]
+    },
+    "nginx": {
+      "where": "nginx: the server block that listens on 443 (or the http block)",
+      "certificate": "Replace the certificate with one whose whole chain, every intermediate and the root, uses P-384 or RSA CA keys, and serve it with its intermediates. Let's Encrypt qualifies: every ECDSA root and intermediate it uses is P-384. With certbot and the authenticator you already use:",
+      "certificate_command": "certbot certonly --cert-name {domain} -d {domain}\n# then point the server at the new fullchain.pem and reload",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    },
+    "apache": {
+      "where": "Apache httpd: the mod_ssl configuration or the <VirtualHost *:443>",
+      "certificate": "Replace the certificate with one whose whole chain, every intermediate and the root, uses P-384 or RSA CA keys, and serve it with its intermediates. Let's Encrypt qualifies: every ECDSA root and intermediate it uses is P-384. With certbot and the authenticator you already use:",
+      "certificate_command": "certbot certonly --cert-name {domain} -d {domain}\n# then point the server at the new fullchain.pem and reload",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    },
+    "haproxy": {
+      "where": "HAProxy: the global section of haproxy.cfg",
+      "certificate": "Replace the certificate with one whose whole chain, every intermediate and the root, uses P-384 or RSA CA keys, and serve it with its intermediates. Let's Encrypt qualifies: every ECDSA root and intermediate it uses is P-384. With certbot and the authenticator you already use:",
+      "certificate_command": "certbot certonly --cert-name {domain} -d {domain}\n# then point the server at the new fullchain.pem and reload\n# HAProxy wants the chain and the key in one .pem file",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    },
+    "caddy": {
+      "where": "Caddy: the Caddyfile",
+      "certificate": "Caddy obtains and renews certificates itself. A P-256 CA in this chain means the certificate comes from elsewhere: pin Caddy to Let's Encrypt, whose ECDSA roots and intermediates are all P-384, and remove any tls cert and key files for this site.",
+      "certificate_command": "{domain} {\n\ttls {\n\t\tissuer acme\n\t}\n}",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    },
+    "traefik": {
+      "where": "Traefik: the dynamic configuration (file provider)",
+      "certificate": "Replace the certificate with one whose whole chain, every intermediate and the root, uses P-384 or RSA CA keys, and serve it with its intermediates. Let's Encrypt qualifies: every ECDSA root and intermediate it uses is P-384. With Traefik's ACME resolver, Let's Encrypt is the default CA server.",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    },
+    "iis": {
+      "where": "The Windows server: elevated PowerShell",
+      "certificate": "Replace the site's certificate with one whose whole chain uses P-384 or RSA CA keys, import it with its intermediates, and change the site's HTTPS binding to it. Windows removes trust in P-256 root certificates on 23 February 2027.",
+      "certificate_sources": []
+    },
+    "envoy": {
+      "where": "Envoy: the DownstreamTlsContext of the listener for {domain}",
+      "certificate": "Replace the certificate with one whose whole chain, every intermediate and the root, uses P-384 or RSA CA keys, and serve it with its intermediates. Let's Encrypt qualifies: every ECDSA root and intermediate it uses is P-384. With certbot and the authenticator you already use:",
+      "certificate_command": "certbot certonly --cert-name {domain} -d {domain}\n# then point tls_certificates at the new fullchain.pem and privkey.pem",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    },
+    "unknown": {
+      "where": "Whatever ends TLS for {domain}",
+      "certificate": "Replace the certificate with one whose whole chain, every intermediate and the root, uses P-384 or RSA CA keys, and serve it with its intermediates. Let's Encrypt qualifies: every ECDSA root and intermediate it uses is P-384. With certbot and the authenticator you already use:",
+      "certificate_command": "certbot certonly --cert-name {domain} -d {domain}\n# then point the server at the new fullchain.pem and reload",
+      "certificate_sources": [
+        "letsencrypt"
+      ]
+    }
+  },
+  "certificate_sources": {
+    "cloudflare": {
+      "title": "Cloudflare: Post-quantum your domain",
+      "url": "https://blog.cloudflare.com/pq-your-domain/",
+      "published": "2026-12-11",
+      "checked": "2026-12-18",
+      "quote": "We will move it to a chain that uses only P-384 CA keys."
+    },
+    "acm": {
+      "title": "AWS Certificate Manager: public certificate characteristics",
+      "url": "https://docs.aws.amazon.com/acm/latest/userguide/acm-certificate-characteristics.html",
+      "published": "",
+      "checked": "2026-12-18",
+      "quote": "ACM issues leaf or end-entity certificates to customers through intermediate CAs, randomly assigned based on the certificate type (RSA or ECDSA)."
+    },
+    "gts": {
+      "title": "Google Trust Services: status of the transition away from P-256 TLS CA keys (Mozilla bug 2104141)",
+      "url": "https://bugzilla.mozilla.org/show_bug.cgi?id=2104141",
+      "published": "2026-12-15",
+      "checked": "2026-12-18",
+      "quote": "Issuance from P-256 intermediates (WE1 through WE5) will stop no later than 2027-01-11."
+    },
+    "vercel": {
+      "title": "Vercel: Encryption and TLS",
+      "url": "https://vercel.com/docs/cdn-security/encryption",
+      "published": "2026-12-11",
+      "checked": "2026-12-18",
+      "quote": "Vercel generates these certificates through Google Trust Services (with Let's Encrypt as a fallback)"
+    },
+    "letsencrypt": {
+      "title": "Let's Encrypt: Chains of trust",
+      "url": "https://letsencrypt.org/certificates/",
+      "published": "2026-11-11",
+      "checked": "2026-12-18",
+      "quote": "All Let's Encrypt ECDSA roots and intermediates are P-384."
     }
   },
   "shield": {

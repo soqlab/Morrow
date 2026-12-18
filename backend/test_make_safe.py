@@ -163,7 +163,7 @@ def test_the_grade_keeps_the_fingerprinting_headers_and_nothing_else():
 
 def test_every_recipe_names_its_vendor_source_and_the_date_it_was_checked():
     data = ms.recipes()
-    assert data["checked_on"] == "2026-11-15"
+    assert data["checked_on"] == "2026-12-18"
     for key, rc in data["recipes"].items():
         assert rc["support"] in {"default_on", "opt_in", "not_documented", "unknown"}, key
         assert rc["confidence"] in {"high", "medium", "low"}, key

@@ -6,7 +6,8 @@
  *                                          opts.onLive(): called once the host turns post-quantum
  *
  * The fix comes from /api/public/make-safe/<d> (services/make_safe.py): the stack that terminates TLS,
- * the evidence for it, and the vendor-sourced change. "I've made the change" asks for spaced
+ * the evidence for it, and the vendor-sourced change, set out as one card (fix_card: where, the
+ * change, a preview of what the re-check looks for). "Re-check now" asks for spaced
  * re-checks (/api/public/make-safe/<d>/recheck); the server sets the spacing and this page only ever
  * waits for it. Re-checks pause while the tab is hidden and stop after the server's limit.
  * Same origin only; no inline script or style.
@@ -39,7 +40,9 @@
     if (S && S.timer) clearTimeout(S.timer);
     S = { box: box, d: d, r: r, opts: opts || {}, plan: null, err: null, watch: null, timer: null, copied: false, busy: false, msg: "", tone: null };
     var kx = (r && r.key_exchange) || {};
-    if (kx.post_quantum) { paintSafe(); return; }
+    // A post-quantum host needs no plan, unless its certificate chain has a P-256 CA (ca_p256): then
+    // the plan carries the certificate step for its platform.
+    if (kx.post_quantum) { paintSafe(); if (r && r.ca_p256 && r.ca_p256.affected === true) loadPlan(""); return; }
     loadPlan("");
   }
 
@@ -88,11 +91,56 @@
       (src ? '<p class="ms-meta">Source' + (rc.sources.length > 1 ? "s" : "") + " (the vendor's own documentation; confidence " + esc(rc.confidence) + '):</p><ul class="ms-src">' + src + "</ul>" : "");
   }
 
+  // The fix card's head: where the one change is made, and what the re-check will look for.
+  function cardHead(fc) {
+    if (!fc || !fc.stack) return "";
+    var pv = fc.preview || {};
+    return '<p class="ms-card-k">The fix' + (fc.where ? ' <span class="ms-where">' + esc(fc.where) + "</span>" : "") + "</p>" +
+      '<p class="ms-action">' + esc(fc.action) + "</p>" +
+      '<div class="ms-preview" role="group" aria-label="What the re-check looks for"><div><span class="ms-pk">Now</span><span class="ms-pv" data-s="now">' + esc(pv.now) + '</span></div>' +
+      '<span class="ms-arrow" aria-hidden="true">&rarr;</span><div><span class="ms-pk">After the change</span><span class="ms-pv" data-s="after">' + esc(pv.after) + "</span></div></div>";
+  }
+  function cardFoot(fc) {
+    if (!fc || !fc.stack) return "";
+    var depth = I().depth();
+    return '<p class="ms-meta">' + esc((fc.preview || {}).how) + " Morrow never asks for your cloud login: you run every command yourself.</p>" +
+      (depth !== "plain" ? '<details class="ms-more"><summary>Check it from your own machine</summary><div class="ms-pre"><pre id="ms-verify" tabindex="0">' + esc(fc.verify_command) + '</pre></div><div class="ms-row"><button type="button" class="i-btn" id="ms-copy-verify">Copy</button></div></details>' : "");
+  }
+  // The certificate step for the March 2027 P-256 CA deadline (plan.certificate_fix): only for a chain
+  // Morrow read and found affected.
+  function certHtml(c) {
+    if (!c) return "";
+    var dl = (c.deadlines || []).map(function (x) { return "<li>" + esc(x.text) + "</li>"; }).join("");
+    var src = (c.sources || []).map(function (s) { return '<li><a href="' + esc(s.url) + '" rel="noopener" target="_blank">' + esc(s.title) + "</a>, checked " + esc(s.checked) + "</li>"; }).join("");
+    return '<div class="ms-card ms-cert" id="ms-cert"><p class="ms-card-k">Certificate chain <span class="ms-where">March 2027 deadline</span></p>' +
+      "<p><b>" + esc(c.headline) + "</b> " + esc(c.detail) + "</p>" + (dl ? '<ul class="ms-steps">' + dl + "</ul>" : "") +
+      "<p>" + esc(c.text) + "</p>" +
+      (c.command ? '<div class="ms-pre"><pre id="ms-cert-cmd" tabindex="0">' + esc(c.command) + '</pre></div>' : "") +
+      '<div class="ms-row">' + (c.command ? '<button type="button" class="i-btn" id="ms-copy-cert">Copy</button>' : "") +
+      '<button type="button" class="i-btn" id="ms-cert-check"' + (S.busy ? ' aria-busy="true"' : "") + '>Re-check the chain</button></div>' +
+      '<p class="i-status" id="ms-cert-out" role="status" aria-live="polite">' + esc(S.certMsg || "") + "</p>" +
+      (c.leaf_note ? '<p class="ms-meta">' + esc(c.leaf_note) + "</p>" : "") +
+      (src ? '<ul class="ms-src">' + src + "</ul>" : "") + "</div>";
+  }
+  function wireCert(box) {
+    var p = S.plan || {}, c = p.certificate_fix; if (!c) return;
+    var cc = box.querySelector("#ms-copy-cert");
+    if (cc) cc.addEventListener("click", function () { I().copy(c.command, cc); });
+    var b = box.querySelector("#ms-cert-check");
+    if (b) b.addEventListener("click", function () { recheck(true); });
+  }
+
   function paint() {
     var box = S.box; if (!box || !document.body.contains(box)) { if (S.timer) clearTimeout(S.timer); return; }
     if (S.err && !S.plan) { box.innerHTML = light() + '<p class="i-status" data-tone="bad">' + esc(S.err) + "</p>"; return; }
     if (!S.plan) return;
-    var p = S.plan, det = p.detected || {}, rc = p.recipe || {}, depth = I().depth();
+    if (S.plan.safe && !(S.watch && S.watch.status !== "live")) {
+      paintSafe();
+      if (S.plan.certificate_fix) { box.insertAdjacentHTML("beforeend", certHtml(S.plan.certificate_fix)); wireCert(box); }
+      if (S.msg) box.insertAdjacentHTML("beforeend", '<p class="i-status" data-tone="' + esc(S.tone || "") + '">' + esc(S.msg) + "</p>");
+      return;
+    }
+    var p = S.plan, det = p.detected || {}, rc = p.recipe || {}, depth = I().depth(), fc = p.fix_card;
     var who = det.stack === "unknown"
       ? "Morrow could not tell what terminates TLS for " + esc(p.domain) + ", so it will not guess a setting."
       : esc(p.domain) + " is served by <b>" + esc(det.name) + '</b> <span class="ms-conf" data-c="' + esc(det.confidence) + '">' + esc(det.confidence) + " confidence</span>";
@@ -104,7 +152,7 @@
     var w = S.watch, watching = w && w.status !== "live";
     var act = w && w.status === "live"
       ? '<div class="ms-row"><a class="i-btn solid" href="/r/' + I().enc(p.domain) + '/proof">Your signed proof</a><span class="i-fine">Quantum-safe since today. Share it; anyone can check its signatures.</span></div>'
-      : '<div class="ms-row"><button type="button" class="i-btn' + (S.copied || !watching ? " solid" : "") + '" id="ms-done"' + (S.busy ? ' aria-busy="true"' : "") + ">" + (watching ? "Check again now" : "I've made the change") + "</button>" +
+      : '<div class="ms-row"><button type="button" class="i-btn' + (S.copied || !watching ? " solid" : "") + '" id="ms-done"' + (S.busy ? ' aria-busy="true"' : "") + ">" + (watching ? "Check again now" : "Re-check now") + "</button>" +
         '<span class="i-fine">' + (watching ? "Morrow checks by itself while this page is open, spaced out so your server is never hammered." : "Morrow then re-checks " + esc(p.domain) + " until the change is live.") + "</span></div>";
     var others = (S.r && S.r.fixes || []).filter(function (f) { return f.id !== "certificate-renew"; });
     var more = others.length && depth !== "plain" ? '<details class="ms-more"><summary>The full hardening change (old TLS versions and ciphers too)</summary>' + others.map(function (f) { return '<div class="fix"><p><b>' + esc(f.title) + "</b></p><pre>" + esc(f.snippet) + '</pre><p class="i-fine">Needs: ' + esc(f.requires) + "</p></div>"; }).join("") + "</details>" : "";
@@ -116,9 +164,14 @@
     var oneClick = (p.one_click || p.shield) && window.MorrowDone && !(w && w.status === "live");
     var byHand = p.one_click ? "Or make the change yourself:" : "Or change the server that answers for " + esc(p.domain) + " now:";
     box.innerHTML = light() + (oneClick ? '<div id="ms-oneclick" class="ms-oneclick"></div><p class="ms-meta ms-byhand">' + byHand + "</p>" : "") +
-      '<p class="ms-stack">' + who + "</p>" + ev + alt + recipeHtml(rc) + origin + act + pick + cert + more +
+      '<p class="ms-stack">' + who + "</p>" + ev + alt +
+      '<div class="ms-card" id="ms-card">' + cardHead(fc) + recipeHtml(rc) + cardFoot(fc) + act + "</div>" +
+      origin + certHtml(p.certificate_fix) + pick + cert + more +
       (S.msg ? '<p class="i-status" data-tone="' + esc(S.tone || "") + '">' + esc(S.msg) + "</p>" : "");
     if (oneClick) window.MorrowDone.mount(box.querySelector("#ms-oneclick"), { domain: p.domain, plan: p });
+    wireCert(box);
+    var cv = box.querySelector("#ms-copy-verify");
+    if (cv) cv.addEventListener("click", function () { I().copy(fc.verify_command, cv); });
     var c = box.querySelector("#ms-copy");
     if (c) c.addEventListener("click", function () { I().copy(rc.snippet, c); S.copied = true; var b = box.querySelector("#ms-done"); if (b) b.classList.add("solid"); });
     var done = box.querySelector("#ms-done");
@@ -169,6 +222,11 @@
       .then(function (out) {
         if (S.d !== d) return;
         S.busy = false; S.watch = out.watch;
+        var chain = out.result && out.result.certificate_chain;
+        if (chain) {
+          S.certMsg = chain.affected === false ? "Chain re-read: " + chain.headline : chain.affected ? "Chain re-read: still affected. " + chain.headline : "Chain re-read: " + chain.headline;
+          if (chain.affected === false && S.plan && S.plan.certificate_fix) { S.plan.certificate_fix = null; S.msg = S.certMsg; S.tone = "ok"; }
+        }
         paint();
         if (out.watch.status === "live") {
           I().flash(S.box.querySelector("#ms-light"));
