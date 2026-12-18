@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from services import decrypt_window as _decrypt_window
+from services import pq_levels as _pq_levels
 
 # -------------------------
 # Helpers
@@ -1010,6 +1011,19 @@ def derive_quantum_readiness(facts: Dict[str, Any], findings: List[Dict[str, Any
     ) in ("pq_hybrid", "pq_pure")
     if pq_key_exchange:
         hndl = "low"
+    # The ML-KEM level is reported, not scored: ML-KEM-768 (NIST category 3) is the right level for the
+    # general internet, ML-KEM-1024 (category 5) is what CNSA 2.0 asks of US national security
+    # systems. Pure ML-KEM is flagged because a hybrid keeps the session safe while either half holds.
+    kx_group = _get_str(facts.get("key_exchange"))
+    kx_level = _pq_levels.describe_key_exchange(kx_group) if pq_key_exchange else None
+    if kx_level:
+        pure = _get_str(facts.get("key_exchange_family")) == "pq_pure"
+        controls.append({"control": "Post-quantum key exchange", "status": "pure_pq" if pure else "hybrid",
+                         "why": f"{kx_group} ({kx_level['label']}). " + kx_level["explanation"]
+                         + (" It runs with no classical half; prefer a hybrid such as X25519MLKEM768." if pure else "")})
+        if pure:
+            migration_actions.append("Prefer a hybrid group (X25519MLKEM768) over pure ML-KEM so a future flaw in ML-KEM "
+                                     "leaves the classical half protecting the session.")
 
     if not scanned:
         # Nothing was observed. A crypto-agility score of 70 and "needs_crypto_agility_work" were
@@ -1062,6 +1076,9 @@ def derive_quantum_readiness(facts: Dict[str, Any], findings: List[Dict[str, Any
 
     return {
         "harvest_now_decrypt_later_risk": hndl,
+        # {kem, nist_category, cnsa_2_0, hybrid, label, explanation, source} for an observed
+        # post-quantum group, else None (services/pq_levels.py).
+        "key_exchange_security_level": kx_level,
         # When a recording of this endpoint's traffic could be read back: one answer, shared with the
         # public grade (services/decrypt_window.py).
         "decrypt_window": _decrypt_window.for_scan_result(facts),

@@ -69,14 +69,17 @@ _FRAMEWORKS: Dict[str, Dict[str, Any]] = {
         "jurisdiction": "US National Security Systems",
         "status": "finalized",
         "effective_date": "2022-09-01",
-        "soft_deadline": "2025-01-01",
-        "hard_deadline": "2033-01-01",
+        # NSA CNSA 2.0 FAQ v2.1 (December 2024) and CNSSP 15: new NSS acquisitions compliant from
+        # 2027-01-01; CNSA 2.0 algorithms mandated by 2031-12-31. See services/compliance_report.py.
+        "soft_deadline": "2027-01-01",
+        "hard_deadline": "2031-12-31",
         "mandatory_for": ["NSS system owners", "Defense contractors (DFARS)", "IC community"],
         "key_requirements": [
-            "CNSA 2.0 algorithms only for all new systems by 2025",
-            "Firmware/software: prioritize CNSA 2.0 by 2025",
-            "Networking equipment: transition complete by 2026",
-            "National Security Systems: full transition by 2033",
+            "ML-KEM-1024 for key establishment and ML-DSA-87 for signatures (smaller ML-KEM / ML-DSA sets are not approved for NSS)",
+            "New NSS acquisitions CNSA 2.0 compliant from 1 January 2027 unless otherwise noted",
+            "Software/firmware signing and networking equipment: CNSA 2.0 exclusively by 2030",
+            "Web browsers, servers, cloud services and operating systems: CNSA 2.0 exclusively by 2033",
+            "Equipment that cannot support CNSA 2.0 phased out by 31 December 2030; algorithms mandated by 31 December 2031",
         ],
         "filing_url": "https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF",
         "penalty_usd": 0,

@@ -106,9 +106,46 @@ def test_hybrid_pq_with_tls13_and_no_legacy_is_an_a():
     result = _grade.grade_from_facts(facts())
     assert result["grade"] == "A"
     assert result["key_exchange"] == {"group": "X25519MLKEM768", "post_quantum": True, "hybrid": True,
-                                      "offered_pq_groups_accepted": ["X25519MLKEM768"], "observed": True}
+                                      "offered_pq_groups_accepted": ["X25519MLKEM768"], "observed": True,
+                                      "security_level": result["key_exchange"]["security_level"]}
     assert result["fixes"] == []
     assert result["summary"] == "example.com protects new connections against future quantum decryption."
+
+
+def test_ml_kem_768_is_shown_as_category_3_and_never_lowers_the_grade():
+    result = _grade.grade_from_facts(facts())
+    level = result["key_exchange"]["security_level"]
+    assert result["grade"] == "A"
+    assert level["kem"] == "ML-KEM-768" and level["nist_category"] == 3 and level["cnsa_2_0"] is False
+    assert level["hybrid"] is True and level["label"] == "NIST category 3"
+    assert any("right level for the general internet" in r for r in result["reasons"])
+    assert "category 3" in result["summaries"]["cryptographer"]
+
+
+def test_ml_kem_1024_hybrid_is_named_cnsa_level_and_still_an_a():
+    result = _grade.grade_from_facts(facts(kx_group="SecP384r1MLKEM1024", pq_groups_accepted=["SecP384r1MLKEM1024"]))
+    level = result["key_exchange"]["security_level"]
+    assert result["grade"] == "A"
+    assert level["kem"] == "ML-KEM-1024" and level["nist_category"] == 5 and level["cnsa_2_0"] is True
+    assert level["label"] == "CNSA 2.0 level"
+    assert any("CNSA 2.0" in r for r in result["reasons"])
+
+
+def test_hybrid_is_graded_above_pure_post_quantum_and_the_reason_is_visible():
+    hybrid = _grade.grade_from_facts(facts())
+    pure = _grade.grade_from_facts(facts(kx_group="MLKEM1024", kx_family="pq_pure", pq_groups_accepted=["MLKEM1024"]))
+    assert hybrid["grade"] == "A" and pure["grade"] == "B"
+    assert pure["key_exchange"]["hybrid"] is False and pure["key_exchange"]["post_quantum"] is True
+    assert pure["key_exchange"]["security_level"]["cnsa_2_0"] is True      # level shown, not the cause
+    assert any("no classical half" in r and "X25519MLKEM768" in r for r in pure["reasons"])
+    assert "graded above pure post-quantum" in pure["summaries"]["cryptographer"]
+    assert "pq" in pure["settings_to_fix"]
+    assert any("X25519MLKEM768" in f["snippet"] for f in pure["fixes"])
+    assert pure["exposure"] == hybrid["exposure"]                           # recorded traffic still protected
+
+
+def test_classical_key_exchange_has_no_security_level():
+    assert _grade.grade_from_facts(facts(**CLASSICAL))["key_exchange"]["security_level"] is None
 
 
 def test_a_classical_certificate_signature_is_not_penalised_and_the_cryptographer_is_told_why():
