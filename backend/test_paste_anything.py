@@ -115,6 +115,19 @@ def test_a_chain_der_and_one_line_base64_are_read(keys):
     assert reversed_chain["details"]["chain_in_order"] is False
 
 
+def test_a_certificate_whose_name_does_not_parse_is_still_read():
+    # A BIT STRING name attribute outside x500UniqueIdentifier loads but raises TypeError when the
+    # name is first read (found by the nightly x509 fuzz job). The paste reads it with an empty name.
+    from pathlib import Path
+
+    der = (Path(__file__).parent / "fuzz" / "corpus" / "x509" / "regressions" / "bitstring-name-attribute.der").read_bytes()
+    r = run(der, "odd.der")
+    assert r["kind"] == "certificate"
+    item = r["details"]["items"][0]
+    assert item["subject"] == "" and item["issuer"] == "" and item["self_signed"] is False
+    assert item["key"] == "EC P-384"
+
+
 def test_a_csr_and_a_public_key_are_read(keys):
     csr = (x509.CertificateSigningRequestBuilder()
            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")]))
