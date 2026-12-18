@@ -189,7 +189,7 @@ HAProxy notes that stock builds may lack the hybrid groups, which is why `requir
 ## What one check contacts
 
 All traffic goes to one hostname, on one address resolved once and pinned, on port 443. A check
-makes about 11 short connections, at most 6 in parallel:
+makes about 12 short connections, at most 6 in parallel:
 
 1. A verified handshake. If it fails, a verified legacy handshake, or an unverified one to read the
    certificate.
@@ -201,6 +201,11 @@ makes about 11 short connections, at most 6 in parallel:
 6. One `HEAD /` that reads at most 8 KB of headers and follows nothing. It sends
    `User-Agent: MorrowPQCheck/1.0 (+https://morrow.soqlab.com/about-scanner)` and an `X-Morrow-Check`
    header naming the host's own result page (see "The scanner says who it is" below).
+7. One handshake that reads the certificate chain the server sends (at most 10 certificates; no
+   AIA fetch). The chain is judged against the March 2027 P-256 CA deadline (services/ca_p256.py):
+   Chrome 164+, Edge and Apple block a chain with any ECDSA P-256 CA from 15 March 2027, and
+   Windows drops P-256 roots on 23 February 2027. The result's `ca_p256` block carries the
+   headline, the dates, the fix, the chain read and the primary sources; it never changes the grade.
 
 A typical check takes 3-4 seconds. The connection timeout defaults to 5 s, and the whole check is
 cut off after 25 s.

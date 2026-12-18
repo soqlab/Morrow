@@ -39,11 +39,12 @@ from services import site_chrome as _chrome
 #: that arrive, a "Copied" answer and what changed since your last visit. Without it nothing is lost.
 _STYLES = (
     "/ui/registry.css?v=20261118-feel",
+    "/ui/chain-deadline.css?v=20261218",
 )
 
 #: Bumped whenever the page's markup changes, and part of the record's ETag (routers/public_check.py):
 #: a browser holding the old page must not be answered 304 and keep it.
-PAGE_VERSION = "2026-11-19-preflight"
+PAGE_VERSION = "2026-12-18-p256"
 
 #: "Your connection, right now", after the footer so its arrival moves nothing on the page.
 _CONN_SCRIPT = "/ui/conn-line.js?v=20261116"
@@ -340,8 +341,63 @@ def _json_ld(domain: str, canonical: str, entry: Dict[str, Any]) -> Dict[str, An
     }
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _day(value: Any) -> str:
+    text = str(value or "")
+    try:
+        return f"{int(text[8:10])} {_MONTHS[int(text[5:7]) - 1]} {text[:4]}"
+    except (ValueError, IndexError):
+        return text[:10]
+
+
+def chain_banner(domain: str, chain: Optional[Dict[str, Any]]) -> str:
+    """The March 2027 certificate deadline (services/ca_p256.py), in chain-deadline.css's markup.
+
+    ``chain`` is ``{"view": public_grade.chain_deadline(...), "scanned_at": ...}`` from the newest
+    stored quick grade, judged as of today; None when no grade has read the chain yet. No script,
+    no style attribute: the strict CSP on /r holds.
+    """
+    d = esc(domain)
+    if not chain or not (chain.get("view") or {}).get("headline"):
+        return ('  <section class="cd" id="march-2027" data-state="unknown" aria-labelledby="cd-h">'
+                '<p class="cd-k">Certificate chain &middot; the March 2027 deadline</p>'
+                '<p class="cd-h" id="cd-h">Chrome, Edge and Apple block certificate chains with an ECDSA P-256 '
+                "certificate authority on 15 March 2027. This domain's chain has not been checked yet.</p>"
+                f'<p class="cd-t"><a href="/{d}#march-2027">Check it now</a>: one more handshake reads the chain '
+                "it serves.</p></section>")
+    v = chain["view"]
+    broken = ' data-broken="1"' if v.get("broken") else ""
+    dates = "".join(
+        f'<li><span class="cd-date">{esc(_day(x.get("date")))}</span><span>{esc(x.get("text"))} '
+        f'<a href="{esc(x.get("source_url"))}" rel="noopener">source</a></span></li>'
+        for x in v.get("deadlines") or [])
+    cas = "".join(
+        f'<li data-p256="{"1" if c.get("p256") else "0"}">{esc(c.get("role"))}: {esc(c.get("subject"))} '
+        f"&middot; {esc(c.get('key'))}</li>"
+        for c in ((v.get("chain") or {}).get("cas") or []))
+    sources = ", ".join(f'<a href="{esc(s.get("url"))}" rel="noopener">{esc(s.get("who"))}</a>'
+                        for s in v.get("sources") or [])
+    return "".join([
+        f'  <section class="cd" id="march-2027" data-state="{esc(v.get("state"))}" '
+        f'data-sev="{esc(v.get("severity"))}"{broken} aria-labelledby="cd-h">',
+        '<p class="cd-k">Certificate chain &middot; the March 2027 deadline</p>',
+        f'<p class="cd-h" id="cd-h">{esc(v.get("headline"))}</p>',
+        f'<ul class="cd-dates">{dates}</ul>' if dates else "",
+        f'<p class="cd-t">{esc(v.get("detail"))}</p>' if v.get("detail") else "",
+        f'<p class="cd-t"><b>What to do:</b> {esc(v.get("fix"))}</p>' if v.get("fix") else "",
+        f'<details><summary>The chain Morrow read</summary><ul class="cd-chain">{cas}</ul></details>' if cas else "",
+        f'<p class="cd-fine">{esc(v.get("leaf_note"))} Read by the live grade on {esc(_day(chain.get("scanned_at")))}; '
+        f'<a href="/{d}#march-2027">re-check</a>. Sources, checked {esc(_day(v.get("checked")))}: {sources}. '
+        f'<a href="{esc(v.get("board_url") or "/threat")}">Every dated change on the threat board</a>.</p>',
+        "</section>",
+    ])
+
+
 def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: str,
-                  *, observation: Optional[Dict[str, Any]] = None) -> str:
+                  *, observation: Optional[Dict[str, Any]] = None,
+                  chain: Optional[Dict[str, Any]] = None) -> str:
     """The record page. ``observation`` renders one historical observation instead of the latest."""
     shown = observation or entry
     domain = str(entry.get("domain") or "")
@@ -409,6 +465,7 @@ def render_record(entry: Dict[str, Any], history: List[Dict[str, Any]], origin: 
         parts.append(_SINCE)
     parts.append("  </section>")
     if not is_historical:
+        parts.append(chain_banner(domain, chain))
         parts.append(_watch_strip(domain))
     if not pq and not is_historical:
         parts[0] = _with_done(parts[0])
@@ -614,7 +671,8 @@ def _graded_lines(domain: str, graded: Optional[Dict[str, Any]]) -> List[str]:
     return lines
 
 
-def render_missing(domain: str, origin: str, graded: Optional[Dict[str, Any]] = None) -> str:
+def render_missing(domain: str, origin: str, graded: Optional[Dict[str, Any]] = None,
+                   chain: Optional[Dict[str, Any]] = None) -> str:
     """For a domain with no record. Returned with 404 and noindex, never as a blank record.
 
     graded is the latest quick-grade row for the domain, if there is one.
@@ -644,6 +702,7 @@ def render_missing(domain: str, origin: str, graded: Optional[Dict[str, Any]] = 
         "researching in good faith.</p>",
         *([_SINCE] if graded else []),
         "  </section>",
+        *([chain_banner(domain, chain)] if graded else []),
         *([_watch_strip(domain)] if graded else []),
         *([_done_mount(domain)] if done else []),
         *([_preflight_section(domain, base)] if graded else []),

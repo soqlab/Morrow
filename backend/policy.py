@@ -756,6 +756,15 @@ def evaluate_tls_findings(facts: Dict[str, Any]) -> List[Dict[str, Any]]:
             # best-effort rules
             continue
 
+    # The March 2027 P-256 CA deadline (services/ca_p256.py): only when the scan read the chain.
+    if isinstance(facts.get("ca_p256"), dict) and facts["ca_p256"].get("checked"):
+        try:
+            from services import ca_p256 as _ca_p256
+
+            findings.extend(_ca_p256.findings(facts["ca_p256"]))
+        except Exception:
+            pass
+
     existing_rule_ids = {str(f.get("rule_id") or "") for f in findings}
     for finding in policy_violations_to_findings(facts):
         if str(finding.get("rule_id") or "") not in existing_rule_ids:

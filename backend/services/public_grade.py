@@ -37,7 +37,9 @@ One hostname, one pinned address, port 443, about a dozen short connections, no 
   * the existing hand-built ClientHello probe (scanner._probe_key_exchange_group) offering the
     post-quantum groups first, then one per standardised hybrid group to list which are accepted;
   * one TLS 1.2 handshake offering only RSA key transport, and one offering only weak suites;
-  * one ``HEAD /`` over TLS for the ``Server`` header, reading at most 8 KB and following nothing.
+  * one ``HEAD /`` over TLS for the ``Server`` header, reading at most 8 KB and following nothing;
+  * one handshake that reads the certificate chain the server sends (at most 10 certificates), for
+    the March 2027 P-256 CA deadline (services/ca_p256.py). It never changes the grade.
 
 Safety
 ------
@@ -425,6 +427,24 @@ def _handshake(address: str, host: str, ctx: ssl.SSLContext, timeout: float,
             return out
 
 
+def _served_chain(address: str, host: str, timeout: float) -> Dict[str, Any]:
+    """The served chain judged against the March 2027 P-256 CA deadline, on the pinned address."""
+    from services import ca_p256
+
+    return ca_p256.check(address, host, PORT, timeout)
+
+
+def chain_deadline(info: Optional[Dict[str, Any]], platform: str = "",
+                   now: Optional[datetime] = None) -> Dict[str, Any]:
+    """The public form of the P-256 CA check: banner words, deadlines, the fix and the chain facts."""
+    from services import ca_p256
+
+    view = ca_p256.view(info, now, platform)
+    view["sources"] = [{"who": s["who"], "url": s["url"]} for s in ca_p256.SOURCES]
+    view["chain"] = dict(info or {})
+    return view
+
+
 def _cert_facts(der: Optional[bytes]) -> Dict[str, Any]:
     if not der:
         return {}
@@ -541,6 +561,7 @@ def empty_facts(domain: str, address: str = "") -> Dict[str, Any]:
         "pq_groups_accepted": [], "rsa_kx_accepted": None, "rsa_kx_cipher": "",
         "weak_ciphers_accepted": [], "weak_cipher_probe": "not_run",
         "server_header": None, "platform": "unknown", "edge_headers": {}, "connections": 0, "notes": [],
+        "ca_p256": {},
     }
 
 
@@ -648,6 +669,11 @@ def probe(host: str, address: str, timeout: Optional[float] = None,
         except (ssl.SSLError, OSError, _Unreachable):
             return {"kind": kind, "status": "tested", "cipher": "", "connections": 1}
 
+    def chain_probe() -> Dict[str, Any]:
+        if out_of_time("reading the certificate chain"):
+            return {"connections": 0}
+        return {"ca_p256": _served_chain(address, host, step_timeout()), "connections": 1}
+
     def head_probe() -> Dict[str, Any]:
         if out_of_time("the Server header request"):
             return {"connections": 0}
@@ -667,6 +693,7 @@ def probe(host: str, address: str, timeout: Optional[float] = None,
     jobs.append((cipher_probe, ("rsa", _RSA_KX_CIPHERS)))
     jobs.append((cipher_probe, ("weak", _WEAK_CIPHERS)))
     jobs.append((head_probe, ()))
+    jobs.append((chain_probe, ()))
     with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
         results = [f.result() for f in [pool.submit(fn, *args) for fn, args in jobs]]
 
@@ -698,6 +725,8 @@ def probe(host: str, address: str, timeout: Optional[float] = None,
                 facts["notes"].append("this server's TLS library cannot offer the weak suites, so they were not tested")
             elif part.get("cipher"):
                 facts["weak_ciphers_accepted"] = [part["cipher"]]
+        elif "ca_p256" in part:
+            facts["ca_p256"] = part["ca_p256"]
         elif "headers" in part:
             facts["server_header"] = _clean_header(part["headers"].get("server"))
             facts["platform"] = detect_platform(facts["server_header"], part["headers"])
@@ -1084,6 +1113,8 @@ def build_result(facts: Dict[str, Any], scanned_at: str, cached: bool = False) -
     out["edge_headers"] = dict(facts.get("edge_headers") or {})
     out["connections"] = int(facts.get("connections") or 0)
     out["notes"] = list(facts.get("notes") or [])
+    if facts.get("ca_p256"):
+        out["ca_p256"] = chain_deadline(facts.get("ca_p256"), str(facts.get("platform") or ""))
     return out
 
 
@@ -1118,6 +1149,11 @@ def render_text(result: Dict[str, Any]) -> str:
     else:
         lines.append(f"Recorded traffic at risk: {yn(exp.get('recorded_traffic_at_risk'))}")
     lines.append(f"Server           {result.get('server_software') or 'not disclosed'}")
+    deadline = result.get("ca_p256") or {}
+    if deadline.get("headline"):
+        lines.append(f"P-256 CA check   {deadline.get('headline')}")
+        for item in deadline.get("deadlines") or []:
+            lines.append(f"  {item.get('text')}")
     fixes = result.get("fixes") or []
     if fixes:
         first = fixes[0]

@@ -108,7 +108,8 @@ def test_the_pack_holds_only_measured_data_and_links():
     for c in doc["grade_checks"]:
         assert set(c) == {"check_id", "checked_at", "grade", "rubric_version", "key_exchange_group",
                           "post_quantum_key_exchange", "tls_versions_accepted", "tls_versions_refused",
-                          "tls_versions_untested", "certificate_verified", "history_url"}
+                          "tls_versions_untested", "certificate_verified", "p256_ca_chain", "history_url"}
+        assert c["p256_ca_chain"] is None, "a check made before chains were read says nothing about one"
         assert re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", c["checked_at"])
         assert c["grade"] == "C" and c["key_exchange_group"] == "x25519" and c["rubric_version"] == _grade.RUBRIC_VERSION
         assert c["tls_versions_accepted"] == ["1.2", "1.3"] and c["tls_versions_refused"] == ["1.0", "1.1"]

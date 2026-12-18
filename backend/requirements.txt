@@ -51,6 +51,10 @@ python3-saml==1.16.0
 # brings cbor2 and pyOpenSSL (which caps cryptography below 51: raise them together).
 webauthn==3.0.1
 
+# Reading the certificate chain a server sends (services/ca_p256.py, the March 2027 P-256 CA deadline):
+# Python's ssl module exposes it only from 3.13. Already pinned through webauthn; named here so it stays.
+pyOpenSSL==26.4.0
+
 # Azure Key Vault secret backend
 azure-keyvault-secrets==4.11.0
 azure-identity==1.25.3

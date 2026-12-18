@@ -118,7 +118,8 @@ _ISO_27001_CONTROLS = [
         "id": "A.8.24",
         "name": "Use of Cryptography",
         "description": "Rules for the effective use of cryptography, including cryptographic key management, shall be defined and implemented.",
-        "rule_ids": {"MORROW_RSA_ENDPOINT", "MORROW_EC_ENDPOINT", "WEAK_CIPHER", "SSH_QUANTUM_VULNERABLE_HOST_KEY"},
+        "rule_ids": {"MORROW_RSA_ENDPOINT", "MORROW_EC_ENDPOINT", "WEAK_CIPHER", "SSH_QUANTUM_VULNERABLE_HOST_KEY",
+                     "CA_P256_CHAIN_BLOCKED", "CA_P256_ROOT_WINDOWS"},
         "fail_severity": {"critical", "high"},
     },
     {
@@ -163,7 +164,8 @@ _PCI_DSS_4_CONTROLS = [
         "id": "PCI-R4.2.1.1",
         "name": "Trusted Certificates for Inbound Connections",
         "description": "Certificates must be valid and from trusted authorities.",
-        "rule_ids": {"CERT_SELF_SIGNED", "CERT_HOSTNAME_MISMATCH", "CERT_EXPIRY_SOON"},
+        "rule_ids": {"CERT_SELF_SIGNED", "CERT_HOSTNAME_MISMATCH", "CERT_EXPIRY_SOON",
+                     "CA_P256_CHAIN_BLOCKED", "CA_P256_ROOT_WINDOWS"},
         "fail_severity": {"critical", "high", "medium"},
     },
     {

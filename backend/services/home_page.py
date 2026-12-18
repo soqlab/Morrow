@@ -42,6 +42,9 @@ HERO = (
     'spellcheck="false" inputmode="url" placeholder="yourcompany.com" aria-describedby="home-hint"></textarea>'
     '<button type="submit" class="hs-btn" id="hs-go">Check it</button></div>'
     '<p class="hs-sub" id="home-hint" aria-live="polite">Free. No account. Takes seconds. Then the fix.</p>'
+    # The nearest hard date (services/ca_p256.py): the check below answers it for the domain typed.
+    '<p class="hs-sub hs-deadline">On 15 March 2027 Chrome, Edge and Apple stop trusting sites whose certificate '
+    'chain has a P-256 certificate authority. The check tells you if yours does.</p>'
     '<div class="hs-quiet" id="hs-quiet"></div>'
     '<p class="hs-you i-you"><span class="i-you-size" aria-hidden="true">'
     "You're connected to Morrow with X25519MLKEM768 &mdash; classical. Try a current Chrome, Edge, Firefox or Safari."

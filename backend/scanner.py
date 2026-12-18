@@ -1382,6 +1382,19 @@ def _finalise_scan_status(facts: Dict[str, Any]) -> None:
         facts["scan_status"] = "no_certificate"
 
 
+def _ca_p256_check(host: str, port: int) -> Dict[str, Any]:
+    """The served chain judged against the March 2027 P-256 CA deadline (services/ca_p256.py).
+
+    One more handshake to the host already in scope, read with pyOpenSSL because Python's ssl
+    module only exposes the served chain from 3.13. Best effort: a failure is recorded, never raised.
+    """
+    try:
+        from services import ca_p256
+    except Exception as exc:
+        return {"checked": False, "reason": f"chain check unavailable: {type(exc).__name__}"}
+    return ca_p256.check(host, host, port, DEFAULT_TIMEOUT)
+
+
 def _scope_refusal(host: str) -> str:
     """Why the current organization may not scan host, or "" (services/domain_verification)."""
     try:
@@ -1666,6 +1679,7 @@ def scan_host(host: str, port: int = 443) -> Dict[str, Any]:
                 facts.update(_probe_key_exchange_group(host, port))
             except Exception as exc:
                 facts["key_exchange_unobservable_reason"] = f"probe failed: {exc}"
+            facts["ca_p256"] = _ca_p256_check(host, port)
         else:
             facts["key_exchange_unobservable_reason"] = "no TLS handshake completed on this endpoint"
 

@@ -39,6 +39,7 @@ global check budgets, which only an actual check spends.
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -161,7 +162,21 @@ def create_public_check_router(deps: Any) -> APIRouter:
             status_code=403,
             headers={"Cache-Control": "no-store", **_NOINDEX_HEADER})
 
-    def _record_etag(entry: Dict[str, Any]) -> str:
+    def _latest_chain(host: str) -> Optional[Dict[str, Any]]:
+        """The newest stored quick grade's chain check, judged as of today (services/ca_p256.py)."""
+        try:
+            from services import public_grade as _grade
+
+            row = _grade.latest(host)
+        except Exception:
+            return None
+        info = ((row or {}).get("ca_p256") or {}).get("chain")
+        if not info:
+            return None
+        return {"view": _grade.chain_deadline(info, str(row.get("platform") or "")),
+                "scanned_at": row.get("scanned_at")}
+
+    def _record_etag(entry: Dict[str, Any], chain: Optional[Dict[str, Any]] = None) -> str:
         """An ETag over everything the page shows, not only the cryptography.
 
         content_hash alone is wrong here: re-checking an unchanged endpoint moves "last confirmed"
@@ -174,6 +189,8 @@ def create_public_check_router(deps: Any) -> APIRouter:
                          ("content_hash", "last_observed_at", "observations", "observation_id"))
         # The page's own version too: after a redesign, a browser holding the old markup gets the new.
         basis += "|" + _registry.PAGE_VERSION
+        # The certificate-deadline banner: a new grade, and each new day (its "in N days"), is new content.
+        basis += "|" + str((chain or {}).get("scanned_at") or "") + "|" + datetime.now(timezone.utc).strftime("%Y-%m-%d")
         return f'"{hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]}"'
 
     def _canonical_redirect(host: str, domain: str, suffix: str = "") -> Optional[RedirectResponse]:
@@ -216,16 +233,18 @@ def create_public_check_router(deps: Any) -> APIRouter:
         if entry is None:
             # 404, and noindex inside the page: /r/{anything} is unbounded crawl space, and a
             # crawler offered 200s for arbitrary strings will mine the namespace indefinitely.
-            return HTMLResponse(_registry.render_missing(host, _origin(request), _latest_grade(host)),
+            return HTMLResponse(_registry.render_missing(host, _origin(request), _latest_grade(host),
+                                                         _latest_chain(host)),
                                 status_code=404,
                                 headers={"Cache-Control": "public, max-age=60",
                                          **_NOINDEX_HEADER})
 
-        etag = _record_etag(entry)
+        chain = _latest_chain(host)
+        etag = _record_etag(entry, chain)
         if (request.headers.get("if-none-match") or "").strip() == etag:
             return Response(status_code=304, headers={"ETag": etag,
                                                       "Cache-Control": _RECORD_CACHE_CONTROL})
-        html = _registry.render_record(entry, _check.registry_history(host), _origin(request))
+        html = _registry.render_record(entry, _check.registry_history(host), _origin(request), chain=chain)
         return HTMLResponse(html, headers={"ETag": etag, "Cache-Control": _RECORD_CACHE_CONTROL})
 
     @router.get("/r/{domain}/at/{observation_id}", include_in_schema=False)

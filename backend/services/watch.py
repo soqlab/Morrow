@@ -1000,7 +1000,7 @@ def about_scanner(example_host: str = "example.com") -> Dict[str, Any]:
         "what": [
             {"part": "The grade", "sends": "A handful of TLS handshakes to port 443 (which key exchange the server picks when "
                                            "post-quantum groups are offered, which TLS versions it accepts, whether its "
-                                           "certificate verifies) and one HEAD / request, to read the Server header."},
+                                           "certificate verifies, which certificate chain it sends) and one HEAD / request, to read the Server header."},
             {"part": "Outside services", "sends": "One GET / of the homepage (at most 512 KB, at most "
                                                   f"{third_party.MAX_REDIRECTS} redirects), DNS lookups (CNAME, MX and a "
                                                   "fixed list of common sign-in and payment names), then one TLS "

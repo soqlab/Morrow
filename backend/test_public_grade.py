@@ -383,10 +383,16 @@ def test_the_probes_after_the_first_handshake_are_pinned_too(monkeypatch):
         targets.append((address, host))
         return {"server": "nginx"}
 
+    def fake_chain(address, host, timeout):
+        targets.append((address, host))
+        return {"checked": False, "reason": "test"}
+
     monkeypatch.setattr(_grade, "_handshake", fake_handshake)
     monkeypatch.setattr(_grade, "_http_head", fake_head)
+    monkeypatch.setattr(_grade, "_served_chain", fake_chain)
     monkeypatch.setattr(scanner, "_probe_key_exchange_group", fake_kx)
     result = _grade.probe("example.com", "93.184.216.34", timeout=1, deadline=10)
+    assert result["ca_p256"] == {"checked": False, "reason": "test"}
     assert result["tls"] is True
     assert {t for t in targets} == {("93.184.216.34", "example.com")}
     assert probes and all(p[2] == "93.184.216.34" and p[1] == 443 for p in probes)

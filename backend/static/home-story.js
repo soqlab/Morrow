@@ -131,6 +131,7 @@
       '<p class="hs-ans-dom">' + esc(d) + "</p>" +
       '<p class="hs-verdict" data-tone="' + (safe ? "safe" : "warn") + '"><span class="sr-only">' + esc(d) + ": grade " + esc(g) + ". </span>" + (safe ? "Quantum-safe." : "Not quantum-safe yet") + "</p>" +
       (risk ? '<p class="hs-risk">' + esc(risk) + "</p>" : "") +
+      (window.MorrowChain ? window.MorrowChain.html(r, { compact: true, domain: d }) : "") +
       '<div class="hs-act" id="home-make-safe">' + act + "</div>" +
       '<p class="hs-more">' + more + "</p>");
     var disc = $(".hs-disc", box);

@@ -230,6 +230,46 @@ def target_date(by: Any, deadline: Dict[str, Any], now: Optional[datetime] = Non
 # ── What Morrow measured ─────────────────────────────────────────────────────
 
 
+def chain_fact(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The certificate chain a check read, against the March 2027 P-256 CA rules (services/ca_p256.py).
+
+    Measured facts plus the published dates they meet; None for a check made before chains were read.
+    """
+    chain = ((result or {}).get("ca_p256") or {}).get("chain") or {}
+    if not chain.get("checked"):
+        return None
+    from services import ca_p256
+
+    root = chain.get("root") or {}
+    return {
+        "state": str(chain.get("state") or ""),
+        "p256_cas": list(chain.get("p256_cas") or []),
+        "root": root.get("subject"),
+        "root_key": root.get("key"),
+        "site_key": chain.get("leaf_key"),
+        "chrome_edge_apple_block_on": ca_p256.CHROME_DATE.isoformat() if chain.get("chrome_blocks") else None,
+        "windows_distrusts_root_on": ca_p256.WINDOWS_DATE.isoformat() if chain.get("windows_root_p256") else None,
+        "rules_checked": ca_p256.CHECKED,
+    }
+
+
+def _chain_html(fact: Optional[Dict[str, Any]]) -> str:
+    """One paragraph on the newest check's certificate chain and the March 2027 deadline."""
+    if not fact:
+        return ""
+    if fact.get("chrome_edge_apple_block_on"):
+        text = ("Its certificate chain includes an ECDSA P-256 certificate authority ("
+                + ", ".join(fact.get("p256_cas") or []) + "): Chrome, Edge and Apple block it from 15 March 2027")
+        if fact.get("windows_distrusts_root_on"):
+            text += ", and Windows stops trusting its root on 23 February 2027"
+        text += ". The fix is a certificate from P-384 or RSA certificate authorities; the site's own key can stay."
+    elif fact.get("state") == "not_affected":
+        text = "Its certificate chain has no ECDSA P-256 certificate authority: not affected by the March 2027 browser rule."
+    else:
+        return ""
+    return f'<p class="fine"><b>Certificate chain, March 2027:</b> {_e(text)}</p>'
+
+
 def grade_checks(domain: str, limit: int = MAX_CHECKS) -> List[Dict[str, Any]]:
     """The stored public grade checks of domain, newest first, as evidence rows (measured only)."""
     from services import public_grade
@@ -260,6 +300,7 @@ def grade_checks(domain: str, limit: int = MAX_CHECKS) -> List[Dict[str, Any]]:
             "tls_versions_refused": sorted(str(v) for v, on in versions.items() if on is False),
             "tls_versions_untested": sorted(str(v) for v in untested),
             "certificate_verified": bool(cert.get("verified")) if "verified" in cert else None,
+            "p256_ca_chain": chain_fact(result),
             "_result": result,
         })
     return out
@@ -588,6 +629,7 @@ def render_html(pack: Dict[str, Any]) -> str:
 <p class="fine">Public grade checks of {_e(doc['domain'])}, newest first. Times are UTC.</p>
 <div class="wrap"><table><thead><tr><th scope="col">Checked</th><th scope="col">Check id</th><th scope="col">Grade</th><th scope="col">Key exchange chosen</th><th scope="col">TLS accepted</th><th scope="col">Certificate verified</th></tr></thead><tbody>{rows}</tbody></table></div>
 <p class="fine">All checks: {_link(doc['grade_checks'][0]['history_url'])}</p>
+{_chain_html(doc['grade_checks'][0].get('p256_ca_chain'))}
 {('<h2>Registry observations</h2><p class="fine">Dated, citable observations from the public record, newest first.</p><div class="wrap"><table><thead><tr><th scope="col">Observed</th><th scope="col">Permalink</th><th scope="col">Key exchange</th><th scope="col">TLS negotiated</th><th scope="col">Certificate verified</th></tr></thead><tbody>' + obs + '</tbody></table></div>') if obs else '<h2>Registry observations</h2><p class="fine">The public record has no dated observation of this domain yet; the grade checks above are the evidence.</p>'}
 
 <h2>The deadline</h2>

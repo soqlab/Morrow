@@ -1213,7 +1213,9 @@
       var pre = window.MorrowPreflight;
       var preflight = pre ? panel("", "Before you switch: pre-flight", '<div id="pf-box">' + pre.html(d) + "</div>", { ch: "tools", id: "preflight" }) : "";
       var outside = panel("", "Who else is exposing you", '<div id="tp-body"></div>', { ch: "atlas", id: "tp" });
-      $("#d-body").innerHTML = riskHtml() + gradeBlock + '<div id="hv-wrap"></div>' + what + preflight + '<div id="w-wrap"></div>' + outside + evidence;
+      // The March 2027 certificate deadline (chain-deadline.js), straight under the risk: it is the nearest date.
+      var chainBlock = window.MorrowChain ? window.MorrowChain.html(r, { domain: d }) : "";
+      $("#d-body").innerHTML = riskHtml() + chainBlock + gradeBlock + '<div id="hv-wrap"></div>' + what + preflight + '<div id="w-wrap"></div>' + outside + evidence;
       if (pre) pre.mount($("#pf-box"), d);
       if (location.hash === "#preflight" && !render.scrolled) { render.scrolled = true; var pfp = $("#preflight"); if (pfp) pfp.scrollIntoView({ block: "start" }); }
       paintTp();

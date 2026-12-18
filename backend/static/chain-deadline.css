@@ -1,0 +1,28 @@
+/* The March 2027 certificate deadline (services/ca_p256.py): one banner, the same markup on the
+ * domain's live grade (chain-deadline.js), the front page's in-place answer and the record page
+ * /r/{domain} (rendered on the server, no script). Tokens come from instrument.css, both themes.
+ * Square corners and a 2px rule in the state's colour, as the rest of the instrument; no motion.
+ */
+.cd { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--line-2); border-left: 3px solid var(--cd, var(--line-2)); background: var(--bg-2); color: var(--text); max-width: 72ch; overflow-wrap: anywhere; }
+.cd[data-state="affected"] { --cd: var(--warn); }
+.cd[data-state="affected"][data-sev="critical"], .cd[data-broken="1"] { --cd: var(--bad); }
+.cd[data-state="not_affected"] { --cd: var(--ok); }
+.cd-k { margin: 0 0 6px; font: 500 11px/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.cd-h { margin: 0; font-size: 16px; line-height: 1.45; font-weight: 600; }
+.cd[data-state="affected"] .cd-h { color: var(--cd); }
+.cd-dates { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.cd-dates li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 1.5; }
+.cd-date { font: 500 12.5px/1.7 var(--mono); color: var(--cd, var(--muted)); min-width: 11ch; font-variant-numeric: tabular-nums; }
+.cd-dates li span:last-child { flex: 1 1 26ch; min-width: 0; }
+.cd p.cd-t { margin: 10px 0 0; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.cd p.cd-t b { color: var(--text); }
+.cd p.cd-fine { margin: 10px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--dim); }
+.cd a { color: inherit; text-underline-offset: 3px; }
+.cd a:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+.cd details { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); }
+.cd summary { cursor: pointer; font: 500 12.5px var(--mono); color: var(--muted); }
+.cd summary:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+.cd-chain { margin: 8px 0 0; padding: 0; list-style: none; font: 12.5px/1.7 var(--mono); }
+.cd-chain li[data-p256="1"] { color: var(--warn); }
+.cd-compact { padding: 10px 12px; margin: 14px 0 0; }
+.cd-compact .cd-h { font-size: 14.5px; }

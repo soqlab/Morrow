@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Tuple
 RULE_TO_STEP = [
     ("CERT_EXPIRED", ("Renew expired certificates", "Expired certs break security and can block post-quantum/hybrid rollout.")),
     ("CERT_EXPIRING_SOON", ("Renew soon-to-expire certificates", "Short validity windows complicate migration scheduling.")),
+    ("CA_P256_ROOT_WINDOWS", ("Replace certificates that chain to an ECDSA P-256 root", "Windows removes trust in P-256 roots on 23 February 2027; ask your CA for a P-384 or RSA chain.")),
+    ("CA_P256_CHAIN_BLOCKED", ("Replace certificates issued through an ECDSA P-256 CA", "Chrome, Edge and Apple block chains with any P-256 CA key on 15 March 2027; the site's own key can stay.")),
 
     # Verification failures (specific first; VERIFY_FAILED as fallback)
     ("VERIFY_REVOKED", ("Fix certificate verification failures", "Revoked certificates must be replaced; revocation causes outages.")),
