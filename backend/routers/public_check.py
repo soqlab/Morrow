@@ -174,6 +174,11 @@ def create_public_check_router(deps: Any) -> APIRouter:
                          ("content_hash", "last_observed_at", "observations", "observation_id"))
         # The page's own version too: after a redesign, a browser holding the old markup gets the new.
         basis += "|" + _registry.PAGE_VERSION
+        # The Web, mail and DNS panel shows the newest stored whole-domain check: a new one is a new page.
+        from services import domain_check
+
+        whole = domain_check.stored(str(entry.get("domain") or "")) or {}
+        basis += "|" + str(whole.get("checked_at") or "")
         return f'"{hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]}"'
 
     def _canonical_redirect(host: str, domain: str, suffix: str = "") -> Optional[RedirectResponse]:
@@ -481,12 +486,27 @@ def acceptable_use() -> Dict[str, Any]:
             "can be investigated.",
         ],
         "does_not": [
-            "No port scanning. One port, 443.",
+            "No port scanning. One port, 443, for the website. Port 25 only for the Web, mail and DNS "
+            "check below, and only to the domain's own mail servers.",
             "No subdomain discovery or enumeration.",
             "No vulnerability probing, no exploit attempts, no authentication attempts.",
-            "No crawling and no HTTP request to the target.",
+            "No crawling. No HTTP request to the target, except the one MTA-STS policy read described "
+            "below, and only when the domain publishes one.",
             "No private, loopback, link-local, carrier-grade NAT or reserved address, ever.",
             "No result is stored against any customer account, and no customer data is read.",
+        ],
+        # The Web, mail and DNS check (services/domain_check.py, GET /api/public/domain/{domain}).
+        "whole_domain": [
+            "Asks DNS for the domain's MX, DS, DNSKEY, CAA, MTA-STS and TLS-RPT records, and the TLSA "
+            "records of its first mail servers. These questions go through Morrow's resolver to the "
+            "domain's DNS servers; no other machine of the domain is contacted for them.",
+            "When the domain publishes an MTA-STS record, reads its policy once: one HTTPS request to "
+            "mta-sts.<domain>, at most 64 KB.",
+            "When this server can reach port 25 and the mail check is switched on, opens at most two "
+            "connections to each of the domain's first two mail servers: it reads the greeting, says "
+            "EHLO, asks for STARTTLS, reads the TLS handshake and says QUIT. It never sends mail: no "
+            "MAIL FROM, no RCPT, no message. Mail servers on private or internal addresses are refused.",
+            "Grades the website the same way as the grade above, from the stored answer when there is one.",
         ],
         "rules": [
             "Check hosts you own, or hosts whose configuration is public information you have a "

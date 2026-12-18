@@ -644,3 +644,34 @@ def test_the_cli_never_opens_the_database(tmp_path, mocked, monkeypatch):
     monkeypatch.setattr(db_feature_store, "feature_conn", lambda: pytest.fail("the CLI opened the database"))
     monkeypatch.setattr(_check, "opted_out", lambda host: pytest.fail("the CLI read the opt-out table"))
     assert _grade.grade_one("example.com")["grade"] == "A"
+
+
+# ── the advice after the December 2026 statements: TLS 1.3, and the hybrid over pure ML-KEM ──
+
+
+def test_pure_ml_kem_keeps_its_a_but_is_not_described_as_a_hybrid():
+    result = _grade.grade_from_facts(facts(kx_group="MLKEM1024", kx_family="pq_pure", pq_groups_accepted=["MLKEM1024"]))
+    assert result["grade"] == "A" and result["key_exchange"]["hybrid"] is False
+    s = result["summaries"]
+    assert "hybrid post-quantum" not in s["engineer"] and "a hybrid of ML-KEM" not in s["cryptographer"]
+    assert "ML-KEM alone" in s["engineer"] and "X25519MLKEM768" in s["engineer"]
+    assert "rests on ML-KEM alone" in s["cryptographer"] and "either ML-KEM or X25519" in s["cryptographer"]
+    hybrid = _grade.grade_from_facts(facts())["summaries"]
+    assert "(hybrid post-quantum)" in hybrid["engineer"] and "either component holds" in hybrid["cryptographer"]
+
+
+def test_a_tls_1_2_only_server_is_told_to_move_to_tls_1_3():
+    result = _grade.grade_from_facts(facts(tls_versions={"1.0": False, "1.1": False, "1.2": True, "1.3": False},
+                                           negotiated_version="TLSv1.2", negotiated_cipher="ECDHE-RSA-AES128-GCM-SHA256",
+                                           **CLASSICAL))
+    assert result["grade"] == "D"
+    assert "TLS 1.3 (TLS 1.2 has no post-quantum key exchange)" in result["summaries"]["engineer"]
+    assert "pq" in result["settings_to_fix"]
+
+
+def test_the_cnsa_protocol_control_cites_a_real_date():
+    from services import compliance_report
+
+    control = next(c for c in compliance_report._CNSA_20_CONTROLS if c["id"] == "CNSA2-PROT")
+    assert "2025" not in control["description"] and control["deadline"] == "2030"
+    assert "Executive Order 14306" in control["description"]

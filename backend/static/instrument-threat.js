@@ -14,8 +14,9 @@
 
   var CLAIM = {
     peer_reviewed: "peer-reviewed", preprint: "preprint, not yet peer-reviewed", vendor_claim: "vendor's claim",
-    roadmap: "vendor's plan", official: "official", survey: "expert survey"
+    roadmap: "vendor's plan", official: "official", survey: "expert survey", industry: "industry statement", expert_statement: "independent experts"
   };
+  var KIND = { cat: "cat qubits", neutral_atom: "neutral atoms", qldpc: "physical qubits", surface_code: "physical qubits" };
   var EC = { none: "no error correction", detected: "errors detected, not corrected", corrected: "errors corrected", unclear: "not stated" };
 
   function num(n) { return n == null ? "-" : Number(n).toLocaleString("en-GB"); }
@@ -127,8 +128,42 @@
     if (!rsa.length) return "";
     var first = rsa[0], low = rsa.reduce(function (a, e) { return e.physical_qubits < a.physical_qubits ? e : a; }, rsa[0]);
     function amt(e) { return (e.physical_bound === "fewer than" ? "fewer than " : "about ") + num(e.physical_qubits); }
-    return "The physical qubits estimated to break RSA-2048 fell from " + amt(first) + " (" + yearOf(first.date_published) + ") to " + amt(low) +
+    var kind = low.qubit_kind === "cat" || low.qubit_kind === "neutral_atom" ? " " + KIND[low.qubit_kind] : "";
+    return "The physical qubits estimated to break RSA-2048 fell from " + amt(first) + " (" + yearOf(first.date_published) + ") to " + amt(low) + esc(kind) +
       " (" + yearOf(low.date_published) + ", " + esc(CLAIM[low.claim] || low.claim) + ").";
+  }
+  function short(org) { var s = String(org || ""); return s.indexOf(",") > 0 && !/ and /.test(s) ? s.split(",")[0] + " et al." : s; }
+  /* "Who" in bold, unless the sentence already names them ("Anthropic and OpenAI said ..."). */
+  function who(e) {
+    var esc = I().esc, o = short(e.org), first = o.split(/[ ,]/)[0];
+    if (String(e.what || "").indexOf(first) === 0) return "";
+    return "<b>" + esc(o) + (/\.$/.test(o) ? "" : ".") + "</b> ";
+  }
+
+  /* Rumours, checked: each answer is the dataset's, with the verified entries it rests on and the
+     date it was last checked. The two numbers under an RSA answer are computed by the server from
+     the same entries (services/threat_board.facts_from). */
+  function factsLine(f) {
+    var esc = I().esc, s = f.smallest_rsa_2048_estimate, m = f.largest_machine, out = "";
+    if (s) out += "The smallest published estimate for breaking RSA-2048 needs " + (s.physical_bound === "fewer than" ? "fewer than " : "about ") + esc(num(s.physical_qubits)) + " " +
+      esc(KIND[s.qubit_kind] || "physical qubits") + (s.runtime ? " running " + esc(s.runtime) : "") + " (" + esc(short(s.org)) + ", " + esc(when(s.date_published)) + ", " + esc(CLAIM[s.claim] || s.claim) + "). ";
+    if (m) out += "The largest working machine on this board has " + esc(num(m.physical_qubits)) + " physical qubits (" + esc(short(m.org)) + ", " + esc(yearOf(m.date_published)) + ").";
+    return out;
+  }
+  function rumour(r, plain, expert) {
+    var esc = I().esc, cut = r.headline.indexOf(". "), first = cut > 0 ? r.headline.slice(0, cut + 1) : r.headline, rest = cut > 0 ? r.headline.slice(cut + 2) : "";
+    var usesCost = r.evidence.some(function (e) { return e.section === "attack_cost"; });
+    return '<article class="tb-rm" id="rm-' + esc(r.id) + '" aria-labelledby="rm-' + esc(r.id) + '-q">' +
+      '<h2 class="tb-rm-q" id="rm-' + esc(r.id) + '-q">' + esc(r.question) + "</h2>" +
+      '<p class="tb-rm-a" data-answer="' + esc(r.answer) + '"><b>' + esc(first) + "</b> " + esc(rest) + "</p>" +
+      '<p class="i-fine">Checked against the sources on ' + esc(when(r.as_of)) + (r.stale ? ' <span class="tb-tag" data-claim="stale">due for a re-check</span>' : "") + "</p>" +
+      "<p>" + esc(r.context) + (usesCost && r.facts ? " " + factsLine(r.facts) : "") + "</p>" +
+      (plain ? "" : '<p class="tb-rm-h">What actually happened</p><ol class="tb-rm-ev">' + r.evidence.map(function (e) {
+        return '<li><span class="tb-rm-d">' + esc(when(e.date_published)) + "</span><span>" + who(e) + esc(e.what) + " " + src(e) + " " + tag(e) +
+          (expert ? '<br><span class="i-fine">\u201c' + esc(e.quote) + '\u201d</span>' : "") + "</span></li>";
+      }).join("") + "</ol>") +
+      (r.caveat ? '<p class="tb-rm-c">' + esc(r.caveat) + "</p>" : "") +
+      '<p class="tb-rm-do"><b>What it means for you.</b> ' + esc(r.advice) + "</p></article>";
   }
 
   /* ── the view ──────────────────────────────────────────────────────────── */
@@ -154,6 +189,24 @@
     var phys = M.filter(function (e) { return e.chart && e.physical_qubits; });
     var logi = M.filter(function (e) { return e.chart && e.logical_qubits; });
     var aChart = A.filter(function (e) { return e.chart && e.physical_qubits; });
+
+    var rumours = (b.rumours || []).length ? X.panel("", "Rumours, checked", b.rumours.map(function (r) { return rumour(r, plain, expert); }).join(""), { ch: "trust", id: "rumours" }) : "";
+
+    var C = S.cryptanalysis || [], ST = (S.statements || []).slice().reverse();
+    var crypt = C.length ? X.panel("", "Attacks on the new algorithms",
+      '<p class="tb-lede">Results against the post-quantum algorithms themselves. None of them is a practical attack on anything deployed today.</p><ul class="tb-list">' +
+      C.map(function (e) {
+        return '<li><b>' + esc(e.title) + '</b> <span class="i-fine">' + esc(short(e.org)) + " · " + esc(when(e.date_published)) + " · about " + esc((e.affects || []).join(", ")) +
+          (e.practical === false ? " · not a practical attack" : "") + "</span><br>" + esc(e.what || "") +
+          (e.note && !plain ? '<br><span class="i-fine">' + esc(e.note) + "</span>" : "") + '<br><span class="i-fine">' + src(e) + "</span> " + tag(e) +
+          (expert ? '<br><span class="i-fine">\u201c' + esc(e.quote) + '\u201d</span>' : "") + "</li>";
+      }).join("") + "</ul>", { ch: "league", id: "cryptanalysis" }) : "";
+    var said = ST.length ? X.panel("", "What governments and industry said",
+      '<ul class="tb-list">' + ST.map(function (e) {
+        return '<li><b>' + esc(e.org) + '</b> <span class="i-fine">' + esc(when(e.date_published)) + (e.jurisdiction ? " · " + esc(e.jurisdiction) : "") + "</span><br>" + esc(e.what || e.title) +
+          (e.note && !plain ? '<br><span class="i-fine">' + esc(e.note) + "</span>" : "") +
+          '<blockquote class="tb-quote" cite="' + esc(e.source_url) + '"><p>\u201c' + esc(e.quote) + '\u201d</p><footer>' + src(e) + " " + tag(e) + "</footer></blockquote></li>";
+      }).join("") + "</ul>", { ch: "ref", id: "statements" }) : "";
 
     var head = '<section class="tb-head" aria-labelledby="tb-h1"><h1 id="tb-h1">' + esc(b.headline.sentence) + "</h1>" +
       '<p class="tb-sub">Experts’ estimate for a quantum computer that can break RSA-2048 in a day. Morrow dates recorded traffic from about <b>' + esc(est.low) + "</b>.</p></section>";
@@ -212,12 +265,14 @@
       b.unverified.map(function (u) { return '<li><a href="' + esc(u.source_url) + '" rel="noopener">' + esc(u.title) + "</a>. " + esc(u.note) + "</li>"; }).join("") + "</ul>" : "";
     var prov = X.panel("", "Where this comes from", "<p>" + esc(b.policy) + "</p>" + unv +
       '<dl class="readouts">' + X.reading("Edition", esc(b.version) + " (" + esc(when(b.date)) + ")") + X.reading("SHA-256", "<code>" + esc(b.sha256) + "</code>") +
-      X.reading("Entries", esc(M.length + A.length + D.length + V.length) + " verified" + (b.stale.length ? ", " + esc(b.stale.length) + " due for a re-check" : "")) + "</dl>" +
+      X.reading("Entries", esc(M.length + A.length + D.length + V.length + C.length + ST.length) + " verified" + (b.stale.length ? ", " + esc(b.stale.length) + " due for a re-check" : "")) + "</dl>" +
       '<p class="i-row"><a class="i-btn" href="' + esc(b.feed) + '">Feed of changes (Atom)</a><a class="i-btn" href="' + esc(b.dataset) + '">The dataset (JSON)</a>' +
       '<a class="i-fine" href="/api/public/threat/schema.json">Schema</a><a class="i-fine" href="https://github.com/soqlab/Morrow/blob/main/' + esc(b.source_file) + '" rel="noopener">Its history in git</a></p>', { ch: "tools", id: "source" });
 
-    document.getElementById("tb-body").innerHTML = head + '<div class="ch-grid"><div class="span-12">' + why + '</div><div class="span-12">' + machines +
-      '</div><div class="span-12">' + attack + '</div><div class="span-7">' + deadlines + '</div><div class="span-5">' + surveys + prov + "</div></div>";
+    document.getElementById("tb-body").innerHTML = head + '<div class="ch-grid">' + (rumours ? '<div class="span-12">' + rumours + "</div>" : "") +
+      '<div class="span-12">' + why + '</div><div class="span-12">' + machines +
+      '</div><div class="span-12">' + attack + "</div>" + (crypt || said ? '<div class="span-6">' + crypt + '</div><div class="span-6">' + said + "</div>" : "") +
+      '<div class="span-7">' + deadlines + '</div><div class="span-5">' + surveys + prov + "</div></div>";
 
     var firstM = Math.floor(Math.min.apply(null, phys.concat(logi).map(function (e) { return frac(e.date_published); })));
     chart(document.getElementById("tb-m-chart"), {

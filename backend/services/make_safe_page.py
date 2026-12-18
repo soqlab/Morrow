@@ -110,6 +110,12 @@ def render_proof(envelope: Dict[str, Any], origin: str) -> str:
                  "re-checks it after a fix, or watches it. A later classical check changes this page and its "
                  "signed statement on the next view.</p></section>")
 
+    # The proof is about the website's connection; the rest of the domain (mail, DNS) is one panel away.
+    from services import domain_check, domain_check_page
+
+    parts[0] = domain_check_page.with_assets(parts[0])
+    parts.append(domain_check_page.panel(domain, domain_check.stored(domain), base))
+
     parts.append('  <section class="panel" id="verify"><h2>Check it yourself</h2>')
     parts.append(f"<p>Signed with {len(sigs)} key{'s' if len(sigs) != 1 else ''}: "
                  + ", ".join(esc(s.get("alg")) for s in sigs) + ". Both must verify.</p>")
