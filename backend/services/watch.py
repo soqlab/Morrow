@@ -989,7 +989,7 @@ def public_claim(domain: Any) -> Dict[str, Any]:
 
 def about_scanner(example_host: str = "example.com") -> Dict[str, Any]:
     """What Morrow's checker sends, when, and how to stop it, with this server's live settings."""
-    from services import league, preflight, public_check, public_grade, third_party
+    from services import domain_check, league, preflight, public_check, public_grade, third_party
 
     base = _base_url()
     abuse = public_check.abuse_contact()
@@ -1017,6 +1017,15 @@ def about_scanner(example_host: str = "example.com") -> Dict[str, Any]:
                                             "and no HTTP request is made, so there is no User-Agent to read: the "
                                             "connections come from the same addresses as the grade. At most one set per "
                                             f"domain every {preflight.minutes()} minutes, whoever asks."},
+            {"part": "Web, mail and DNS", "sends": "DNS questions about your domain (MX, DS, DNSKEY, CAA, MTA-STS, "
+                                                  "TLS-RPT, and TLSA for your first two mail servers), through "
+                                                  "Morrow's resolver to your DNS servers. If you publish MTA-STS, one "
+                                                  "HTTPS request for the policy at mta-sts.<your domain>. Where Morrow's "
+                                                  "server can reach port 25 and the mail check is on, at most two "
+                                                  "connections to each of your first two mail servers: EHLO "
+                                                  f"{domain_check.ehlo_name()}, STARTTLS, a TLS handshake, QUIT. It "
+                                                  "never sends mail. The answer is stored and reused for an hour; at most "
+                                                  f"{domain_check.domain_per_hour()} checks of one domain an hour, whoever asks."},
             {"part": "The certificate-transparency record", "sends": "Your certificates are read from a public "
                                                                     "Certificate Transparency search, not from your server. Then "
                                                                     f"at most two TLS connections to port {public_check.PORT}: one "
