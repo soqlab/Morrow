@@ -128,10 +128,11 @@ _CNSA_20_CONTROLS = [
     {
         "id": "CNSA2-PROT",
         "name": "Protocol Version — TLS 1.3 Required",
-        "description": "CNSA 2.0 requires TLS 1.3 for all new systems. TLS 1.2 must be phased out by 2025.",
+        "description": ("Post-quantum key exchange in TLS needs TLS 1.3: TLS 1.2 has no post-quantum groups. US federal "
+                        "systems must support TLS 1.3 by 2 January 2030 (Executive Order 14306)."),
         "rule_ids": {"TLS_VERSION_TOO_LOW"},
         "fail_severity": {"critical", "high"},
-        "deadline": "2025",
+        "deadline": "2030",
     },
 ]
 

@@ -887,11 +887,21 @@ def _summaries(c: Dict[str, Any]) -> Dict[str, str]:
         summary = f"{d} protects new connections against future quantum decryption."
         executive = (f"{d} already uses post-quantum encryption for new connections, so traffic recorded "
                      "today cannot be decrypted later by a quantum computer. Nothing to do.")
-        engineer = (f"Negotiates {group} (hybrid post-quantum) under TLS 1.3 when offered alongside classical "
-                    "groups; TLS 1.0/1.1 disabled; forward secrecy throughout.")
-        crypto = (f"Server selected {group}, a hybrid of ML-KEM (FIPS 203) and an elliptic-curve DH, from a "
-                  "ClientHello offering hybrid and classical groups; confidentiality holds if either component "
-                  "holds. Accepted hybrids: " + (", ".join(c["pq_accepted"]) or group) + ". " + sig_note)
+        if c["hybrid"]:
+            engineer = (f"Negotiates {group} (hybrid post-quantum) under TLS 1.3 when offered alongside classical "
+                        "groups; TLS 1.0/1.1 disabled; forward secrecy throughout.")
+            crypto = (f"Server selected {group}, a hybrid of ML-KEM (FIPS 203) and an elliptic-curve DH, from a "
+                      "ClientHello offering hybrid and classical groups; confidentiality holds if either component "
+                      "holds. Accepted hybrids: " + (", ".join(c["pq_accepted"]) or group) + ". " + sig_note)
+        else:
+            # Pure ML-KEM is post-quantum and keeps its A, but the advice for the web is a hybrid: it
+            # stays safe while either half holds (NCSC, 1 Dec 2026: keep cryptographic agility).
+            engineer = (f"Negotiates {group} (post-quantum, ML-KEM alone) under TLS 1.3; TLS 1.0/1.1 disabled; "
+                        "forward secrecy throughout. Consider preferring the hybrid X25519MLKEM768, which stays "
+                        "safe as long as either of its halves holds.")
+            crypto = (f"Server selected {group}: ML-KEM (FIPS 203) with no classical component, so confidentiality "
+                      "rests on ML-KEM alone. A hybrid such as X25519MLKEM768 holds if either ML-KEM or X25519 "
+                      "holds, which hedges against a future attack on module lattices. " + sig_note)
     elif grade == "B":
         summary = f"{d} uses post-quantum key exchange, but {weak}."
         executive = (f"{d} already uses post-quantum encryption, so recorded traffic is protected, but "
@@ -915,7 +925,7 @@ def _summaries(c: Dict[str, Any]) -> Dict[str, str]:
                      f"decrypt it once a large quantum computer exists, which experts expect around {years}. "
                      "The fix is a configuration change on the web server or CDN.")
         engineer = (f"{tls} with {group} key exchange; no post-quantum group accepted. Enable X25519MLKEM768 "
-                    + ("(and TLS 1.3) " if grade == "D" else "")
+                    + ("and TLS 1.3 (TLS 1.2 has no post-quantum key exchange) " if grade == "D" else "")
                     + "on the TLS terminator; see the fixes for the exact config.")
         crypto = (f"Server chose {group} even though X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024 "
                   "were offered; the session key rests on (EC)DH alone, which Shor's algorithm breaks, so a "

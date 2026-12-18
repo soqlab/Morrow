@@ -321,3 +321,92 @@ def test_the_hosted_image_keeps_the_dataset():
         assert "COPY --chown=appuser:appuser backend/ /app/" in fh.read()
     with open(os.path.join(REPO_ROOT, "scripts", "test-production-image.py"), encoding="utf-8") as fh:
         assert '"/api/public/threat"' in fh.read()
+
+
+# ── edition 1.1.0: new kinds of entry and the rumours, checked ──────────────
+
+def test_the_new_sections_hold_verified_entries_with_their_sources():
+    b = tb.board()
+    crypt = {e["id"]: e for e in b["sections"]["cryptanalysis"]}
+    said = {e["id"]: e for e in b["sections"]["statements"]}
+    lattice = crypt["anthropic-lattice-papers-2026"]
+    assert lattice["practical"] is False and lattice["affects"] == ["ML-KEM", "ML-DSA"]
+    assert lattice["source_url"] == "https://github.com/anthropics/formal-math/tree/main/lattices"
+    assert "not practical for the parameter sets of ML-KEM and ML-DSA" in lattice["quote"]
+    assert said["us-joint-statement-2026-12"]["source_url"].startswith("https://www.cisa.gov/")
+    assert "do not present an immediate and widespread threat" in said["us-joint-statement-2026-12"]["quote"]
+    assert said["uk-ncsc-statement-2026-12"]["claim"] == "official"
+    assert said["industry-joint-statement-2026-12"]["claim"] == "industry"
+    # The NSA advisory could not be read at its source: listed, never shown as a statement.
+    assert "nsa-immediate-actions-2026-12" not in said
+    assert "nsa-immediate-actions-2026-12" in {u["id"] for u in b["unverified"]}
+
+
+def test_the_new_attack_cost_estimates_are_preprints_and_the_estimate_did_not_move():
+    by_id = {e["id"]: e for e in _doc()["entries"]}
+    for ident in ("cain-2026-neutral-atoms", "pappalardo-2026-cat-qubits", "li-2026-toffoli"):
+        assert by_id[ident]["claim"] == "preprint" and by_id[ident]["source_url"].startswith("https://arxiv.org/abs/"), ident
+    assert by_id["pappalardo-2026-cat-qubits"]["qubit_kind"] == "cat" and by_id["cain-2026-neutral-atoms"]["qubit_kind"] == "neutral_atom"
+    assert not by_id["li-2026-toffoli"]["chart"] and by_id["li-2026-toffoli"]["physical_qubits"] is None
+    doc = _doc()
+    assert doc["version"] == "1.1.0" and doc["changes"][-1]["version"] == "1.1.0"
+    assert doc["estimate"]["survey"] == "gri-qtt-2025"
+    assert (tb.expert_estimate()["low"], tb.expert_estimate()["likely"]) == (2035, 2040)
+
+
+def test_is_rsa_broken_is_answered_from_verified_entries():
+    r = next(x for x in tb.rumours()["rumours"] if x["id"] == "is-rsa-broken")
+    assert r["question"] == "Is RSA broken?" and r["answer"] == "no"
+    assert r["headline"].startswith("No. Nobody has factored RSA-2048.")
+    assert "X25519MLKEM768" in r["advice"] and "TLS 1.3" in r["advice"]
+    assert r["link"] == "/threat#rumours" and r["as_of"] == _doc()["date"]
+    entries = {e["id"]: e for e in _doc()["entries"]}
+    dates = [e["date_published"] for e in r["evidence"]]
+    assert dates == sorted(dates)
+    for e in r["evidence"]:
+        assert entries[e["id"]]["verified"] and e["quote"] == entries[e["id"]]["quote"] and e["source_url"].startswith("https://")
+    facts = r["facts"]
+    assert facts["smallest_rsa_2048_estimate"]["id"] == "pappalardo-2026-cat-qubits"
+    assert facts["largest_machine"]["physical_qubits"] < facts["smallest_rsa_2048_estimate"]["physical_qubits"]
+
+
+def test_a_rumour_resting_on_a_missing_or_unverified_entry_is_refused():
+    doc = _doc()
+    doc["rumours"][0]["evidence"].append("nsa-immediate-actions-2026-12")
+    doc["rumours"][1]["evidence"].append("no-such-entry")
+    errors = tb.validate(doc)
+    assert any("is not verified" in e for e in errors) and any("names no entry" in e for e in errors)
+    doc = _doc()
+    doc["rumours"][0]["as_of"] = "2026-11-01"
+    assert any("newer than the answer" in e for e in tb.validate(doc))
+
+
+def test_an_old_answer_is_flagged_for_a_re_check():
+    from datetime import date, timedelta
+
+    as_of = date.fromisoformat(_doc()["rumours"][0]["as_of"])
+    assert not tb.rumours(today=as_of)["rumours"][0]["stale"]
+    assert tb.rumours(today=as_of + timedelta(days=tb.RUMOUR_STALE_AFTER_DAYS + 1))["rumours"][0]["stale"]
+
+
+def test_the_rumours_endpoint_is_public_and_small(client):
+    r = client.get("/api/public/threat/rumours")
+    assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=3600"
+    body = r.json()
+    assert body["version"] == "1.1.0" and body["page"] == "/threat#rumours"
+    assert {x["id"] for x in body["rumours"]} == {"is-rsa-broken", "is-post-quantum-broken"}
+    assert len(r.content) < len(client.get("/api/public/threat").content) / 3
+    assert client.get("/api/public/threat").json()["rumours"] == body["rumours"]
+
+
+def test_the_front_page_and_the_board_draw_the_rumours_from_the_data():
+    home = _read("home-story.js")
+    assert 'getJSON("/api/public/threat/rumours"' in home and "function paintRumour(" in home
+    assert 'id="hs-rumour" aria-labelledby="hs-rumour-h" hidden' in home  # hidden until the answer is read
+    assert "Nobody has factored" not in home and "Is RSA broken?</span>" not in home  # never hard-coded
+    assert '<a href="/threat#rumours">Is RSA broken?</a>' in home  # the header link always leads to the answer
+    board = _read("instrument-threat.js")
+    assert 'id: "rumours"' in board and "function rumour(" in board and "b.rumours" in board
+    assert 'id: "cryptanalysis"' in board and 'id: "statements"' in board
+    css = _read("home-story.css")
+    assert ".hs-rumour[hidden] { display: none; }" in css

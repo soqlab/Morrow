@@ -1,6 +1,7 @@
 """The quantum threat board's data (services/threat_board.py). The page itself is /threat (routers/instrument.py).
 
   GET /api/public/threat                 the board: headline, the estimate and why, every verified entry
+  GET /api/public/threat/rumours         rumours, checked ("Is RSA broken?"): the front page's small answer
   GET /api/public/threat/dataset.json    the exact dataset file (check it against its pinned SHA-256)
   GET /api/public/threat/schema.json     the JSON Schema the dataset is validated against
   GET /api/public/threat.atom            Atom feed: one entry per edition of the dataset
@@ -33,6 +34,13 @@ def create_threat_board_router() -> APIRouter:
     def public_threat():
         try:
             return JSONResponse(_tb.board(), headers={"Cache-Control": _CACHE})
+        except _tb.DatasetError as exc:
+            return _unavailable(exc)
+
+    @router.get("/threat/rumours")
+    def public_threat_rumours():
+        try:
+            return JSONResponse(_tb.rumours(), headers={"Cache-Control": _CACHE})
         except _tb.DatasetError as exc:
             return _unavailable(exc)
 
