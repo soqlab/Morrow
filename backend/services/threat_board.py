@@ -41,7 +41,7 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 DATA_FILE = "threat-board.json"
 SCHEMA_FILE = "threat-board.schema.json"
 #: SHA-256 of the published edition. Pinned here as well as read from threat-board.json.sha256.
-EXPECTED_SHA256 = "79db96f61fb971b81aa826eaf4a578cd93a9aeb4d8724f785410c173e9a9e039"
+EXPECTED_SHA256 = "feaeec4edd93eeb072f75c1669e7a0e9a73f148c05a8b88d1db6dae7228e9a51"
 PAGE_PATH = "/threat"
 #: ``cryptanalysis``: results against the post-quantum algorithms themselves (not machines or Shor
 #: costs). ``statements``: what governments and industry said, with no deadline of their own.

@@ -22,7 +22,7 @@
     {
       "version": "1.1.0",
       "date": "2026-12-18",
-      "summary": "Three new attack-cost estimates for RSA-2048 (Cain et al., about 102,000 neutral atoms; Pappalardo et al., about 23,000 cat qubits; Li et al., under one billion Toffoli gates), all preprints. Two new kinds of entry: results against the post-quantum algorithms themselves (Anthropic's four lattice papers of 30 November 2026 and an analysis of their cost) and official and industry statements (UK NCSC, 1 December; ONCD, NSA and CISA, 2 December; nine companies, 2 December; Anthropic and OpenAI, 5 December). New: rumours, checked (\"Is RSA broken?\" and \"Is post-quantum encryption broken?\"). The NSA advisory of December 2026 and the CNSA 2.0 dates are listed but not used: their primary documents could not be read. The US federal 2030 date for post-quantum key establishment was already on the board (Executive Order 14412). The CRQC estimate is unchanged: no new expert survey has been published."
+      "summary": "Three new attack-cost estimates for RSA-2048 (Cain et al., about 102,000 neutral atoms; Pappalardo et al., about 23,000 cat qubits; Li et al., under one billion Toffoli gates), all preprints. Two new kinds of entry: results against the post-quantum algorithms themselves (Anthropic's four lattice papers of 30 November 2026 and an analysis of their cost) and official and industry statements (CIRG, 30 November; UK NCSC, 1 December; ONCD, NSA and CISA, 2 December; nine companies, 2 December; Anthropic and OpenAI, 5 December). New: rumours, checked (\"Is RSA broken?\" and \"Is post-quantum encryption broken?\"). The NSA advisory of December 2026 and the CNSA 2.0 dates are listed but not used: their primary documents could not be read. The US federal 2030 date for post-quantum key establishment was already on the board (Executive Order 14412). The CRQC estimate is unchanged: no new expert survey has been published."
     }
   ],
   "entries": [
@@ -1356,6 +1356,20 @@
       "claim": "official",
       "verified": false,
       "note": "Not shown: the advisory and NSA's press release could not be read when this edition was checked (the server refused the request), so its actions and dates are left out until someone verifies them."
+    },
+    {
+      "id": "cirg-statement-2026-11",
+      "section": "statements",
+      "title": "Initial Assessment of Anthropic's Findings on Lattice Cryptography",
+      "org": "Cryptography Incident Review Group (CIRG)",
+      "date_published": "2026-11-30",
+      "date_checked": "2026-12-18",
+      "source_url": "https://cirg.org/statements/1/",
+      "source_title": "CIRG: Initial Assessment of Anthropic's Findings on Lattice Cryptography",
+      "quote": "We also encourage hybrids that combine schemes based on different mathematical foundations",
+      "claim": "expert_statement",
+      "verified": true,
+      "what": "An independent group of cryptographers said the attack needs vastly more computation than known attacks on ML-KEM and ML-DSA, and advised the highest security level each use can support, hybrids, and systems built so a scheme can be replaced quickly."
     }
   ],
   "rumours": [
@@ -1370,6 +1384,7 @@
       "as_of": "2026-12-18",
       "evidence": [
         "anthropic-lattice-papers-2026",
+        "cirg-statement-2026-11",
         "uk-ncsc-statement-2026-12",
         "us-joint-statement-2026-12",
         "industry-joint-statement-2026-12",
@@ -1389,6 +1404,7 @@
       "as_of": "2026-12-18",
       "evidence": [
         "anthropic-lattice-papers-2026",
+        "cirg-statement-2026-11",
         "riedinger-2026-thermodynamic-limits",
         "uk-ncsc-statement-2026-12",
         "anthropic-openai-statement-2026-12"

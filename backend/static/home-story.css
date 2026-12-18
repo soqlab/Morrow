@@ -193,6 +193,7 @@ html.hs-smooth { scroll-behavior: smooth; }
 .hs-news-d { font: 13px var(--mono); color: var(--dim); padding-top: 4px; white-space: nowrap; }
 .hs-rumour-do { margin: 26px 0 0; padding: 14px 18px; border-left: 3px solid var(--safe); background: var(--bg-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: 17px; line-height: 1.5; max-width: 60ch; }
 .hs-rumour .hs-fine { margin-top: 18px; }
+.hs-rumour .hs-all { white-space: normal; }  /* a long link wraps on a 360px phone */
 
 /* ── 3. names ── */
 .hs-names { padding: 16vh 0 12vh; }

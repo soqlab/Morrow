@@ -14,7 +14,7 @@
 
   var CLAIM = {
     peer_reviewed: "peer-reviewed", preprint: "preprint, not yet peer-reviewed", vendor_claim: "vendor's claim",
-    roadmap: "vendor's plan", official: "official", survey: "expert survey", industry: "industry statement"
+    roadmap: "vendor's plan", official: "official", survey: "expert survey", industry: "industry statement", expert_statement: "independent experts"
   };
   var KIND = { cat: "cat qubits", neutral_atom: "neutral atoms", qldpc: "physical qubits", surface_code: "physical qubits" };
   var EC = { none: "no error correction", detected: "errors detected, not corrected", corrected: "errors corrected", unclear: "not stated" };

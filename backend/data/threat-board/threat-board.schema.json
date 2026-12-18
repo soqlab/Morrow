@@ -72,7 +72,7 @@
         "source_url": {"type": "string", "pattern": "^https://[^\\s]+$"},
         "source_title": {"type": "string", "minLength": 1},
         "quote": {"type": ["string", "null"]},
-        "claim": {"enum": ["peer_reviewed", "preprint", "vendor_claim", "roadmap", "official", "survey", "industry"]},
+        "claim": {"enum": ["peer_reviewed", "preprint", "vendor_claim", "roadmap", "official", "survey", "industry", "expert_statement"]},
         "verified": {"type": "boolean"},
         "note": {"type": "string"},
         "physical_qubits": {"$ref": "#/$defs/count"},
