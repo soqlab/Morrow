@@ -43,6 +43,12 @@
     <p class="fine">The statement the service itself publishes is served by <code>GET /api/public-check/config</code> and shown on <a href="/check#acceptable-use">/check</a>, so it cannot drift from the running code. This page is the longer form of that statement. If the two ever disagree, the one the service publishes describes the software that is actually running, and the difference is a bug &mdash; please report it to the address at the bottom of this page.</p>
   </section>
 
+  <section class="doc-section" id="whole-domain">
+    <h2>The Web, mail and DNS check</h2>
+    <p>Updated 2026-12-18. The record and grade pages can also check the whole domain, not only its website. That check asks DNS for the domain's MX, DS, DNSKEY, CAA, MTA-STS and TLS-RPT records and for the TLSA records of its first two mail servers; these questions go through Morrow's resolver to the domain's DNS servers. When the domain publishes an MTA-STS record, it reads that policy once, with one HTTPS request to <code>mta-sts.</code> followed by the domain, at most 64 KB.</p>
+    <p>Where Morrow's server can reach port 25 and the mail check is switched on, it opens at most two connections to each of the domain's first two mail servers: it reads the greeting, says EHLO, asks for STARTTLS, reads the TLS handshake and says QUIT. It never sends mail: no MAIL FROM, no RCPT, no message. Mail servers on private or internal addresses are refused. The same limits, cache and opt-out apply as for the grade, and the same rules on this page apply to it.</p>
+  </section>
+
   <section class="doc-section">
     <h2>Permitted</h2>
     <div class="matrix">

@@ -31,7 +31,7 @@ DOCUMENTS = ("terms.html", "privacy.html", "dpa.html", "security.html", "support
 #: pulse marks a step while it is running and stops when the step ends (motion-smoke checks idle pages).
 SHEETS = ("instrument.css", "feel.css", "registry.css", "doc.css", "oops.css", "make-safe.css",
           "instrument-board.css", "instrument-guided.css", "instrument-threat.css", "paste.css",
-          "preflight.css")
+          "preflight.css", "domain-check.css")
 
 
 def _read(name: str) -> str:

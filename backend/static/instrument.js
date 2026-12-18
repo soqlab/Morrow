@@ -1213,7 +1213,11 @@
       var pre = window.MorrowPreflight;
       var preflight = pre ? panel("", "Before you switch: pre-flight", '<div id="pf-box">' + pre.html(d) + "</div>", { ch: "tools", id: "preflight" }) : "";
       var outside = panel("", "Who else is exposing you", '<div id="tp-body"></div>', { ch: "atlas", id: "tp" });
-      $("#d-body").innerHTML = riskHtml() + gradeBlock + '<div id="hv-wrap"></div>' + what + preflight + '<div id="w-wrap"></div>' + outside + evidence;
+      // Web, mail and DNS (domain-check.js): the whole domain in three rows, checked along with the grade.
+      var dcKit = window.MorrowDomain;
+      var whole = dcKit ? panel("", "Web, mail and DNS", '<div id="dc-box">' + dcKit.html(d) + "</div>", { ch: "grade", id: "whole" }) : "";
+      $("#d-body").innerHTML = riskHtml() + gradeBlock + whole + '<div id="hv-wrap"></div>' + what + preflight + '<div id="w-wrap"></div>' + outside + evidence;
+      if (dcKit) dcKit.mount($("#dc-box"), d, { auto: true });
       if (pre) pre.mount($("#pf-box"), d);
       if (location.hash === "#preflight" && !render.scrolled) { render.scrolled = true; var pfp = $("#preflight"); if (pfp) pfp.scrollIntoView({ block: "start" }); }
       paintTp();

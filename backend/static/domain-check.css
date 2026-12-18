@@ -1,0 +1,47 @@
+/*
+ * Web, mail and DNS (static/domain-check.js, services/domain_check_page.py), on /<domain> and on the
+ * record at /r/<domain>. The instrument's tokens only (instrument.css :root, feel.css): rounded
+ * surfaces, system type, --safe for a good answer, --warn for one to act on, --bad for one to act on
+ * now, --dim when nothing was measured. A row that changed on a re-check is lit once; nothing moves
+ * under prefers-reduced-motion.
+ */
+.dc { display: grid; gap: 14px; min-width: 0; }
+#whole { scroll-margin-top: 84px; }
+.dc-lede { margin: 0; max-width: 66ch; color: var(--muted); line-height: 1.5; }
+.dc ul.dc-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.dc-row { display: grid; gap: 6px; padding: 14px 16px 14px 18px; border: 1px solid var(--line); border-radius: var(--r-md, 16px); background: var(--bg); position: relative; min-width: 0; }
+.dc-row::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--dim); }
+.dc-row[data-tone="good"]::before { background: var(--safe); }
+.dc-row[data-tone="warn"]::before { background: var(--warn); }
+.dc-row[data-tone="bad"]::before { background: var(--bad); }
+.dc-row[data-tone="bad"] { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+.dc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.dc-k { font: 700 13px/1.3 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--text); min-width: 4.5em; }
+.dc-label { font: 650 15px/1.3 var(--sans); color: var(--muted); }
+.dc-row[data-tone="good"] .dc-label { color: var(--safe); }
+.dc-row[data-tone="warn"] .dc-label { color: var(--warn); }
+.dc-row[data-tone="bad"] .dc-label { color: var(--bad); }
+.dc-say, .dc-do { margin: 0; line-height: 1.5; max-width: 76ch; overflow-wrap: anywhere; }
+.dc-say { color: var(--text); }
+.dc-do { color: var(--muted); }
+.dc-do-k { font-weight: 650; color: var(--text); }
+.dc-more summary { cursor: pointer; color: var(--dim); font-size: 13.5px; width: fit-content; }
+.dc-more[open] summary { margin-bottom: 8px; }
+.dc-facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 14px; line-height: 1.45; }
+.dc-facts dt { color: var(--dim); overflow-wrap: anywhere; }
+.dc-facts dd { margin: 0; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dc-act { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.dc .dc-go { cursor: pointer; }
+.dc .dc-go[hidden] { display: none; }
+.dc .dc-go[disabled], .dc .dc-go[aria-busy="true"] { opacity: .6; cursor: progress; }
+.dc-fine { font-size: 13.5px; color: var(--dim); line-height: 1.45; margin: 0; }
+.dc-say.dc-fine { flex: 1 1 240px; min-width: 0; color: var(--dim); }
+.dc a:focus-visible, .dc summary:focus-visible, .dc .dc-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dc-row.dc-lit { animation: dc-lit 900ms ease-out 1; }
+@keyframes dc-lit { from { box-shadow: 0 0 0 4px var(--glow, rgba(127, 127, 127, .2)); } to { box-shadow: 0 0 0 0 transparent; } }
+@media (max-width: 560px) {
+  .dc-row { padding: 12px 12px 12px 15px; }
+  .dc-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .dc-facts dd { margin-bottom: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .dc-row.dc-lit { animation: none; } }
