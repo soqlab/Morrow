@@ -152,7 +152,7 @@ def _deadline(risk: Optional[Dict[str, Any]], assets: List[Dict[str, Any]], data
     years, basis = None, None
     if shelf is not None:
         years = int(shelf["years"])
-        where = "" if shelf["jurisdiction"] == "INT" else f" under {shelf['jurisdiction_short']} law"
+        where = "" if shelf["jurisdiction"] == "INT" else f" under {shelf['jurisdiction_adjective']} law"
         basis = {"kind": "shelf_life", "assumed": bool(shelf["assumed"]), "subject": f"{shelf['label']}{where}",
                  "text": f"{'Assumed' if shelf['assumed'] else 'Chosen'} kind of data: {shelf['label']}{where}, "
                          f"{years} years (Shelf-Life v{shelf['edition']})"}

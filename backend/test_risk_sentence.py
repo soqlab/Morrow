@@ -210,3 +210,8 @@ def test_endpoint_is_anonymous(monkeypatch, tmp_path):
     monkeypatch.setattr(application, "AUTH_MODE", "jwt")
     with TestClient(application.app) as anonymous:
         assert anonymous.get("/api/public/risk-sentence?host=a.example&state=safe").status_code == 200
+
+
+def test_the_assumption_names_the_law_in_plain_english():
+    for host, words in (("example.fr", "under French law"), ("example.de", "under German law"), ("example.sg", "under Singapore law")):
+        assert words in rs._assumption(rs._data("health", None, host))

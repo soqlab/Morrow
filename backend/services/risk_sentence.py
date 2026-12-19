@@ -67,7 +67,7 @@ def _data(category: Any, jurisdiction: Any, host: str) -> Optional[Dict[str, Any
     names = {j["code"]: j for j in payload["jurisdictions"]}
     return {
         "category": cid, "short": cat["short"], "label": cat["label"], "plural": bool(cat["plural"]),
-        "jurisdiction": code, "jurisdiction_short": names.get(code, {}).get("short", code),
+        "jurisdiction": code, "jurisdiction_short": names.get(code, {}).get("short", code), "jurisdiction_adjective": names.get(code, {}).get("adjective", code),
         "requested_jurisdiction": jur, "assumed": chosen is None, "jurisdiction_assumed": jur_chosen is None,
         "min_years": entry["min"], "max_years": entry["max"], "years": entry["years"],
         "open_ended": bool(entry["open_ended"]), "entry": entry["id"], "edition": payload["edition"],
@@ -89,7 +89,7 @@ def _assumption(data: Optional[Dict[str, Any]]) -> str:
     more = "+" if data["open_ended"] else ""
     span = (f"{data['min_years']}{more} years" if data["min_years"] == data["max_years"] else
             f"{data['min_years']} to {data['max_years']}{more} years")
-    where = "" if data["jurisdiction"] == "INT" else f" under {data['jurisdiction_short']} law"
+    where = "" if data["jurisdiction"] == "INT" else f" under {data['jurisdiction_adjective']} law"
     lead = "Assumes" if data["assumed"] else "For"
     return (f"{lead} {_lower_first(data['label'])}{where}: Shelf-Life v{data['edition']} says {span}; "
             f"the sentence uses {data['years']}." + (" Pick the kind of data you send to change it." if data["assumed"] else ""))
