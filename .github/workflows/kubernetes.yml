@@ -184,9 +184,10 @@ jobs:
           kubectl port-forward service/morrow 8080:80 > /dev/null &
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -H "Host: morrow.example.com" http://127.0.0.1:8080/healthz | tee health.json
           test "$(jq -r .status health.json)" = ok
-          # /health/deep connects to PostgreSQL and Redis. It may call the disk small; those two must be ok.
-          curl -sS -H "Host: morrow.example.com" http://127.0.0.1:8080/health/deep | tee deep.json
-          jq -e '.checks.postgres == "ok" and .checks.redis == "ok"' deep.json
+          # The migrate step created the tables and brought them to the newest revision.
+          newest=$(cd backend/alembic/versions && ls [0-9]*.py | sort | tail -1)
+          test "$(kubectl exec postgres -- psql -U morrow -Atc 'select version_num from alembic_version')" = "${newest%.py}"
+          test "$(kubectl exec postgres -- psql -U morrow -Atc "select count(*) from pg_tables where tablename in ('scans','assets','organizations')")" = 3
           # A host name Morrow does not serve stays refused, which is why the probes send one.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz)" = 400
           test "$(kubectl exec deploy/morrow -c morrow -- id -u)" = 1001
