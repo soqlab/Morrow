@@ -33,8 +33,15 @@ case "${1:-}" in
     # The subject of the serial number is the image's manifest digest, from the archive itself.
     digest="$(tar -xOf "$archive" index.json | sed -n 's/.*"digest":"\(sha256:[0-9a-f]*\)".*/\1/p' | head -1)"
     [ -n "$digest" ] || { echo "No manifest digest in $archive" >&2; exit 1; }
+    # --parallelism 1: syft catalogs in serial, so it finds packages in the same order every time.
+    # With parallel workers the order varies, and the order is not cosmetic: syft links Python
+    # packages by name within one site-packages directory, and when two dist-infos there share a
+    # name (setuptools vendors packaging and wheel under setuptools/_vendor/), whichever it found
+    # last takes every dependency edge of that name. normalize_cdx.py can't repair that afterwards,
+    # because the edges themselves differ, not just their order.
     cid="$(docker create --network none "$SYFT_IMAGE" scan oci-archive:/image.oci.tar \
-            -o cyclonedx-json --source-name "$name" --source-version "$version" -q)"
+            -o cyclonedx-json --source-name "$name" --source-version "$version" \
+            --parallelism 1 -q)"
     trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT INT TERM
     docker cp "$archive" "$cid:/image.oci.tar" >/dev/null
     docker start -a "$cid" | normalize "$name@$digest" > "$dest"

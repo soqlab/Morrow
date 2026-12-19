@@ -42,6 +42,13 @@ step to lock.
 - **SBOMs.** `scripts/release/normalize_cdx.py` replaces the generator's random `serialNumber` with
   a UUIDv5 of the subject (image name and digest) and its wall-clock timestamp with the commit time.
   It also sorts components and dependencies. Nothing the scanner found is removed.
+- **The scan itself.** syft runs with `--parallelism 1`. With parallel workers, the order it finds
+  packages in changes from run to run, and that changes more than the order. syft links Python
+  packages by name within one `site-packages` directory. The image has two dist-infos for
+  `packaging` and for `wheel` there: the installed ones, and the copies setuptools vendors under
+  `setuptools/_vendor/`. Whichever copy syft finds last gets every dependency edge of that name,
+  so two parallel scans of the same image could write different `dependencies`. Sorting can't fix
+  that afterwards. A serial scan finds them in the same order every time.
 - **Offline bundle.** `docker save` is not used, because what it writes depends on the Docker
   version and storage driver. `scripts/release/oci_bundle.py` writes the registry blobs themselves,
   each checked against its digest, in the layout `docker save` has used since Docker 25. That layout
