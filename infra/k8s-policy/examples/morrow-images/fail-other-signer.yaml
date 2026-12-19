@@ -1,0 +1,17 @@
+# Properly signed, but by another project's release workflow.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: other-signer
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+  containers:
+    - name: app
+      image: ghcr.io/stefanprodan/podinfo:7.0.0
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]

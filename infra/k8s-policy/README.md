@@ -17,7 +17,7 @@ that policy is for [Kyverno](https://kyverno.io).
 | `policies/istio-gateway.yaml` | Istio `Gateway` servers that terminate TLS | `maxProtocolVersion` turns TLS 1.3 off; `minProtocolVersion` is below TLS 1.2; `ecdhCurves` does not name X25519MLKEM768 |
 | `policies/envoy-gateway.yaml` | Envoy Gateway `ClientTrafficPolicy` with a `tls` section | The same three, in `maxVersion`, `minVersion` and `ecdhCurves` |
 | `policies/cert-manager.yaml` | cert-manager `Certificate` with `isCA: true` | The CA key is ECDSA P-256, or ECDSA with no size (P-256 up to cert-manager 1.21) |
-| `kyverno/morrow-images.yaml` | Pods that run `ghcr.io/soqlab/morrow` | The image is not signed by Morrow's release workflow |
+| `kyverno/morrow-images.yaml` | Pods that run `ghcr.io/soqlab/morrow` | Nothing signed by Morrow's release workflow vouches for the image |
 
 ## Use it
 
@@ -75,8 +75,9 @@ move off it.
 ## The image signature policy
 
 It accepts images signed without a long-lived key by `.github/workflows/release.yml` in this
-repository, running for a version tag: the identity in [SECURITY.md](../../SECURITY.md). Signatures
-start with release 1.0.0. While the package on ghcr.io is private, Kyverno needs a pull secret in its
+repository, running for a version tag: the identity in [SECURITY.md](../../SECURITY.md). Any signature
+by that identity on the image counts, the plain cosign one (from release 1.0.0) or a signed build
+attestation (release 0.7.0 has only those, and passes). While the package on ghcr.io is private, Kyverno needs a pull secret in its
 own namespace, named under `credentials` in the file. If the registry cannot be reached, pods still
 start.
 
@@ -85,5 +86,6 @@ start.
 `examples/` has files that must pass and files that must draw a warning, for every check. CI runs all
 of them (`.github/workflows/kubernetes.yml`): the admission policies with `test.sh` against real API
 servers of Kubernetes 1.34 and 1.37 and the real CRDs of Istio 1.32.2, Envoy Gateway 1.10.1 and
-cert-manager 1.22.0; the image policy with the Kyverno 1.20.0 command line against Morrow's released
-images. The examples check the policies, not the proxies: no ingress controller runs in CI.
+cert-manager 1.22.0; the image policy with `test-images.sh` and the Kyverno 1.20.0 command line. Every
+image under `ghcr.io/soqlab/morrow` is signed, so the two images that must fail are public ones from
+other projects, and that test widens which images the policy looks at, never who may sign. The examples check the policies, not the proxies: no ingress controller runs in CI.

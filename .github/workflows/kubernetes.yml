@@ -179,6 +179,7 @@ jobs:
 
       - name: Ask /healthz through the Service, and the worker for a ping
         run: |
+          exec > >(tee check.txt) 2>&1
           set -x
           kubectl port-forward service/morrow 8080:80 > /dev/null &
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -H "Host: morrow.example.com" http://127.0.0.1:8080/healthz | tee health.json
@@ -191,7 +192,7 @@ jobs:
           test "$(kubectl exec deploy/morrow -c morrow -- id -u)" = 1001
           kubectl exec deploy/morrow -c morrow -- sh -c 'touch /data/writable && ! touch /app/writable 2>/dev/null'
           kubectl exec deploy/morrow-worker -- sh -c 'celery -A tasks.celery_app inspect ping -t 20 -d "celery@$HOSTNAME"'
-          kubectl logs deploy/morrow-beat | grep -i "beat: starting"
+          timeout 60 sh -c 'until kubectl logs deploy/morrow-beat | grep -i "beat: starting"; do sleep 2; done'
           memory=$(kubectl exec deploy/morrow -c morrow -- cat /sys/fs/cgroup/memory.current)
           echo "::notice title=Idle API pod::$((memory / 1048576)) MiB of memory after the first requests"
 
@@ -206,7 +207,9 @@ jobs:
       - name: What went wrong
         if: failure()
         run: |
+          set +e
           {
+            echo "== checks"; tail -20 check.txt
             kubectl get pods -A -o wide
             kubectl get events -A --field-selector type=Warning | tail -15
             for d in morrow morrow-worker morrow-beat; do
@@ -288,13 +291,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: One signed and one unsigned Morrow release
+      - name: A signed release, an image signed by somebody else and an unsigned image
         run: |
           curl -fsSLo "$RUNNER_TEMP/kyverno.tgz" https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
           echo "06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2  $RUNNER_TEMP/kyverno.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/kyverno.tgz" -C "$RUNNER_TEMP" kyverno
           set +e
-          "$RUNNER_TEMP/kyverno" test infra/k8s-policy/examples/morrow-images --registry --detailed-results 2>&1 | tee out.txt
+          PATH="$RUNNER_TEMP:$PATH" bash infra/k8s-policy/test-images.sh 2>&1 | tee out.txt
           status=${PIPESTATUS[0]}
           [ "$status" = 0 ] || echo "::error title=Image signature policy::$(tail -30 out.txt | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"
           exit "$status"

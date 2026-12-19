@@ -1,9 +1,0 @@
-# Release 1.0.0 is signed by the release workflow.
-apiVersion: v1
-kind: Pod
-metadata:
-  name: signed-release
-spec:
-  containers:
-    - name: morrow
-      image: ghcr.io/soqlab/morrow:1.0.0-api

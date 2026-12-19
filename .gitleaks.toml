@@ -18,6 +18,7 @@ paths = [
     '''^backend/conftest\.py$''',
     '''^backend/test_admin_sso_mfa\.py$''',
     '''^scripts/scale/(bench|profile_endpoint)\.py$''',
+    '''^infra/helm/ci/production\.yaml$''',
 ]
 regexes = ['''^cHFjLXNjYW5uZXItdGVzdC1vbmx5LWtleS0zMmJ5dGU=$''']
 

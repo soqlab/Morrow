@@ -38,4 +38,4 @@ spec:
         (images.containers + images.initContainers + images.ephemeralContainers)
         .map(image, verifyImageSignatures(image, [attestors.release])).all(count, count > 0)
       message: >-
-        This image is not signed by Morrow's release workflow. Signed images start with release 1.0.0.
+        Nothing from Morrow's release workflow vouches for this image.

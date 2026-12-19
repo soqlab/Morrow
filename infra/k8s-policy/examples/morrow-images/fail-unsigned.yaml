@@ -1,0 +1,17 @@
+# No signature in its own repository: Kyverno publishes its signatures somewhere else.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unsigned
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+  containers:
+    - name: app
+      image: ghcr.io/kyverno/kyverno:v1.20.0
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]

@@ -1,9 +1,0 @@
-# Release 0.7.0 came before the cosign signature, so nothing vouches for it here.
-apiVersion: v1
-kind: Pod
-metadata:
-  name: unsigned-release
-spec:
-  containers:
-    - name: morrow
-      image: ghcr.io/soqlab/morrow:0.7.0-api
