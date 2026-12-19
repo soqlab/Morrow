@@ -13,6 +13,7 @@
   GET /watching              the domains you watch and what changed on them (signed in)
   GET /about-scanner         what Morrow's checker connects to, how often, and how to opt out
   GET /threat                the quantum threat board: cited evidence behind Morrow's quantum year
+  GET /simple                a proposed simpler front page: one box, one answer, one button (noindex, unlinked)
   GET /plain[...]            the same answers as plain HTML: no script, no stylesheet
 
 Every page view above is the same static file (static/instrument.html); the views read the
@@ -42,7 +43,7 @@ CSP = ("default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action
 CSP_PLAIN = CSP.replace("script-src 'self'", "script-src 'none'")
 
 VIEW_PREFIXES = ("/league", "/atlas", "/algorithms", "/trust", "/estate", "/vendors", "/changes", "/report",
-                 "/watching", "/about-scanner", "/threat")
+                 "/watching", "/about-scanner", "/threat", "/simple")
 _DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 #: Last labels that are file extensions, not top-level domains: /wp-login.php is a probe, not a site.
 #: (.zip and .mov are real TLDs and stay allowed.)
@@ -223,6 +224,12 @@ def create_instrument_router(deps: Any) -> APIRouter:
     @router.api_route("/threat", methods=["GET", "HEAD"])
     def instrument_view():
         return _view()
+
+    # A simpler front page, proposed next to the current one: not linked and not indexed while it is.
+    @router.api_route("/simple", methods=["GET", "HEAD"])
+    def simple_page():
+        return FileResponse(os.path.join(deps.static_dir, "simple.html"), media_type="text/html; charset=utf-8",
+                            headers={"Cache-Control": "public, max-age=0, must-revalidate", "X-Robots-Tag": "noindex"})
 
     # Your estate, a scan, an endpoint: the page is static; the data comes from your own signed-in
     # API calls (/scans, /search), so the page itself is public and shows nothing without them.

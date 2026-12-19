@@ -1,0 +1,44 @@
+/* /simple: one box, one answer, one button. Tokens come from instrument.css, the theme switch from
+ * feel.css. The question is a sentence and the input is the gap in it. Motion plays once, on an
+ * event: the line under the gap while a check runs, and the answer arriving. */
+.sp { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+.sp [hidden] { display: none !important; }
+.sp-top { display: flex; align-items: center; justify-content: space-between; min-height: 64px; padding: 0 var(--gutter); }
+.sp-main { flex: 1; display: grid; align-items: center; width: 100%; max-width: 1080px; margin: 0 auto; padding: 24px var(--gutter) 9vh; }
+.sp-ask, .sp-ans { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.sp-q { margin: 0; width: 100%; font: 650 clamp(38px, 7.4vw, 92px)/1.12 var(--sans); letter-spacing: -.035em; color: var(--text); text-wrap: balance; }
+.sp-q label { cursor: text; }
+.ins.sp .sp-q input { font: inherit; letter-spacing: inherit; color: var(--safe); background: linear-gradient(var(--safe), var(--safe)) 0 100% / 0 3px no-repeat, transparent; border: 0; border-bottom: 3px solid var(--line-2); border-radius: 0; padding: 0 0 .1em; margin: 0; width: min(100%, 8.2em); line-height: 1.25; min-width: 0; height: auto; box-shadow: none; outline: 0; transition: border-color var(--t-fast) var(--ease); }
+.ins.sp .sp-q input::placeholder { color: var(--dim); opacity: 1; }
+.ins.sp .sp-q input:focus, .ins.sp .sp-q input:focus-visible { outline: 0; border-bottom-color: var(--safe); }
+.sp-main[data-state="busy"] .sp-q input { background-size: 92% 3px; transition: background-size 14s cubic-bezier(.1, .7, .3, 1); }
+.sp-main[data-bad="1"] .sp-q input { border-bottom-color: var(--bad) !important; }
+.ins.sp .sp-go { display: inline-flex; align-items: center; justify-content: center; min-height: 60px; margin-top: clamp(32px, 5vw, 52px); padding: 0 38px; border: 0; border-radius: var(--r-pill); background: var(--safe); color: var(--safe-ink); font: 650 19px var(--sans); text-decoration: none; cursor: pointer; transition: transform 90ms ease-out, opacity var(--t-fast); }
+.ins.sp .sp-go:active { transform: scale(.975); }
+.ins.sp .sp-go:disabled { opacity: .55; cursor: default; }
+.sp a:focus-visible, .sp button:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
+.sp-note { margin: 20px 0 0; min-height: 3em; max-width: 56ch; text-wrap: balance; font: var(--fs-md)/1.5 var(--sans); color: var(--muted); }
+.sp-main[data-bad="1"] .sp-note { color: var(--bad); }
+.sp-site { margin: 0; max-width: 100%; font: 500 clamp(19px, 2.4vw, 28px)/1.3 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
+.sp-word { margin: .04em 0 .3em; font: 700 clamp(84px, 19vw, 232px)/.94 var(--sans); letter-spacing: -.055em; outline: 0; }
+/* Focus moves here so a screen reader hears the answer; it is not a control, so no ring. */
+.ins.sp .sp-word:focus, .ins.sp .sp-word:focus-visible { outline: 0; }
+.sp-ans[data-a="yes"] .sp-word { color: var(--safe); }
+.sp-ans[data-a="no"] .sp-word { color: var(--warn); }
+.sp-ans[data-a="unsure"] .sp-word { color: var(--text); font-size: clamp(52px, 10vw, 124px); }
+.sp-why { margin: 0; max-width: 34em; font: clamp(20px, 2.1vw, 26px)/1.42 var(--sans); color: var(--text); text-wrap: pretty; }
+.sp-also { margin: 16px 0 0; max-width: 40em; font: var(--fs-md)/1.5 var(--sans); color: var(--muted); }
+.ins.sp .sp-again { margin: 18px 0 0; min-height: 44px; padding: 0; border: 0; background: none; color: var(--muted); font: var(--fs-md) var(--sans); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.ins.sp .sp-again:hover { color: var(--text); }
+.sp-ans.sp-in > * { animation: sp-in .6s var(--ease) both; }
+.sp-ans.sp-in > .sp-why { animation-delay: .12s; }
+.sp-ans.sp-in > .sp-also, .sp-ans.sp-in > .sp-go, .sp-ans.sp-in > .sp-again { animation-delay: .22s; }
+@keyframes sp-in { from { opacity: 0; transform: translateY(14px); } }
+.sp-foot { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 20px var(--gutter) 28px; font: 13px var(--sans); }
+.sp-foot a { color: var(--dim); text-underline-offset: 3px; padding: 6px 0; }
+.sp-foot a:hover { color: var(--text); }
+@media (max-width: 560px) { .ins.sp .sp-go { width: 100%; } .ins.sp .sp-q input { width: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .sp-ans.sp-in > * { animation: none; }
+  .ins.sp .sp-go, .ins.sp .sp-q input, .sp-main[data-state="busy"] .sp-q input { transition: none; }
+}

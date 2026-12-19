@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- A simpler page at /simple, for review: one question ("Is your website safe from quantum computers?"), one answer, one button. It uses the same public check as the front page, which is unchanged. Nothing links to it and it asks search engines not to list it.
+
 ## [1.0.1] — 2026-12-19
 
 ### Added
