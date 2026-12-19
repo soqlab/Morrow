@@ -605,7 +605,7 @@ launched separately. Full reasoning in [section 11](#11-planned-public-osint-mod
 - [ ] Run `go-licenses report ./...` in `gateway/` to confirm the Go licences from metadata rather
       than knowledge, since that module graph is statically linked into a distributed binary.
 - [ ] Pin `redis:7-alpine` to `7.2`, or move to Valkey, if a fully permissive stack matters.
-- [ ] Tag an initial release (`v1.0.0`) so `CHANGELOG.md`'s `[Unreleased]` has a floor.
+- [x] Tag an initial release (`v1.0.0`) so `CHANGELOG.md`'s `[Unreleased]` has a floor.
 
 ### Could do
 
