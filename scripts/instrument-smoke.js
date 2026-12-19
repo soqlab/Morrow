@@ -227,7 +227,7 @@ async function main() {
     await page.goto(`${base}/${SMOKE_DOMAIN}?depth=plain&data=health&jur=GB&qday=2040`, { waitUntil: "networkidle" });
     await page.locator("#hv-cat").waitFor({ timeout: 15000 });
     clock = await page.locator("#hv-say").innerText();
-    assert.match(clock, /^UK health records need to stay private for at least 50 years, up to 100 \(Shelf-Life v0\.1\)\. Traffic captured today could be read around 2040/, clock);
+    assert.match(clock, /^UK health records need to stay private for at least 50 years, up to 100 \(Shelf-Life v0\.2\)\. Traffic captured today could be read around 2040/, clock);
     assert.match(clock, new RegExp(`that's ${year + 50 - 2040} to ${year + 100 - 2040} years too early\\.$`), clock);
     assert.equal((await page.locator("#hv-cat").innerText()).trim(), "Health records (UK): at least 50 years.");
     assert.equal(await page.locator("#hv-keep-o").innerText(), `100 years, until ${year + 100}`);
