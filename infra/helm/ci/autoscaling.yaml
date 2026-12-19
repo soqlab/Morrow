@@ -1,0 +1,7 @@
+# On top of production.yaml: several API pods, after the auxiliary state moved to PostgreSQL.
+autoscaling:
+  enabled: true
+persistence:
+  enabled: false
+env:
+  MORROW_AUXILIARY_STATE_MIGRATED: "1"

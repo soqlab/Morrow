@@ -1,0 +1,35 @@
+# cert-manager: certificate authorities on ECDSA P-256. Ordinary certificates with a P-256 key pass.
+# Fields: https://cert-manager.io/docs/reference/api-docs/#cert-manager.io/v1.CertificatePrivateKey
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: morrow-pq-cert-manager-ca
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["certificates"]
+  matchConditions:
+    - name: is-a-ca
+      expression: "has(object.spec.isCA) && object.spec.isCA"
+  validations:
+    # No size means P-256 up to cert-manager 1.21 and P-384 from 1.22, so the size has to be named.
+    - expression: >-
+        !has(object.spec.privateKey) || !has(object.spec.privateKey.algorithm)
+        || object.spec.privateKey.algorithm != 'ECDSA'
+        || (has(object.spec.privateKey.size) && object.spec.privateKey.size >= 384)
+      message: >-
+        This certificate authority has, or may get, an ECDSA P-256 key. Set privateKey.size to 384.
+        From 15 March 2027 Chrome, Edge and Apple stop trusting public certificate chains that
+        contain a P-256 CA. Chrome does not block a private CA that you install yourself.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: morrow-pq-cert-manager-ca
+spec:
+  policyName: morrow-pq-cert-manager-ca
+  validationActions: [Warn, Audit]

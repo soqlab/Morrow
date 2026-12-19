@@ -1,0 +1,18 @@
+# TLS is not terminated here, so there is nothing for this policy to judge.
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: shop
+  namespace: default
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      hosts:
+        - shop.example.com
+      tls:
+        mode: PASSTHROUGH

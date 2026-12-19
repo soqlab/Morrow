@@ -1,0 +1,11 @@
+# warning: ssl-protocols allows a version older than TLS 1.2
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingress-nginx-controller
+  namespace: default
+  labels:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/component: controller
+data:
+  ssl-protocols: TLSv1.1 TLSv1.2 TLSv1.3

@@ -1,0 +1,14 @@
+# A site's own certificate may keep a P-256 key: the March 2027 change is about CAs.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: example
+  namespace: default
+spec:
+  secretName: example-tls
+  issuerRef:
+    name: example-issuer
+  dnsNames: [shop.example.com]
+  privateKey:
+    algorithm: ECDSA
+    size: 256

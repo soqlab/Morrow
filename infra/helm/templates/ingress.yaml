@@ -18,11 +18,11 @@ spec:
     {{- toYaml .Values.ingress.tls | nindent 4 }}
   {{- end }}
   rules:
-    {{- range .Values.ingress.hosts }}
+    {{- range .Values.ingress.hosts | default (list (dict "host" (include "morrow.publicHost" .))) }}
     - host: {{ .host | quote }}
       http:
         paths:
-          {{- range .paths }}
+          {{- range .paths | default (list (dict "path" "/" "pathType" "Prefix")) }}
           - path: {{ .path }}
             pathType: {{ .pathType }}
             backend:

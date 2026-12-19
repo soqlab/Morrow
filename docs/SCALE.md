@@ -345,8 +345,8 @@ Raw runs: `scripts/scale/results/sqlite-100k-{before,after}-paired.json`. How to
   result; 100 and 200 users were not run. What the attempt did show:
   - With 4 workers each worker imports the app itself; on a loaded host that takes minutes, and
     uvicorn's default 5 s worker health check kills and restarts them in a loop. Pass
-    `--timeout-worker-healthcheck` when running several workers (the Helm chart runs `--workers 4`;
-    the Docker image runs one).
+    `--timeout-worker-healthcheck` when running several workers. The Docker image runs one, and so does
+    the Helm chart (until chart 1.1.0 it ran `--workers 4`).
   - **Rate limits.** All virtual users share one source IP, so the per-org-and-IP limit
     (`MORROW_RATE_LIMIT_MAX_REQUESTS`, default 240 a minute), slowapi's per-IP default
     (`MORROW_RATE_LIMIT_DEFAULT`, 300/minute) and the sign-in limit (`MORROW_RATE_LIMIT_AUTH`,

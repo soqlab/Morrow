@@ -1,0 +1,15 @@
+# warning: an ECDSA P-256 key
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: example
+  namespace: default
+spec:
+  secretName: example-tls
+  issuerRef:
+    name: example-issuer
+  isCA: true
+  commonName: example-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256

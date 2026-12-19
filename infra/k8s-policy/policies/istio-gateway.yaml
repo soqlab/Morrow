@@ -1,0 +1,45 @@
+# Istio Gateway: servers that terminate TLS.
+# Fields: https://istio.io/latest/docs/reference/config/networking/gateway/#ServerTLSSettings
+# ecdhCurves was added to this resource in Istio 1.32.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: morrow-pq-istio-gateway
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.istio.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["gateways"]
+  variables:
+    # PASSTHROUGH servers do not terminate TLS here, and ISTIO_MUTUAL follows the mesh settings.
+    - name: tls
+      expression: >-
+        has(object.spec.servers)
+        ? object.spec.servers.filter(s, has(s.tls) && has(s.tls.mode)
+        && s.tls.mode in ['SIMPLE', 'MUTUAL', 'OPTIONAL_MUTUAL']).map(s, s.tls) : []
+  validations:
+    - expression: >-
+        variables.tls.all(t, !has(t.maxProtocolVersion)
+        || t.maxProtocolVersion in ['TLS_AUTO', 'TLSV1_3'])
+      message: >-
+        tls.maxProtocolVersion turns TLS 1.3 off. Post-quantum key exchange exists only in TLS 1.3.
+    - expression: >-
+        variables.tls.all(t, !has(t.minProtocolVersion)
+        || t.minProtocolVersion in ['TLS_AUTO', 'TLSV1_2', 'TLSV1_3'])
+      message: "tls.minProtocolVersion allows a version older than TLS 1.2. Use TLSV1_2 or TLSV1_3."
+    - expression: "variables.tls.all(t, has(t.ecdhCurves) && 'X25519MLKEM768' in t.ecdhCurves)"
+      message: >-
+        tls.ecdhCurves does not name X25519MLKEM768. Use [X25519MLKEM768, X25519, P-256] (Istio 1.32
+        or later). Left empty, the answer depends on the Envoy version: its default list has
+        X25519MLKEM768 only from 1.40.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: morrow-pq-istio-gateway
+spec:
+  policyName: morrow-pq-istio-gateway
+  validationActions: [Warn, Audit]

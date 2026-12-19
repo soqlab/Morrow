@@ -1,0 +1,60 @@
+{{- if include "morrow.hasBroker" . }}
+{{- /*
+The API hands scans to Celery whenever the broker answers. Without a worker they stay queued for
+ever, and without the scheduler no scheduled scan, webhook retry or drift check ever runs.
+*/}}
+{{- range $component := list "worker" "beat" }}
+{{- $values := index $.Values $component }}
+{{- if $values.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "morrow.fullname" $ | trunc 56 | trimSuffix "-" }}-{{ $component }}
+  labels:
+    {{- include "morrow.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  {{- if eq $component "beat" }}
+  # Exactly one scheduler: two would run every schedule twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  replicas: {{ $values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "morrow.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+  template:
+    metadata:
+      annotations:
+        {{- include "morrow.podAnnotations" $ | nindent 8 }}
+      labels:
+        {{- include "morrow.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $component }}
+    spec:
+      {{- include "morrow.podSpec" $ | nindent 6 }}
+      containers:
+        - name: {{ $component }}
+          {{- include "morrow.container" $ | nindent 10 }}
+          env:
+            - name: APP_COMPONENT
+              value: {{ $component }}
+            - name: WORKER_ROLE
+              value: {{ $component }}
+            {{- if eq $component "worker" }}
+            - name: CELERY_CONCURRENCY
+              value: {{ $values.concurrency | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml $values.resources | nindent 12 }}
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+{{- end }}
+{{- end }}
+{{- end }}

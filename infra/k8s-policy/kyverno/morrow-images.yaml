@@ -1,0 +1,41 @@
+# Morrow's own images: the keyless cosign signature made by the release workflow (SECURITY.md).
+# Kyverno 1.20 or later. https://kyverno.io/docs/policy-types/image-validating-policy/
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: morrow-image-signature
+spec:
+  validationActions: [Warn, Audit]
+  # A registry or Sigstore outage does not stop pods from starting.
+  failurePolicy: Ignore
+  # Report only: do not rewrite tags to digests.
+  validationConfigurations:
+    mutateDigest: false
+    verifyDigest: false
+    required: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  # Morrow Shield (ghcr.io/soqlab/morrow-shield) is released by another workflow and not covered.
+  matchImageReferences:
+    - glob: "ghcr.io/soqlab/morrow:*"
+    - glob: "ghcr.io/soqlab/morrow@*"
+  # While the package is private, Kyverno needs a pull secret in its own namespace:
+  # credentials:
+  #   secrets: [ghcr-pull]
+  attestors:
+    - name: release
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: ^https://github\.com/soqlab/Morrow/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$
+  validations:
+    - expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers)
+        .map(image, verifyImageSignatures(image, [attestors.release])).all(count, count > 0)
+      message: >-
+        This image is not signed by Morrow's release workflow. Signed images start with release 1.0.0.

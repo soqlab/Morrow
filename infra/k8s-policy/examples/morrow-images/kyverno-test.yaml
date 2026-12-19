@@ -1,0 +1,21 @@
+# kyverno test infra/k8s-policy/examples/morrow-images --registry   (reads ghcr.io)
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: morrow-images
+policies:
+  - ../../kyverno/morrow-images.yaml
+resources:
+  - pass-signed-release.yaml
+  - fail-unsigned-release.yaml
+results:
+  - policy: morrow-image-signature
+    isImageValidatingPolicy: true
+    kind: Pod
+    resources: [signed-release]
+    result: pass
+  - policy: morrow-image-signature
+    isImageValidatingPolicy: true
+    kind: Pod
+    resources: [unsigned-release]
+    result: fail

@@ -108,7 +108,12 @@ checks and the go-live gate as the finish line. `docker-compose.prod.yml` on its
 managed Postgres and a proxy you already run, which is right for a cloud deployment;
 `deploy/single-host/compose.yml` is an overlay that adds both for a single box.
 
-`infra/helm` and `infra/gcp/cloudrun` are there for when one box stops being enough.
+`infra/helm` and `infra/gcp/cloudrun` are there for when one box stops being enough. The Helm chart
+runs the API, the worker and the scheduler against a PostgreSQL and Redis you provide; it names every
+value it still needs instead of starting with a default password.
+
+[infra/k8s-policy](infra/k8s-policy/README.md) is a set of Kubernetes admission policies that warn
+when a change would take a cluster's TLS below post-quantum-ready.
 
 ### Inside a company network, with no internet
 

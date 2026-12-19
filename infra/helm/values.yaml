@@ -1,4 +1,21 @@
-replicaCount: 2
+# Morrow on Kubernetes.
+#
+# The chart runs the API, a Celery worker and the scheduler. It does NOT install PostgreSQL or
+# Redis: give it the addresses of servers you run. It starts in production mode, so it refuses to
+# render until these are set (infra/helm/ci/production.yaml is a complete example):
+#
+#   publicUrl
+#   secrets.databaseUrl, redisUrl, pqVaultMasterKey, pqPlatformAdminKey, airlockSigningKey,
+#           jwtIssuer, jwtAudience, jwksUrl      (or secrets.existingSecret with all of them)
+
+# The address people open, without a path: https://morrow.example.com. Allowed host names, CORS and
+# the Ingress host come from it.
+publicUrl: ""
+# Other host names Morrow should answer to.
+extraAllowedHosts: []
+
+# API pods. More than one needs shared state: see env.MORROW_AUXILIARY_STATE_MIGRATED below.
+replicaCount: 1
 
 image:
   repository: ghcr.io/soqlab/morrow
@@ -14,19 +31,20 @@ serviceAccount:
   annotations: {}
   name: ""
 
-podAnnotations:
-  prometheus.io/scrape: "true"
-  prometheus.io/port: "8000"
-  prometheus.io/path: "/health"
+podAnnotations: {}
 
 podSecurityContext:
   runAsNonRoot: true
-  runAsUser: 1000
-  fsGroup: 1000
+  # appuser in backend/Dockerfile. /app and /data belong to it.
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  seccompProfile:
+    type: RuntimeDefault
 
 securityContext:
   allowPrivilegeEscalation: false
-  # The deployment mounts writable volumes at /data (SQLite state) and /tmp; nothing else is written.
+  # Writable volumes are mounted at /data (SQLite state) and /tmp; nothing else is written.
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
@@ -34,6 +52,7 @@ securityContext:
 service:
   type: ClusterIP
   port: 80
+  # The port the API listens on inside the pod.
   targetPort: 8000
 
 ingress:
@@ -42,15 +61,16 @@ ingress:
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: "50m"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
-  hosts:
-    - host: morrow.example.com
-      paths:
-        - path: /
-          pathType: Prefix
-  tls:
-    - secretName: morrow-tls
-      hosts:
-        - morrow.example.com
+  # Empty: one host, the one in publicUrl, with the path /.
+  hosts: []
+  #  - host: morrow.example.com
+  #    paths:
+  #      - path: /
+  #        pathType: Prefix
+  tls: []
+  #  - secretName: morrow-tls
+  #    hosts:
+  #      - morrow.example.com
 
 resources:
   requests:
@@ -60,72 +80,101 @@ resources:
     cpu: 2000m
     memory: 2Gi
 
+# Off by default: some features still keep state in a SQLite file that only one pod can use.
 autoscaling:
-  enabled: true
+  enabled: false
   minReplicas: 2
   maxReplicas: 10
   targetCPUUtilizationPercentage: 70
   targetMemoryUtilizationPercentage: 80
 
+# Runs the scans and jobs the API queues in Redis.
+worker:
+  enabled: true
+  replicaCount: 1
+  concurrency: 4
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+
+# The Celery scheduler: scheduled scans, webhook retries, drift checks. Always one pod.
+beat:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+# Creates and upgrades the PostgreSQL tables before the API starts.
+migrate:
+  enabled: true
+
+# The volume at /data of the API pod.
 persistence:
   enabled: true
   storageClass: ""
   accessMode: ReadWriteOnce
   size: 10Gi
 
-postgresql:
-  enabled: true
-  auth:
-    username: pq
-    password: changeme
-    database: pq
-  primary:
-    persistence:
-      enabled: true
-      size: 20Gi
-
-redis:
-  enabled: true
-  auth:
-    enabled: true
-    password: changeme
-  master:
-    persistence:
-      enabled: true
-      size: 5Gi
-
+# Plain settings, passed to every pod as environment variables. They win over what the chart
+# derives. For an evaluation without PostgreSQL, Redis or single sign-on, see ci/evaluation.yaml.
 env:
-  MORROW_AUTH_MODE: headers
+  MORROW_ENVIRONMENT: production
+  MORROW_AUTH_MODE: jwt
   MORROW_AUTH_REQUIRED: "1"
   MORROW_DEFAULT_ROLE: viewer
   MORROW_CORS_ALLOW_ALL: "0"
-  ENABLE_INPROCESS_SCHEDULER: "0"
-  WORKER_ROLE: api
+  MORROW_AIRLOCK_REQUIRE_AGENT_SIGNATURE: "1"
+  # "1" only after the steps in docs/FEATURE_STORE_POSTGRES_MIGRATION.md; needed for several replicas.
+  MORROW_AUXILIARY_STATE_MIGRATED: "0"
   PER_TARGET_TIMEOUT: "20"
 
-# Set these via --set or a values override file
+# Pass these from a file you do not commit, or manage the Secret yourself and name it here.
 secrets:
-  openaiApiKey: ""
+  # A Secret in the release namespace with the variables DATABASE_URL, MORROW_PRODUCT_DATABASE_URL,
+  # CELERY_BROKER_URL, CELERY_RESULT_BACKEND, MORROW_VAULT_MASTER_KEY, MORROW_PLATFORM_ADMIN_KEY,
+  # MORROW_AIRLOCK_SIGNING_KEY, MORROW_AUTH_JWT_ISSUER, MORROW_AUTH_JWT_AUDIENCE and
+  # MORROW_AUTH_JWT_JWKS_URL. The values below are then ignored.
+  existingSecret: ""
+  # postgresql://USER:PASSWORD@HOST:5432/DB (percent-encode special characters in the password)
+  databaseUrl: ""
+  # Optional: the owner role, used only to create and upgrade the tables, so that databaseUrl can
+  # be a role without those rights (docs/PRODUCTION_DEPLOYMENT_RUNBOOK.md, section 4a).
+  migrationDatabaseUrl: ""
+  # redis://:PASSWORD@HOST:6379/0
+  redisUrl: ""
+  redisResultUrl: ""  # defaults to redisUrl
+  # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
   pqVaultMasterKey: ""
+  # openssl rand -hex 32
   pqPlatformAdminKey: ""
+  # openssl rand -hex 32
+  airlockSigningKey: ""
   jwtIssuer: ""
   jwtAudience: ""
   jwksUrl: ""
+  openaiApiKey: ""  # optional
+
+# All three ask for /healthz. The startup probe allows five minutes for a slow first start.
+startupProbe:
+  periodSeconds: 5
+  failureThreshold: 60
 
 livenessProbe:
-  httpGet:
-    path: /healthz
-    port: 8000
-  initialDelaySeconds: 30
   periodSeconds: 15
+  timeoutSeconds: 5
   failureThreshold: 3
 
 readinessProbe:
-  httpGet:
-    path: /healthz
-    port: 8000
-  initialDelaySeconds: 10
   periodSeconds: 10
+  timeoutSeconds: 5
   failureThreshold: 3
 
 nodeSelector: {}
@@ -136,9 +185,7 @@ affinity:
       - weight: 100
         podAffinityTerm:
           labelSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/name
-                operator: In
-                values:
-                  - morrow
+            matchLabels:
+              app.kubernetes.io/name: morrow
+              app.kubernetes.io/component: api
           topologyKey: kubernetes.io/hostname

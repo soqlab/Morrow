@@ -1,0 +1,8 @@
+# Not the controller's ConfigMap, so the policy leaves it alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: some-app
+  namespace: default
+data:
+  ssl-protocols: TLSv1

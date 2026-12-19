@@ -1,0 +1,11 @@
+# warning: ssl-protocols leaves out TLSv1.3
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingress-nginx-controller
+  namespace: default
+  labels:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/component: controller
+data:
+  ssl-protocols: TLSv1.2
