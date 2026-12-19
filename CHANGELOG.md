@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-19
+
 ### Added
 - Kubernetes policy pack (infra/k8s-policy): admission policies that warn when a change would take a cluster's TLS below post-quantum-ready. Kubernetes' built-in ValidatingAdmissionPolicy checks the ingress-nginx ConfigMap, Istio `Gateway`, Envoy Gateway `ClientTrafficPolicy` (TLS 1.3 available, nothing below TLS 1.2, X25519MLKEM768 offered) and cert-manager CAs on ECDSA P-256; a Kyverno policy checks the cosign signature of Morrow's own images. Warn and audit only, never deny, until an admin changes it. Its README says what it cannot see: it reads configuration, not handshakes.
 - CI for Kubernetes (.github/workflows/kubernetes.yml): the Helm chart is linted, rendered and schema-checked with Helm 3 and 4 and installed into a kind cluster; every policy example runs against a real API server.

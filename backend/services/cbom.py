@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.0.1"
 SPEC_VERSION = "1.6"
 
 # CycloneDX 1.6 enum values, as constants because the obvious-looking words are not the valid ones:
