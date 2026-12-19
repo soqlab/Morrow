@@ -809,7 +809,7 @@
   function shelfLabel(sel) { return sel.k.label; }
   function lowerFirst(s) { return /^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s; }
   function upperFirst(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
-  /* "UK health records need to stay private for at least 50 years, up to 100 (Shelf-Life v0.1)." */
+  /* "UK health records need to stay private for at least 50 years, up to 100 (Shelf-Life v0.2)." */
   function shelfClause(sel, edition) {
     var e = sel.e, name = (sel.j.adjective ? sel.j.adjective + " " + lowerFirst(sel.k.label) : sel.k.label);
     var span = e.min === e.max && !e.open_ended ? yrs(e.max) : "at least " + yrs(e.min) + (e.max > e.min ? ", up to " + e.max + (e.open_ended ? " or more" : "") : " or more");
@@ -913,7 +913,7 @@
       var label = esc(shelfLabel(sel) + place_);
       var fall = sel.code !== sel.req ? " Shelf-Life v" + esc(edition) + " has no " + esc(shelfIndex(cat).jur[sel.req].short) + " entry for " + esc(lowerFirst(sel.k.label)) + "; this is the " + (sel.code === "INT" ? "jurisdiction-neutral" : esc(sel.j.short)) + " one." : "";
       var srcLink = '<a href="' + esc(cat.attribution.source_url) + '" rel="noopener">Shelf-Life v' + esc(edition) + "</a>";
-      var range = e.min === e.max ? yrs(e.max) : e.min + " to " + e.max + (e.open_ended ? "+" : "") + " years";
+      var range = e.min === e.max && !e.open_ended ? yrs(e.max) : e.min === e.max ? e.max + "+ years" : e.min + " to " + e.max + (e.open_ended ? "+" : "") + " years";
       out.innerHTML = byDepth({
         plain: label + ": at least " + esc(yrs(e.min)) + "." + fall,
         standard: label + ": " + esc(range) + "; the dial uses " + esc(yrs(e.years)) + ". " + esc(shelfBasis(e)) + fall + " " + srcLink + ".",

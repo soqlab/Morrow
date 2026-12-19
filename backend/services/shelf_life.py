@@ -3,11 +3,11 @@
 The harvest clock (services/decrypt_window.harvest, static/instrument.js) asks "how long must the
 data stay private?". Shelf-Life (https://github.com/soqlab/shelf-life, CC BY 4.0, SOQLAB and
 contributors) answers it per data category and jurisdiction, with the legal basis, reasoning and
-citations. Edition 0.1 is vendored, unchanged, in data/shelf-life/ (see the NOTICE there) so it
+citations. Edition 0.2 is vendored, unchanged, in data/shelf-life/ (see the NOTICE there) so it
 works offline.
 
 The file is checked before use: its SHA-256 must equal both the pinned :data:`EXPECTED_SHA256` and
-the published ``v0.1.json.sha256`` next to it. A file that does not match is logged and not used;
+the published ``v0.2.json.sha256`` next to it. A file that does not match is logged and not used;
 the clock then falls back to its own example buttons. Loaded once per process.
 """
 
@@ -22,12 +22,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-EDITION = "0.1"
+EDITION = "0.2"
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "shelf-life")
-CATALOGUE_FILE = "v0.1.json"
-#: SHA-256 of the published edition 0.1 file. Pinned here as well as read from v0.1.json.sha256, so
+CATALOGUE_FILE = "v0.2.json"
+#: SHA-256 of the published edition 0.2 file. Pinned here as well as read from v0.2.json.sha256, so
 #: a changed catalogue with a regenerated checksum file is still refused.
-EXPECTED_SHA256 = "0ef2f4a341acaa803ae9833060465466cc9cfb2a3aea6852922cc0351671541a"
+EXPECTED_SHA256 = "05c863bcc6ba67a945161b9aa25e97512d14b1b92121c45f55867ba9bd5a66d1"
 SOURCE_URL = "https://github.com/soqlab/shelf-life"
 LICENCE = "CC BY 4.0"
 LICENCE_URL = "https://creativecommons.org/licenses/by/4.0/"
@@ -57,22 +57,24 @@ LABELS: Dict[str, Tuple[str, bool]] = {
 JURISDICTION_SHORT: Dict[str, Tuple[str, str]] = {
     # code: (short name, adjective)
     "EU": ("EU", "EU"), "GB": ("UK", "UK"), "US": ("US", "US"), "DE": ("Germany", "German"),
-    "CA": ("Canada", "Canadian"), "AU": ("Australia", "Australian"), "INT": ("any jurisdiction", ""),
+    "CA": ("Canada", "Canadian"), "AU": ("Australia", "Australian"),
+    "FR": ("France", "French"), "SG": ("Singapore", "Singapore"), "IN": ("India", "Indian"),
+    "CA-ON": ("Ontario", "Ontario"), "INT": ("any jurisdiction", ""),
 }
 #: Jurisdictions a person can choose (INT applies on its own when a category has nothing else).
-CHOOSABLE = ("EU", "GB", "US", "DE", "CA", "AU")
-#: Country-code TLDs whose jurisdiction is obvious. EU member states map to EU (except Germany,
-#: which has its own entries); anything else is left to the person's choice.
-_EU_MEMBER_TLDS = ("at", "be", "bg", "hr", "cy", "cz", "dk", "ee", "fi", "fr", "gr", "hu", "ie", "it", "lv", "lt",
+CHOOSABLE = ("EU", "GB", "US", "DE", "FR", "CA", "CA-ON", "AU", "SG", "IN")
+#: Country-code TLDs whose jurisdiction is obvious. EU member states map to EU (except Germany
+#: and France, which have their own entries); anything else is left to the person's choice.
+_EU_MEMBER_TLDS = ("at", "be", "bg", "hr", "cy", "cz", "dk", "ee", "fi", "gr", "hu", "ie", "it", "lv", "lt",
                    "lu", "mt", "nl", "pl", "pt", "ro", "sk", "si", "es", "se", "eu")
 TLD_JURISDICTIONS: Dict[str, str] = {
     **{tld: "EU" for tld in _EU_MEMBER_TLDS},
-    "de": "DE", "uk": "GB", "us": "US", "gov": "US", "mil": "US", "ca": "CA", "au": "AU",
+    "de": "DE", "fr": "FR", "sg": "SG", "in": "IN", "uk": "GB", "us": "US", "gov": "US", "mil": "US", "ca": "CA", "au": "AU",
 }
 #: When a category has no entry for the chosen jurisdiction: the jurisdiction-neutral entry, then
 #: the wider law that contains it, then these in order.
-_PARENT = {"DE": "EU"}
-_FALLBACK_ORDER = ("INT", "EU", "US", "GB", "DE", "CA", "AU")
+_PARENT = {"DE": "EU", "FR": "EU", "CA-ON": "CA"}
+_FALLBACK_ORDER = ("INT", "EU", "US", "GB", "DE", "CA", "AU", "FR", "SG", "IN", "CA-ON")
 BASIS_WORDS = {
     "legal_minimum": "set by law",
     "legal_retention": "a legal retention period",
@@ -185,8 +187,8 @@ def pick(entries: Dict[str, Dict[str, Any]], category: str, jurisdiction: Option
     """The entry for a category in a jurisdiction, and the jurisdiction it really came from.
 
     ``entries`` is keyed by ``<category>/<jurisdiction>``. When the jurisdiction has no entry the
-    jurisdiction-neutral one is used, then the law that contains it (Germany -> EU), then the first
-    of EU, US, UK, Germany, Canada, Australia that has one. Returns (None, None) for an unknown
+    jurisdiction-neutral one is used, then the law that contains it (Germany -> EU, Ontario -> Canada),
+    then the first in _FALLBACK_ORDER that has one. Returns (None, None) for an unknown
     category.
     """
     jur = str(jurisdiction or "").upper()
@@ -209,7 +211,7 @@ def _trim(entry: Dict[str, Any]) -> Dict[str, Any]:
              for b in entry.get("legal_basis") or [] if b.get("status") == "verified" and b.get("url")]
     return {
         "id": entry["id"], "category": entry["data_category"]["id"], "jurisdiction": entry["jurisdiction"]["code"],
-        "min": rec.get("min"), "max": rec.get("max"), "value": rec.get("value"),
+        "min": rec.get("min", rec.get("value")), "max": rec.get("max", rec.get("value")), "value": rec.get("value"),
         "open_ended": bool(rec.get("open_ended")), "basis": rec.get("basis"),
         "basis_words": BASIS_WORDS.get(str(rec.get("basis")), str(rec.get("basis") or "")),
         "confidence": entry.get("confidence"), "years": slider_years(entry), "citations": cites,

@@ -10,7 +10,7 @@
   GET /api/public/history/{domain}.atom   Atom feed, one entry per grade change
   GET /api/public/basis                   the decrypt years and their cited source
   GET /api/public/shelf-life              how long data must stay private, by category and jurisdiction
-                                          (Shelf-Life v0.1, CC BY 4.0; services/shelf_life.py)
+                                          (Shelf-Life v0.2, CC BY 4.0; services/shelf_life.py)
   GET /api/public/risk-sentence           the quantum risk in one sentence (services/risk_sentence.py):
                                           ?host=&state=&fixable=&data=&jur=&observed=&others=
   GET /api/public/exposure/{domain}       the outside services it depends on, worst first; ?fresh=1

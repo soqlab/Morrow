@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- Shelf-Life edition 0.2 (82 entries, was 51): the harvest clock and the risk sentence now cover France, Singapore, India and Ontario and more of Canadian law; .fr, .sg and .in domains default to their own law
+
 ## [1.0.0] — 2026-12-19
 
 ### Added

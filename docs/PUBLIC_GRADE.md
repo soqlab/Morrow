@@ -128,7 +128,7 @@ the source is NIST FIPS 203.
 ### How long the data must stay private: Shelf-Life
 
 The harvest clock on `/<domain>` also needs the other side of Mosca's inequality: how long the
-data sent today has to stay secret. That comes from **Shelf-Life v0.1**
+data sent today has to stay secret. That comes from **Shelf-Life v0.2**
 (<https://github.com/soqlab/shelf-life>, *Shelf-Life: confidentiality lifetimes of data
 categories*, SOQLAB and contributors, CC BY 4.0): 51 entries, 13 data categories, the EU, UK, US,
 Germany, Canada, Australia and one jurisdiction-neutral entry, each with a range, its basis
@@ -328,7 +328,7 @@ Also under `/api/public`, also unauthenticated, GET only, same CORS policy. Test
 | Route | What it returns |
 |---|---|
 | `GET /basis` | The decrypt years and their source, from `services/decrypt_window.py`: `{decrypt_year_low, decrypt_year_high, source_label, source_url, basis, pq_basis, pq_source_url}`. The public grade's `exposure` and the console's per-endpoint `decrypt_window` are built from the same module, so they never quote different dates. |
-| `GET /shelf-life` | Shelf-Life v0.1, how long each kind of data must stay private by jurisdiction, trimmed for the harvest clock (see "How long the data must stay private" above). CC BY 4.0, SOQLAB and contributors. |
+| `GET /shelf-life` | Shelf-Life v0.2, how long each kind of data must stay private by jurisdiction, trimmed for the harvest clock (see "How long the data must stay private" above). CC BY 4.0, SOQLAB and contributors. |
 | `GET /build` | `{commit, commit_short, source, repository, commit_url, started_at, rubric_version, python}`. `commit` comes from the first set variable of `MORROW_GIT_COMMIT`, `RENDER_GIT_COMMIT`, `SOURCE_COMMIT`, `GIT_COMMIT` and must match `^[0-9a-f]{7,40}$`; otherwise it is `null` (and `source` names nothing). It is never guessed. |
 | `GET /deploys?limit=50` | The deploy transparency log, newest first: `{entries: [{seq, commit, first_seen, prev_hash, entry_hash}], head_hash, chain_ok, count, genesis_hash, hash_rule}`. `chain_ok` is computed over every row on each request. |
 | `GET /manifest` | The page file list (below). |

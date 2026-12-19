@@ -39,7 +39,7 @@ def test_at_risk_names_the_assumed_data_the_about_year_the_range_the_deadline_an
     assert out["readable_from"] == LOW and out["secret_until"] == 2096 and out["exposed"] is True
     assert out["data"]["assumed"] is True and out["data"]["category"] == "personal-data-general"
     assert out["data"]["jurisdiction"] == "EU" and out["data"]["jurisdiction_assumed"] is True
-    assert out["assumption"].startswith("Assumes personal data under EU law: Shelf-Life v0.1 says 10 to 70 years")
+    assert out["assumption"].startswith("Assumes personal data under EU law: Shelf-Life v0.2 says 10 to 70 years")
     assert "Pick the kind of data" in out["assumption"]
     assert out["estimate"]["is_estimate"] is True and out["estimate"]["source_url"] == dw.EXPOSURE_SOURCE_URL
     assert {c["id"] for c in out["choices"]["categories"]} >= {"health-records", "personal-data-general"}

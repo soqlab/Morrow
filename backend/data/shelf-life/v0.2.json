@@ -1,7 +1,7 @@
 {
   "$schema": "../schema/shelf-life.schema.json",
   "title": "Shelf-Life: confidentiality lifetimes of data categories",
-  "edition": "0.1",
+  "edition": "0.2",
   "date": "2026-11-14",
   "status": "published",
   "license": {
@@ -101,14 +101,34 @@
       "scope_note": "Federal law. Länder law and professional codes may add requirements."
     },
     {
+      "code": "FR",
+      "name": "France",
+      "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+    },
+    {
       "code": "CA",
       "name": "Canada (federal)",
-      "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered in v0.1."
+      "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
+    },
+    {
+      "code": "CA-ON",
+      "name": "Canada: Ontario",
+      "scope_note": "Ontario provincial law, given as an example of provincial health-information law. Other provinces differ."
     },
     {
       "code": "AU",
       "name": "Australia (Commonwealth)",
-      "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+      "scope_note": "Commonwealth law. State and territory health-records law is not covered."
+    },
+    {
+      "code": "SG",
+      "name": "Singapore",
+      "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+    },
+    {
+      "code": "IN",
+      "name": "India",
+      "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
     },
     {
       "code": "INT",
@@ -248,9 +268,9 @@
         },
         {
           "instrument": "Records Management Code of Practice (NHS England)",
-          "provision": "Retention schedule",
-          "url": "https://transform.england.nhs.uk/information-governance/guidance/records-management-code/",
-          "quote_or_summary": "England's equivalent of the Welsh code. Could not be retrieved for this edition (site unreachable from the editors' tooling); not used for any value.",
+          "provision": "Appendix II, retention schedule: care records",
+          "url": "https://digital.nhs.uk/data-and-information/information-governance/guidance/records-management-code-of-practice/appendix-ii/retention-schedule-care-records",
+          "quote_or_summary": "England's equivalent of the Welsh code, now published by NHS England Digital (the former transform.england.nhs.uk address no longer resolves). Retried for edition 0.2: the page refused automated access (HTTP 403) and the england.nhs.uk copy returned no content. Not used for any value.",
           "retrieved": "2026-11-14",
           "status": "unverified"
         }
@@ -399,6 +419,166 @@
       "confidence": "medium"
     },
     {
+      "id": "health-records/FR",
+      "data_category": {
+        "id": "health-records",
+        "name": "Health and medical records",
+        "definition": "Information about a person's physical or mental health, including the provision of health care, that reveals health status (cf. GDPR Art. 4(15))."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 120,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Hospital medical record: 20 years from the patient's last stay or outpatient consultation; for minors at least until the 28th birthday; if the patient dies within 10 years of the last visit, 10 years from death.",
+          "years_min": 20,
+          "trigger": "last stay or consultation",
+          "legal_basis_index": 1
+        }
+      ],
+      "reasoning": "French law separates retention from secrecy. Hospitals keep the medical record for 20 years from the last stay (CSP R1112-7), but medical secrecy (CSP L1110-4; criminal offence under Code pénal art. 226-13) has no end date. Public-archive law sets the clearest statutory period: documents whose communication would breach medical secrecy are closed until 25 years after the person's death, or 120 years after birth if the date of death is unknown (Code du patrimoine L213-2 I.2°). Counted from creation, that is the patient's remaining lifetime plus 25 years, capped at 120 years for a record created at birth. Scope: public archives (including public hospitals); private records are covered by secrecy without a time limit. Medium confidence because the archive rule governs public archives only.",
+      "legal_basis": [
+        {
+          "instrument": "Code du patrimoine",
+          "provision": "art. L213-2, I, 2°",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043887707",
+          "quote_or_summary": "Medical secrecy: « Vingt-cinq ans à compter de la date du décès de l'intéressé »; if the date of death is unknown, « cent vingt ans à compter de la date de naissance ». (Public archives that would breach medical secrecy are closed until 25 years after death, or 120 years after birth.)",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code de la santé publique",
+          "provision": "art. R1112-7",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000036658351/",
+          "quote_or_summary": "« est conservé pendant une durée de vingt ans à compter de la date du dernier séjour de son titulaire » (or last outpatient consultation). For minors, retention runs at least to the 28th birthday; if the patient dies less than 10 years after the last visit, « le dossier est conservé pendant une durée de dix ans à compter de la date du décès ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code de la santé publique",
+          "provision": "art. L1110-4, I",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043895798",
+          "quote_or_summary": "The patient « a droit au respect de sa vie privée et du secret des informations la concernant. » Breach is punishable by one year's imprisonment and a EUR 15,000 fine. No time limit.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code pénal",
+          "provision": "art. 226-13",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006417945",
+          "quote_or_summary": "« La révélation d'une information à caractère secret par une personne qui en est dépositaire soit par état ou par profession ... est punie d'un an d'emprisonnement et de 15 000 euros d'amende. » (Professional-secrecy offence; no time limit.)",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Health data sent today over classically encrypted links (patient portals, HL7/FHIR APIs, backups, inter-hospital transfers) will still be harmful to disclose when a cryptographically relevant quantum computer may exist. NIST IR 8547 names medical records as an example of long-term-sensitive data.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
+      "id": "health-records/CA",
+      "data_category": {
+        "id": "health-records",
+        "name": "Health and medical records",
+        "definition": "Information about a person's physical or mental health, including the provision of health care, that reveals health status (cf. GDPR Art. 4(15))."
+      },
+      "jurisdiction": {
+        "code": "CA",
+        "name": "Canada (federal)",
+        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 100,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Health records in Canada are mostly governed by provincial law (see the Ontario entry). Federal law sets the outer limits for federal institutions and for private-sector organisations subject to PIPEDA: PIPEDA allows disclosure without consent only after the earlier of 100 years from the record's creation and 20 years after the person's death (s. 7(3)(h)); the Privacy Act stops protecting information about people dead for more than 20 years (s. 3(m)). Counted from creation, that is the patient's remaining lifetime plus 20 years, capped at 100 years. Medium confidence: the rule is general, not health-specific, and provincial law usually applies instead.",
+      "legal_basis": [
+        {
+          "instrument": "Personal Information Protection and Electronic Documents Act (PIPEDA)",
+          "provision": "s. 7(3)(h)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/section-7.html",
+          "quote_or_summary": "An organisation may disclose personal information without the individual's knowledge or consent if the disclosure is 'made after the earlier of (i) one hundred years after the record containing the information was created, and (ii) twenty years after the death of the individual whom the information is about'.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Privacy Act (R.S.C. 1985, c. P-21)",
+          "provision": "s. 3, definition of 'personal information', para. (m)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/P-21/section-3.html",
+          "quote_or_summary": "For the purposes of sections 7, 8 and 26 [use and disclosure], 'personal information' does not include (m) information about an individual who has been dead for more than twenty years.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Health data sent today over classically encrypted links (patient portals, HL7/FHIR APIs, backups, inter-hospital transfers) will still be harmful to disclose when a cryptographically relevant quantum computer may exist. NIST IR 8547 names medical records as an example of long-term-sensitive data.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
+      "id": "health-records/CA-ON",
+      "data_category": {
+        "id": "health-records",
+        "name": "Health and medical records",
+        "definition": "Information about a person's physical or mental health, including the provision of health care, that reveals health status (cf. GDPR Art. 4(15))."
+      },
+      "jurisdiction": {
+        "code": "CA-ON",
+        "name": "Canada: Ontario",
+        "scope_note": "Ontario provincial law, given as an example of provincial health-information law. Other provinces differ."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 120,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Physicians' records: at least 10 years after the last entry, or until 10 years after the patient's 18th birthday, or until the physician ceases to practise, whichever occurs first (subject to s. 19(2)).",
+          "years_min": 10,
+          "trigger": "last entry",
+          "legal_basis_index": 1
+        }
+      ],
+      "reasoning": "Ontario law sets the protection period directly: PHIPA stops applying to personal health information after the earlier of 120 years after the record was created and 50 years after the person's death (s. 9(1)). Counted from creation, that is the patient's remaining lifetime plus 50 years, capped at 120 years. Physicians' retention duties are much shorter (10 years after the last entry, O. Reg. 114/94 s. 19). Other provinces have their own statutes and periods.",
+      "legal_basis": [
+        {
+          "instrument": "Personal Health Information Protection Act, 2004 (Ontario), S.O. 2004, c. 3, Sch. A",
+          "provision": "s. 9(1)",
+          "url": "https://www.ontario.ca/laws/docs/04p03_e.doc",
+          "quote_or_summary": "'This Act does not apply to personal health information about an individual after the earlier of 120 years after a record containing the information was created and 50 years after the death of the individual.'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Ontario Regulation 114/94 (General) under the Medicine Act, 1991",
+          "provision": "s. 19(1)",
+          "url": "https://www.ontario.ca/laws/docs/940114_e.doc",
+          "quote_or_summary": "'A member shall retain the records required by regulation for at least ten years after the date of the last entry in the record, or until ten years after the day on which the patient reached or would have reached the age of eighteen years, or until the member ceases to practise medicine, whichever occurs first, subject to subsection (2).'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Health data sent today over classically encrypted links (patient portals, HL7/FHIR APIs, backups, inter-hospital transfers) will still be harmful to disclose when a cryptographically relevant quantum computer may exist. NIST IR 8547 names medical records as an example of long-term-sensitive data.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "high"
+    },
+    {
       "id": "health-records/AU",
       "data_category": {
         "id": "health-records",
@@ -408,7 +588,7 @@
       "jurisdiction": {
         "code": "AU",
         "name": "Australia (Commonwealth)",
-        "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+        "scope_note": "Commonwealth law. State and territory health-records law is not covered."
       },
       "recommended_confidentiality_years": {
         "min": 50,
@@ -438,6 +618,113 @@
       "hndl_notes": "High HNDL relevance. Health data sent today over classically encrypted links (patient portals, HL7/FHIR APIs, backups, inter-hospital transfers) will still be harmful to disclose when a cryptographically relevant quantum computer may exist. NIST IR 8547 names medical records as an example of long-term-sensitive data.",
       "last_reviewed": "2026-11-14",
       "confidence": "medium"
+    },
+    {
+      "id": "health-records/SG",
+      "data_category": {
+        "id": "health-records",
+        "name": "Health and medical records",
+        "definition": "Information about a person's physical or mental health, including the provision of health care, that reveals health status (cf. GDPR Art. 4(15))."
+      },
+      "jurisdiction": {
+        "code": "SG",
+        "name": "Singapore",
+        "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 100,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Electronic medical records: patient's lifetime plus 6 years ('lifetime' is 110 years if the date of death is unknown).",
+          "trigger": "death",
+          "legal_basis_index": 1
+        },
+        {
+          "summary": "Paper inpatient records, adults: 15 years from the last day of stay, consultation or treatment.",
+          "years_min": 15,
+          "trigger": "end of treatment",
+          "legal_basis_index": 1
+        },
+        {
+          "summary": "Paper inpatient records, minors: until the patient is 24, or 15 years from the last day, whichever is later.",
+          "years_min": 15,
+          "trigger": "end of treatment",
+          "legal_basis_index": 1
+        },
+        {
+          "summary": "Outpatient records: 6 years from the last consultation or treatment (unless high-risk).",
+          "years_min": 6,
+          "trigger": "end of treatment",
+          "legal_basis_index": 1
+        }
+      ],
+      "reasoning": "Singapore sets medical-record retention by national guideline (MOH): electronic records are kept for the patient's lifetime plus 6 years. The PDPA's disclosure and protection obligations apply to a deceased person's data until 10 years after death, and the Act stops applying to records at least 100 years old (s. 4(4)). Counted from creation, that is the patient's remaining lifetime plus 10 years, capped at 100 years. The lower value reflects an adult patient; medium confidence because the PDPA rule is general, not health-specific.",
+      "legal_basis": [
+        {
+          "instrument": "Personal Data Protection Act 2012 (2020 Revised Edition)",
+          "provision": "s. 4(4)",
+          "url": "https://sso.agc.gov.sg/Act/PDPA2012?ProvIds=pr4-",
+          "quote_or_summary": "'This Act does not apply in respect of — (a) personal data about an individual that is contained in a record that has been in existence for at least 100 years; or (b) personal data about a deceased individual, except that the provisions relating to the disclosure of personal data and section 24 (protection of personal data) apply in respect of personal data about an individual who has been dead for 10 years or less.'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Ministry of Health, Circular No. 84/2022: Amendments to the National Guidelines for Retention Periods of Medical Records",
+          "provision": "Annex A, Table 1; para 2(g)",
+          "url": "https://isomer-user-content.by.gov.sg/7/48fa5e8e-2beb-432d-8973-f03ac7252438/moh-cir-84-2022-amendments-to-the-national-guidlines-for-retention-periods.pdf",
+          "quote_or_summary": "Electronic records: 'Lifetime +6 years'. Paper inpatient, adults: '15 years from last day of: (i) stay in the facility, or (ii) consultation or treatment'; minors: 'Until the patient is 24 years of age; or 15 years from last day of ..., whichever is later'. Outpatient: '6 years from last day of consultation or treatment'. ''Lifetime' means a patient's actual lifetime or 110 years where the actual time of death of the patient is unknown.'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Health data sent today over classically encrypted links (patient portals, HL7/FHIR APIs, backups, inter-hospital transfers) will still be harmful to disclose when a cryptographically relevant quantum computer may exist. NIST IR 8547 names medical records as an example of long-term-sensitive data.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
+      "id": "health-records/IN",
+      "data_category": {
+        "id": "health-records",
+        "name": "Health and medical records",
+        "definition": "Information about a person's physical or mental health, including the provision of health care, that reveals health status (cf. GDPR Art. 4(15))."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 100,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Physicians' records of indoor (in-patient) patients: 3 years from the start of treatment.",
+          "years_min": 3,
+          "trigger": "start of treatment",
+          "legal_basis_index": 0
+        }
+      ],
+      "reasoning": "Indian law sets no confidentiality period for health data and no post-mortem data protection. The medical-ethics regulations require in-patient records to be kept for only 3 years, which is a retention minimum, not a measure of harm. Harm from disclosure (discrimination, insurance, employment, stigma) lasts the patient's remaining lifetime and often affects relatives. Same estimate as the EU entry.",
+      "legal_basis": [
+        {
+          "instrument": "Indian Medical Council (Professional Conduct, Etiquette and Ethics) Regulations, 2002 (amended up to 8 October 2016)",
+          "provision": "reg. 1.3.1",
+          "url": "https://nmc.org.in/storage/cms/Ethics-Regulations-2002.pdf",
+          "quote_or_summary": "'Every physician shall maintain the medical records pertaining to his / her indoor patients for a period of 3 years from the date of commencement of the treatment'.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Health data sent today over classically encrypted links (patient portals, HL7/FHIR APIs, backups, inter-hospital transfers) will still be harmful to disclose when a cryptographically relevant quantum computer may exist. NIST IR 8547 names medical records as an example of long-term-sensitive data.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
     },
     {
       "id": "genetic-data/EU",
@@ -778,6 +1065,63 @@
       "confidence": "low"
     },
     {
+      "id": "financial-account-payment/FR",
+      "data_category": {
+        "id": "financial-account-payment",
+        "name": "Financial account and payment data",
+        "definition": "Account identifiers, balances, transaction histories, payment card data and customer due-diligence records held by financial institutions and merchants."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 25,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "AML customer records: 5 years after account closure or end of the relationship; transaction records: 5 years after execution.",
+          "years_min": 5,
+          "trigger": "account closure / end of relationship / transaction",
+          "legal_basis_index": 0
+        },
+        {
+          "summary": "Accounting documents and vouchers: 10 years.",
+          "years_min": 10,
+          "trigger": "creation",
+          "legal_basis_index": 1
+        }
+      ],
+      "reasoning": "Anti-money-laundering law sets a retention period of about five years after a customer relationship ends; that is how long records must be kept, not how long they stay sensitive. Payment card numbers usually expire within 3 to 5 years, but account numbers, balances, transaction histories and due-diligence files (identity documents, source of wealth) keep value for fraud, extortion and profiling much longer. Estimate: 10 to 25 years from creation.",
+      "legal_basis": [
+        {
+          "instrument": "Code monétaire et financier",
+          "provision": "art. L561-12",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000041577784",
+          "quote_or_summary": "Customer records: « conservent pendant cinq ans à compter de la clôture de leurs comptes ou de la cessation de leurs relations avec eux »; transactions: kept « pendant cinq ans à compter de leur exécution ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code de commerce",
+          "provision": "art. L123-22",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327/",
+          "quote_or_summary": "« Les documents comptables et les pièces justificatives sont conservés pendant dix ans. »",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Card numbers expire and accounts are closed, which limits direct fraud value; transaction histories, balances and customer due-diligence files (identity documents, source of wealth) keep value for profiling, extortion and identity fraud far longer.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
       "id": "financial-account-payment/CA",
       "data_category": {
         "id": "financial-account-payment",
@@ -787,7 +1131,7 @@
       "jurisdiction": {
         "code": "CA",
         "name": "Canada (federal)",
-        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered in v0.1."
+        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
       },
       "recommended_confidentiality_years": {
         "min": 10,
@@ -828,7 +1172,7 @@
       "jurisdiction": {
         "code": "AU",
         "name": "Australia (Commonwealth)",
-        "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+        "scope_note": "Commonwealth law. State and territory health-records law is not covered."
       },
       "recommended_confidentiality_years": {
         "min": 10,
@@ -851,6 +1195,94 @@
           "provision": "s. 286(2)",
           "url": "https://www.legislation.gov.au/C2004A00818/latest/text",
           "quote_or_summary": "The financial records must be retained for 7 years after the transactions covered by the records are completed.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Card numbers expire and accounts are closed, which limits direct fraud value; transaction histories, balances and customer due-diligence files (identity documents, source of wealth) keep value for profiling, extortion and identity fraud far longer.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "financial-account-payment/SG",
+      "data_category": {
+        "id": "financial-account-payment",
+        "name": "Financial account and payment data",
+        "definition": "Account identifiers, balances, transaction histories, payment card data and customer due-diligence records held by financial institutions and merchants."
+      },
+      "jurisdiction": {
+        "code": "SG",
+        "name": "Singapore",
+        "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 25,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Bank AML/CFT records: at least 5 years after the business relationship ends or the transaction completes.",
+          "years_min": 5,
+          "trigger": "end of relationship / transaction",
+          "legal_basis_index": 0
+        }
+      ],
+      "reasoning": "Anti-money-laundering law sets a retention period of about five years after a customer relationship ends; that is how long records must be kept, not how long they stay sensitive. Payment card numbers usually expire within 3 to 5 years, but account numbers, balances, transaction histories and due-diligence files (identity documents, source of wealth) keep value for fraud, extortion and profiling much longer. Estimate: 10 to 25 years from creation. Customer information held by banks is also protected by banking secrecy (Banking Act 1970 s. 47); its text could not be retrieved for this edition and it is not relied on.",
+      "legal_basis": [
+        {
+          "instrument": "MAS Notice 626 (Prevention of Money Laundering and Countering the Financing of Terrorism – Banks), 28 March 2024",
+          "provision": "para 12.3",
+          "url": "https://www.mas.gov.sg/-/media/mas-media-library/regulation/notices/amld/notice-626/mas-notice-626-dated-28-march-2024.pdf",
+          "quote_or_summary": "Records kept for 'a period of at least 5 years following the termination of such business relations or completion of such wire transfers, value transfers or transactions' (12.3(a)) and 'a period of at least 5 years following the completion of the transaction' (12.3(b)).",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Card numbers expire and accounts are closed, which limits direct fraud value; transaction histories, balances and customer due-diligence files (identity documents, source of wealth) keep value for profiling, extortion and identity fraud far longer.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "financial-account-payment/IN",
+      "data_category": {
+        "id": "financial-account-payment",
+        "name": "Financial account and payment data",
+        "definition": "Account identifiers, balances, transaction histories, payment card data and customer due-diligence records held by financial institutions and merchants."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 25,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Transaction records: 5 years from the transaction.",
+          "years_min": 5,
+          "trigger": "transaction",
+          "legal_basis_index": 0
+        },
+        {
+          "summary": "Identity records: 5 years after the business relationship ends or the account is closed, whichever is later.",
+          "years_min": 5,
+          "trigger": "account closure",
+          "legal_basis_index": 0
+        }
+      ],
+      "reasoning": "Anti-money-laundering law sets a retention period of about five years after a customer relationship ends; that is how long records must be kept, not how long they stay sensitive. Payment card numbers usually expire within 3 to 5 years, but account numbers, balances, transaction histories and due-diligence files (identity documents, source of wealth) keep value for fraud, extortion and profiling much longer. Estimate: 10 to 25 years from creation. PMLA also requires reporting entities to keep this information confidential (s. 12(2)), without a time limit.",
+      "legal_basis": [
+        {
+          "instrument": "Prevention of Money-laundering Act, 2002",
+          "provision": "s. 12(2) to (4)",
+          "url": "https://fiuindia.gov.in/files/AML_Legislation/pmla_2002.html",
+          "quote_or_summary": "Information 'shall be kept confidential'. Transaction records 'shall be maintained for a period of five years from the date of transaction'; identity records 'shall be maintained for a period of five years after the business relationship ... has ended or the account has been closed, whichever is later'.",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -1023,6 +1455,97 @@
       "confidence": "low"
     },
     {
+      "id": "tax-records/FR",
+      "data_category": {
+        "id": "tax-records",
+        "name": "Tax records",
+        "definition": "Tax returns, return information, and the books, vouchers and records kept to support them."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 75,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Books, registers and supporting documents: 6 years from the last transaction (certain registers 10 years).",
+          "years_min": 6,
+          "years_max": 10,
+          "trigger": "last transaction",
+          "legal_basis_index": 0
+        },
+        {
+          "summary": "From 1 January 2027: 10 years from the last transaction (applies to documents whose retention period expires after that date).",
+          "years_min": 10,
+          "trigger": "last transaction",
+          "legal_basis_index": 1
+        },
+        {
+          "summary": "Accounting documents and vouchers (commercial law): 10 years.",
+          "years_min": 10,
+          "trigger": "creation",
+          "legal_basis_index": 3
+        }
+      ],
+      "reasoning": "Tax retention periods exist so the tax authority can audit; they do not measure how long a return stays sensitive. Returns reveal income, assets, dependants, health-related deductions and business relationships, which stay useful for fraud, extortion and profiling for most of the taxpayer's life. Estimate: 20 to 75 years from filing. Tax officials are bound by professional secrecy with no time limit (LPF L103). Public archives relating to tax and customs offences are closed for 25 years from the document date (Code du patrimoine L213-2 I.1°), a short benchmark that covers only part of the category.",
+      "legal_basis": [
+        {
+          "instrument": "Livre des procédures fiscales",
+          "provision": "art. L102 B (version in force to 31 December 2026)",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000041471233/",
+          "quote_or_summary": "« doivent être conservés pendant un délai de six ans à compter de la date de la dernière opération »; certain registers « sont conservés pendant dix ans à compter du 31 décembre de l'année de l'opération ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Livre des procédures fiscales",
+          "provision": "art. L102 B (version in force from 1 January 2027)",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000053189496/2029-01-01",
+          "quote_or_summary": "« sont conservés pendant un délai de dix ans à compter de la date de la dernière opération »; applies « aux documents et aux pièces dont le délai de conservation expire après le 1er janvier 2027 ». (Retention rises from 6 to 10 years.)",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Livre des procédures fiscales",
+          "provision": "art. L103",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000048638066",
+          "quote_or_summary": "« L'obligation du secret professionnel, telle qu'elle est définie aux articles 226-13 et 226-14 du code pénal » applies to everyone involved in tax assessment, control, collection or litigation. No time limit.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code de commerce",
+          "provision": "art. L123-22",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006219327/",
+          "quote_or_summary": "« Les documents comptables et les pièces justificatives sont conservés pendant dix ans. »",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code du patrimoine",
+          "provision": "art. L213-2, I, 1°",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043887707",
+          "quote_or_summary": "Archives whose communication would harm, among others, the search for tax and customs offences or business secrecy: « Vingt-cinq ans à compter de la date du document ou du document le plus récent inclus dans le dossier ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Returns expose income, assets, dependants and business relationships. Value for fraud decays slowly; value for profiling, extortion and intelligence lasts for the taxpayer's life.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
       "id": "tax-records/CA",
       "data_category": {
         "id": "tax-records",
@@ -1032,7 +1555,7 @@
       "jurisdiction": {
         "code": "CA",
         "name": "Canada (federal)",
-        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered in v0.1."
+        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
       },
       "recommended_confidentiality_years": {
         "min": 20,
@@ -1048,13 +1571,21 @@
           "legal_basis_index": 0
         }
       ],
-      "reasoning": "Tax retention periods (3 to 10 years) exist so the tax authority can audit; they do not measure how long a return stays sensitive. Returns reveal income, assets, dependants, health-related deductions and business relationships, which stay useful for fraud, extortion and profiling for most of the taxpayer's life. Estimate: 20 to 75 years from filing.",
+      "reasoning": "Tax retention periods (3 to 10 years) exist so the tax authority can audit; they do not measure how long a return stays sensitive. Returns reveal income, assets, dependants, health-related deductions and business relationships, which stay useful for fraud, extortion and profiling for most of the taxpayer's life. Estimate: 20 to 75 years from filing. Taxpayer information held by the government is confidential under s. 241 with no time limit.",
       "legal_basis": [
         {
           "instrument": "Income Tax Act (R.S.C. 1985, c. 1 (5th Supp.))",
           "provision": "s. 230(4)(b)",
           "url": "https://laws-lois.justice.gc.ca/eng/acts/I-3.3/section-230.html",
           "quote_or_summary": "Records and books of account must be retained until the expiration of six years from the end of the last taxation year to which they relate (unless another period is prescribed).",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Income Tax Act (R.S.C. 1985, c. 1 (5th Supp.))",
+          "provision": "s. 241(1)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/I-3.3/section-241.html",
+          "quote_or_summary": "'Except as authorized by this section, no official or other representative of a government entity shall' knowingly provide or allow access to taxpayer information. No time limit.",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -1073,7 +1604,7 @@
       "jurisdiction": {
         "code": "AU",
         "name": "Australia (Commonwealth)",
-        "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+        "scope_note": "Commonwealth law. State and territory health-records law is not covered."
       },
       "recommended_confidentiality_years": {
         "min": 20,
@@ -1096,6 +1627,110 @@
           "provision": "s. 262A(4)",
           "url": "https://www.legislation.gov.au/C1936A00027/latest/text",
           "quote_or_summary": "Records must be retained until the end of 5 years after they were prepared or obtained, or the completion of the transactions or acts to which they relate, whichever is later.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Returns expose income, assets, dependants and business relationships. Value for fraud decays slowly; value for profiling, extortion and intelligence lasts for the taxpayer's life.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "tax-records/SG",
+      "data_category": {
+        "id": "tax-records",
+        "name": "Tax records",
+        "definition": "Tax returns, return information, and the books, vouchers and records kept to support them."
+      },
+      "jurisdiction": {
+        "code": "SG",
+        "name": "Singapore",
+        "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 75,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Company records: at least 5 years from the relevant Year of Assessment.",
+          "years_min": 5,
+          "trigger": "year of assessment",
+          "legal_basis_index": 0
+        }
+      ],
+      "reasoning": "Tax retention periods exist so the tax authority can audit; they do not measure how long a return stays sensitive. Returns reveal income, assets, dependants, health-related deductions and business relationships, which stay useful for fraud, extortion and profiling for most of the taxpayer's life. Estimate: 20 to 75 years from filing.",
+      "legal_basis": [
+        {
+          "instrument": "Inland Revenue Authority of Singapore: Record keeping requirements (corporate income tax)",
+          "provision": "Retention period",
+          "url": "https://www.iras.gov.sg/taxes/corporate-income-tax/basics-of-corporate-income-tax/record-keeping-requirements",
+          "quote_or_summary": "'Your company must retain its records for at least 5 years from the relevant YA.' (Income Tax Act 1947.)",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Returns expose income, assets, dependants and business relationships. Value for fraud decays slowly; value for profiling, extortion and intelligence lasts for the taxpayer's life.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "tax-records/IN",
+      "data_category": {
+        "id": "tax-records",
+        "name": "Tax records",
+        "definition": "Tax returns, return information, and the books, vouchers and records kept to support them."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 75,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Books of account of specified professions: 7 tax years from the end of the relevant tax year.",
+          "years_min": 7,
+          "trigger": "end of tax year",
+          "legal_basis_index": 1
+        },
+        {
+          "summary": "GST accounts and records: 72 months from the due date of the annual return.",
+          "years_min": 6,
+          "trigger": "due date of annual return",
+          "legal_basis_index": 2
+        }
+      ],
+      "reasoning": "Tax retention periods exist so the tax authority can audit; they do not measure how long a return stays sensitive. Returns reveal income, assets, dependants, health-related deductions and business relationships, which stay useful for fraud, extortion and profiling for most of the taxpayer's life. Estimate: 20 to 75 years from filing. The Income-tax Act, 2025 replaced the 1961 Act from 1 April 2026; the 2026 Rules set a 7-year retention period for professionals' books.",
+      "legal_basis": [
+        {
+          "instrument": "Income-tax Act, 2025 (No. 30 of 2025)",
+          "provision": "s. 1(3), s. 62(1) and (3)(d), s. 536(1)",
+          "url": "https://egazette.gov.in/WriteReadData/2025/265620.pdf",
+          "quote_or_summary": "'it shall come into force on the 1st April, 2026.' Persons 'shall keep and maintain such books of account and other documents'; the Board may prescribe '(d) the period for which such books of account and other documents are to be retained.' 'The Income-tax Act, 1961 is hereby repealed.'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Income-tax Rules, 2026",
+          "provision": "r. 46(9)",
+          "url": "https://wm.incometaxindia.gov.in/web/guest/w/rule-46-5",
+          "quote_or_summary": "Books of account and documents 'shall be kept and maintained for a period of seven tax years from the end of the relevant tax year.' (Specified professions.)",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Central Goods and Services Tax Act, 2017",
+          "provision": "s. 36",
+          "url": "https://cbic-gst.gov.in/pdf/CGST-Act-Updated-30092020.pdf",
+          "quote_or_summary": "Accounts and records to be retained 'until the expiry of seventy-two months from the due date of furnishing of annual return for the year pertaining to such accounts and records'.",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -1228,6 +1863,118 @@
       "confidence": "low"
     },
     {
+      "id": "employment-hr/FR",
+      "data_category": {
+        "id": "employment-hr",
+        "name": "Employment and HR records",
+        "definition": "Personnel files: recruitment, pay, performance, discipline, occupational health and termination records."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 50,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Employer's copy of payslips: 5 years.",
+          "years_min": 5,
+          "trigger": "issue of payslip",
+          "legal_basis_index": 0
+        },
+        {
+          "summary": "Electronic payslips: kept available to the employee for 50 years, or until the employee reaches the age referred to in Code du travail L1237-5 plus six years.",
+          "years_max": 50,
+          "trigger": "issue of payslip",
+          "legal_basis_index": 1
+        }
+      ],
+      "reasoning": "Statutory retention for personnel and payroll records is short. Personnel files combine identity data, pay, health, performance and disciplinary records; disclosure can damage a person's career and reputation for the rest of their working life and after. Estimate: 10 years for routine payroll data, up to 50 years for files containing health or disciplinary material. French law itself requires electronic payslips to stay available to the employee for up to 50 years (Code du travail D3243-8), which supports the upper end.",
+      "legal_basis": [
+        {
+          "instrument": "Code du travail",
+          "provision": "art. L3243-4",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000020625846",
+          "quote_or_summary": "« L'employeur conserve un double des bulletins de paie des salariés » (or the electronic payslips) for five years.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code du travail",
+          "provision": "art. D3243-8",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000033627046/",
+          "quote_or_summary": "Electronic payslips must remain available either « pendant une durée de cinquante ans » or until « l'âge mentionné au dernier alinéa de l'article L. 1237-5, augmenté de six ans ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. HR systems and payroll feeds carry identity data, pay, health and disciplinary information that stays sensitive for the rest of a working life and beyond.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "employment-hr/CA",
+      "data_category": {
+        "id": "employment-hr",
+        "name": "Employment and HR records",
+        "definition": "Personnel files: recruitment, pay, performance, discipline, occupational health and termination records."
+      },
+      "jurisdiction": {
+        "code": "CA",
+        "name": "Canada (federal)",
+        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 50,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Employment records under the Canada Labour Code: at least 36 months after the work is performed.",
+          "years_min": 3,
+          "trigger": "work performed",
+          "legal_basis_index": 0
+        },
+        {
+          "summary": "Records of the employee's employment: at least 36 months after termination of employment.",
+          "years_min": 3,
+          "trigger": "end of employment",
+          "legal_basis_index": 1
+        }
+      ],
+      "reasoning": "Statutory retention for personnel and payroll records is short. Personnel files combine identity data, pay, health, performance and disciplinary records; disclosure can damage a person's career and reputation for the rest of their working life and after. Estimate: 10 years for routine payroll data, up to 50 years for files containing health or disciplinary material. Scope: federally regulated employers; provincial employment-standards law applies to most others.",
+      "legal_basis": [
+        {
+          "instrument": "Canada Labour Code (R.S.C. 1985, c. L-2)",
+          "provision": "s. 252(2)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/L-2/section-252.html",
+          "quote_or_summary": "'Every employer shall make and keep for a period of at least 36 months after work is performed the records required to be kept by regulations made under paragraph 264(1)(a)'.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Canada Labour Standards Regulations (C.R.C., c. 986)",
+          "provision": "s. 24(1) and (2)",
+          "url": "https://laws-lois.justice.gc.ca/eng/regulations/C.R.C.,_c._986/section-24.html",
+          "quote_or_summary": "Records to be kept 'for a period of at least 36 months after the date of termination of employment' (s. 24(1)); 'Every employer shall keep, for at least three years after work is performed by an employee' the prescribed records (s. 24(2)).",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. HR systems and payroll feeds carry identity data, pay, health and disciplinary information that stays sensitive for the rest of a working life and beyond.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
       "id": "employment-hr/AU",
       "data_category": {
         "id": "employment-hr",
@@ -1237,7 +1984,7 @@
       "jurisdiction": {
         "code": "AU",
         "name": "Australia (Commonwealth)",
-        "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+        "scope_note": "Commonwealth law. State and territory health-records law is not covered."
       },
       "recommended_confidentiality_years": {
         "min": 10,
@@ -1260,6 +2007,89 @@
           "provision": "s. 535(1)",
           "url": "https://www.legislation.gov.au/C2009A00028/latest/text",
           "quote_or_summary": "An employer must make, and keep for 7 years, employee records of the kind prescribed by the regulations in relation to each of its employees.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. HR systems and payroll feeds carry identity data, pay, health and disciplinary information that stays sensitive for the rest of a working life and beyond.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "employment-hr/SG",
+      "data_category": {
+        "id": "employment-hr",
+        "name": "Employment and HR records",
+        "definition": "Personnel files: recruitment, pay, performance, discipline, occupational health and termination records."
+      },
+      "jurisdiction": {
+        "code": "SG",
+        "name": "Singapore",
+        "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 50,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Employment Act records: latest two years for current employees; for ex-employees, the last two years kept for one year after they leave.",
+          "years_min": 1,
+          "years_max": 2,
+          "trigger": "creation / end of employment",
+          "legal_basis_index": 0
+        }
+      ],
+      "reasoning": "Statutory retention for personnel and payroll records is short. Personnel files combine identity data, pay, health, performance and disciplinary records; disclosure can damage a person's career and reputation for the rest of their working life and after. Estimate: 10 years for routine payroll data, up to 50 years for files containing health or disciplinary material.",
+      "legal_basis": [
+        {
+          "instrument": "Ministry of Manpower: Employment records",
+          "provision": "How long to keep records",
+          "url": "https://www.mom.gov.sg/employment-practices/employment-records",
+          "quote_or_summary": "'For current employees: Latest two years.' 'For ex-employees: Last two years, to be kept for one year after the employee leaves employment.' Applies to employees covered by the Employment Act.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. HR systems and payroll feeds carry identity data, pay, health and disciplinary information that stays sensitive for the rest of a working life and beyond.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "employment-hr/IN",
+      "data_category": {
+        "id": "employment-hr",
+        "name": "Employment and HR records",
+        "definition": "Personnel files: recruitment, pay, performance, discipline, occupational health and termination records."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 50,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Wage registers and records (Code on Wages, 2019): 5 years.",
+          "years_min": 5,
+          "trigger": "creation",
+          "legal_basis_index": 0
+        }
+      ],
+      "reasoning": "Statutory retention for personnel and payroll records is short. Personnel files combine identity data, pay, health, performance and disciplinary records; disclosure can damage a person's career and reputation for the rest of their working life and after. Estimate: 10 years for routine payroll data, up to 50 years for files containing health or disciplinary material.",
+      "legal_basis": [
+        {
+          "instrument": "Ministry of Labour and Employment: Compliance Handbook for Employers under the Four Labour Codes",
+          "provision": "section 3.3 (Code on Wages, 2019)",
+          "url": "https://www.labour.gov.in/static/uploads/2026/02/83978455025732b99b0165def80ab171.pdf",
+          "quote_or_summary": "'The record shall be preserved for period of 5 years.' (Official guidance summarising the Code on Wages; the Rules themselves were not reviewed.)",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -1405,6 +2235,86 @@
           "retrieved": "2026-11-14",
           "status": "verified",
           "language": "de"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Privilege and professional secrecy have no expiry. Litigation strategy, M&A advice and criminal-defence files can be damaging decades later, and attackers specifically target law firms.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
+      "id": "legal-privileged/FR",
+      "data_category": {
+        "id": "legal-privileged",
+        "name": "Legally privileged material and case files",
+        "definition": "Lawyer-client communications and case files covered by legal professional privilege or professional secrecy."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 15,
+        "max": 50,
+        "open_ended": true,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Legal professional privilege and professional secrecy have no expiry: the duty continues after the matter and the client relationship end. Estimate: at least 15 years (covering long-stop limitation periods and long-running disputes), commonly 50 years for criminal, family and corporate matters, open-ended for the most sensitive material. In France, consultations and correspondence between lawyer and client are covered by professional secrecy with no stated time limit (Loi n° 71-1130 art. 66-5), and disclosure is a criminal offence (Code pénal art. 226-13).",
+      "legal_basis": [
+        {
+          "instrument": "Loi n° 71-1130 du 31 décembre 1971 portant réforme de certaines professions judiciaires et juridiques",
+          "provision": "art. 66-5",
+          "url": "https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000023780802",
+          "quote_or_summary": "« les consultations adressées par un avocat à son client ou destinées à celui-ci, les correspondances échangées entre le client et son avocat » ... are « couvertes par le secret professionnel ». No time limit is stated.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code pénal",
+          "provision": "art. 226-13",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006417945",
+          "quote_or_summary": "Disclosure of secret information by a person who holds it by profession is punishable by one year's imprisonment and a EUR 15,000 fine. No time limit.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Privilege and professional secrecy have no expiry. Litigation strategy, M&A advice and criminal-defence files can be damaging decades later, and attackers specifically target law firms.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
+      "id": "legal-privileged/IN",
+      "data_category": {
+        "id": "legal-privileged",
+        "name": "Legally privileged material and case files",
+        "definition": "Lawyer-client communications and case files covered by legal professional privilege or professional secrecy."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 15,
+        "max": 50,
+        "open_ended": true,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Legal professional privilege and professional secrecy have no expiry: the duty continues after the matter and the client relationship end. Estimate: at least 15 years (covering long-stop limitation periods and long-running disputes), commonly 50 years for criminal, family and corporate matters, open-ended for the most sensitive material. Indian law states this expressly: the advocate's duty not to disclose client communications 'continues after the professional service has ceased' (Bharatiya Sakshya Adhiniyam 2023 s. 132, which replaced Evidence Act 1872 s. 126).",
+      "legal_basis": [
+        {
+          "instrument": "Bharatiya Sakshya Adhiniyam, 2023 (No. 47 of 2023)",
+          "provision": "s. 132(1) and Explanation",
+          "url": "https://egazette.gov.in/WriteReadData/2023/250882.pdf",
+          "quote_or_summary": "'No advocate, shall at any time be permitted, unless with his client's express consent, to disclose any communication made to him in the course and for the purpose of his service'. 'The obligation stated in this section continues after the professional service has ceased.'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
         }
       ],
       "hndl_notes": "High HNDL relevance. Privilege and professional secrecy have no expiry. Litigation strategy, M&A advice and criminal-defence files can be damaging decades later, and attackers specifically target law firms.",
@@ -1573,6 +2483,101 @@
       "confidence": "medium"
     },
     {
+      "id": "government-classified/FR",
+      "data_category": {
+        "id": "government-classified",
+        "name": "Government classified and official information",
+        "definition": "Official information classified or withheld by public bodies for national security, defence, international relations or policy reasons. Included as general guidance only; national classification rules govern."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 100,
+        "open_ended": true,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "General guidance only: classified information is governed by national security rules, not by this catalogue. Public archives whose communication would harm national-defence secrecy are closed for 50 years from the document date (Code du patrimoine L213-2 I.3°). Since 2021 some categories (military and nuclear installations, war materiel, intelligence methods, deterrence) stay closed beyond 50 years until an event such as loss of operational value; documents on the safety of intelligence personnel are closed for 100 years (I.5°); archives that would allow the design or use of weapons of mass destruction are never communicable (II). Hence 50 to 100 years, open-ended.",
+      "legal_basis": [
+        {
+          "instrument": "Code du patrimoine",
+          "provision": "art. L213-2, I, 3°",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043887707",
+          "quote_or_summary": "National-defence secrecy and others: « Cinquante ans à compter de la date du document »; certain defence categories run longer, for example « jusqu'à la date de la perte de leur valeur opérationnelle ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code du patrimoine",
+          "provision": "art. L213-2, I, 5° and II",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043887707",
+          "quote_or_summary": "100 years for, among others, documents whose communication would harm the safety of intelligence personnel. II: « Ne peuvent être consultées les archives publiques » that would allow the design, manufacture, use or location of nuclear, radiological, biological, chemical or similar weapons (never communicable).",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance; this is the case HNDL was first described for. Classification periods of 25-75 years exceed every published estimate of when a cryptographically relevant quantum computer could exist. Follow your national authority's guidance; this entry is orientation only.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "high"
+    },
+    {
+      "id": "government-classified/CA",
+      "data_category": {
+        "id": "government-classified",
+        "name": "Government classified and official information",
+        "definition": "Official information classified or withheld by public bodies for national security, defence, international relations or policy reasons. Included as general guidance only; national classification rules govern."
+      },
+      "jurisdiction": {
+        "code": "CA",
+        "name": "Canada (federal)",
+        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
+      },
+      "recommended_confidentiality_years": {
+        "value": 20,
+        "open_ended": true,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "General guidance only: classified information is governed by national security rules, not by this catalogue. Federal access law excludes Cabinet confidences for 20 years (Access to Information Act s. 69(1), (3)(a)) and protects advice and recommendations for 20 years (s. 21). The exemption for international affairs and defence (s. 15) has no time limit. 20 years is the legal default; security material is open-ended.",
+      "legal_basis": [
+        {
+          "instrument": "Access to Information Act (R.S.C. 1985, c. A-1)",
+          "provision": "s. 69(1) and (3)(a)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/A-1/section-69.html",
+          "quote_or_summary": "'This Part does not apply to confidences of the Queen's Privy Council for Canada,' ... Subsection (1) does not apply to '(a) confidences of the Queen's Privy Council for Canada that have been in existence for more than twenty years'.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Access to Information Act (R.S.C. 1985, c. A-1)",
+          "provision": "s. 15(1)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/A-1/section-15.html",
+          "quote_or_summary": "'The head of a government institution may refuse to disclose any record requested under this Part' that could reasonably be expected to be injurious to the conduct of international affairs, the defence of Canada or the detection, prevention or suppression of subversive or hostile activities. No time limit.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Access to Information Act (R.S.C. 1985, c. A-1)",
+          "provision": "s. 21(1)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/A-1/section-21.html",
+          "quote_or_summary": "Advice, recommendations and accounts of consultations may be withheld 'if the record came into existence less than twenty years prior to the request.'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance; this is the case HNDL was first described for. Classification periods of 25-75 years exceed every published estimate of when a cryptographically relevant quantum computer could exist. Follow your national authority's guidance; this entry is orientation only.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
       "id": "government-classified/AU",
       "data_category": {
         "id": "government-classified",
@@ -1582,22 +2587,74 @@
       "jurisdiction": {
         "code": "AU",
         "name": "Australia (Commonwealth)",
-        "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+        "scope_note": "Commonwealth law. State and territory health-records law is not covered."
       },
       "recommended_confidentiality_years": {
         "min": 21,
         "max": 31,
+        "open_ended": true,
         "basis": "legal_minimum",
         "counted_from": "creation_or_transmission"
       },
       "legal_retention_periods": [],
-      "reasoning": "General guidance only: classified information is governed by national security rules, not by this catalogue. Commonwealth records created after 2000 enter the open access period 21 years after the creation year; Cabinet notebooks after 31 years (Archives Act 1983 s. 3(7), s. 22A). Exempt records can be withheld longer; those exemptions were not reviewed for v0.1.",
+      "reasoning": "General guidance only: classified information is governed by national security rules, not by this catalogue. Commonwealth records created after 2000 enter the open access period 21 years after the creation year; Cabinet notebooks after 31 years (Archives Act 1983 s. 3(7), s. 22A). Records in the open access period can still be withheld as exempt records under s. 33, which sets no time limit: for example where disclosure could reasonably be expected to damage the security, defence or international relations of the Commonwealth (s. 33(1)(a)), or would disclose information communicated in confidence by a foreign government that it says is still confidential (s. 33(1)(b)). The value is therefore open-ended for security material.",
       "legal_basis": [
         {
           "instrument": "Archives Act 1983 (Cth)",
           "provision": "s. 3(7) and s. 22A",
           "url": "https://www.legislation.gov.au/C2004A02796/latest/text",
           "quote_or_summary": "Commonwealth records created after 2000 enter the open access period on 1 January of the year 21 years after the creation year (records before 1980: 31 years, phased in between). Cabinet notebooks created after 1990: 31 years after the creation year. Exempt records may still be withheld.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Archives Act 1983 (Cth)",
+          "provision": "s. 33(1)(a), (b) and (g)",
+          "url": "https://www.legislation.gov.au/C2004A02796/latest/text",
+          "quote_or_summary": "A Commonwealth record is an exempt record if it contains '(a) information or matter the disclosure of which under this Act could reasonably be expected to cause damage to the security, defence or international relations of the Commonwealth'; (b) information communicated in confidence by a foreign government that it advises 'is still confidential'; or (g) information whose disclosure 'would involve the unreasonable disclosure of information relating to the personal affairs of any person (including a deceased person)'. No time limit. (Compilation of 1 June 2026.)",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance; this is the case HNDL was first described for. Classification periods of 25-75 years exceed every published estimate of when a cryptographically relevant quantum computer could exist. Follow your national authority's guidance; this entry is orientation only.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
+      "id": "government-classified/IN",
+      "data_category": {
+        "id": "government-classified",
+        "name": "Government classified and official information",
+        "definition": "Official information classified or withheld by public bodies for national security, defence, international relations or policy reasons. Included as general guidance only; national classification rules govern."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 30,
+        "open_ended": true,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "General guidance only: classified information is governed by national security rules, not by this catalogue. Under the RTI Act, information about events more than 20 years old must be provided on request, but the exemptions for sovereignty, security, strategic, scientific or economic interests (s. 8(1)(a)), parliamentary privilege (c) and cabinet papers (i) continue to apply (s. 8(3)). Unclassified public records more than 30 years old may be opened to researchers (Public Records Act s. 12(1)). Security material has no end date, hence open-ended.",
+      "legal_basis": [
+        {
+          "instrument": "Right to Information Act, 2005",
+          "provision": "s. 8(3)",
+          "url": "https://cic.gov.in/sites/default/files/RTI-Act_English.pdf",
+          "quote_or_summary": "'Subject to the provisions of clauses (a), (c) and (i) of sub-section (1), any information relating to any occurrence, event or matter which has taken place, occurred or happened twenty years before the date on which any request is made under section 6 shall be provided'.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Public Records Act, 1993",
+          "provision": "s. 12(1)",
+          "url": "https://nationalarchives.nic.in/sites/default/files/2025-12/Item%20No%20V.pdf",
+          "quote_or_summary": "'All unclassified public records as are more than thirty years old and are transferred ... may be ... made available to any bona fide research scholar'.",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -1756,6 +2813,77 @@
       "confidence": "low"
     },
     {
+      "id": "trade-secrets/FR",
+      "data_category": {
+        "id": "trade-secrets",
+        "name": "Trade secrets and confidential IP",
+        "definition": "Commercially valuable information kept secret through reasonable steps (cf. Directive (EU) 2016/943 Art. 2(1); 18 U.S.C. 1839(3)): formulas, source code, designs, processes, pricing, unfiled inventions."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 5,
+        "max": 30,
+        "open_ended": true,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Trade-secret law protects information only for as long as it stays secret and commercially valuable; there is no fixed term, unlike patents (20 years). Useful life varies by asset: bids and pricing for months, product roadmaps for a few years, source code and process know-how for 5 to 15 years, formulas and manufacturing methods for decades. Range given: 5 to 30 years, open-ended for foundational secrets. Classify per asset. French law (Code de commerce L151-1, transposing Directive (EU) 2016/943) protects information that is not generally known, has commercial value because it is secret, and is subject to reasonable protection measures; no term is set.",
+      "legal_basis": [
+        {
+          "instrument": "Code de commerce",
+          "provision": "art. L151-1",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000037266553",
+          "quote_or_summary": "Three criteria: the information is not generally known or readily accessible; « Elle revêt une valeur commerciale, effective ou potentielle, du fait de son caractère secret »; « Elle fait l'objet de la part de son détenteur légitime de mesures de protection raisonnables ». No duration.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "Variable HNDL relevance. Short-lived secrets (quarterly pricing, bids) expire before decryption is plausible; foundational secrets (formulas, process know-how, core source code, chip designs) can be valuable for decades. Classify per asset; the range given is a starting point.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "trade-secrets/CA",
+      "data_category": {
+        "id": "trade-secrets",
+        "name": "Trade secrets and confidential IP",
+        "definition": "Commercially valuable information kept secret through reasonable steps (cf. Directive (EU) 2016/943 Art. 2(1); 18 U.S.C. 1839(3)): formulas, source code, designs, processes, pricing, unfiled inventions."
+      },
+      "jurisdiction": {
+        "code": "CA",
+        "name": "Canada (federal)",
+        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
+      },
+      "recommended_confidentiality_years": {
+        "min": 5,
+        "max": 30,
+        "open_ended": true,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Trade-secret law protects information only for as long as it stays secret and commercially valuable; there is no fixed term, unlike patents (20 years). Useful life varies by asset: bids and pricing for months, product roadmaps for a few years, source code and process know-how for 5 to 15 years, formulas and manufacturing methods for decades. Range given: 5 to 30 years, open-ended for foundational secrets. Classify per asset. Canadian federal law makes obtaining or communicating a trade secret by fraudulent means an offence (Criminal Code s. 391); the definition sets no term.",
+      "legal_basis": [
+        {
+          "instrument": "Criminal Code (R.S.C. 1985, c. C-46)",
+          "provision": "s. 391(1) and (5)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/C-46/section-391.html",
+          "quote_or_summary": "'trade secret means any information that (a) is not generally known in the trade or business that uses or may use that information; (b) has economic value from not being generally known; and (c) is the subject of efforts that are reasonable under the circumstances to maintain its secrecy.' No duration.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Variable HNDL relevance. Short-lived secrets (quarterly pricing, bids) expire before decryption is plausible; foundational secrets (formulas, process know-how, core source code, chip designs) can be valuable for decades. Classify per asset; the range given is a starting point.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
       "id": "biometric-data/EU",
       "data_category": {
         "id": "biometric-data",
@@ -1816,15 +2944,49 @@
         "counted_from": "creation_or_transmission"
       },
       "legal_retention_periods": [],
-      "reasoning": "Biometric characteristics (face, fingerprint, iris, voice) cannot be changed after compromise and remain usable for identification and tracking for the rest of a person's life. No jurisdiction reviewed sets a confidentiality period. Estimate: the subject's remaining lifetime, taken as 50 to 80 years from collection for adults and children respectively. Templates from obsolete algorithms may lose value sooner, but raw images do not. There is no general federal biometric statute. Illinois BIPA is reported to require destruction within 3 years of the last interaction; its text could not be verified for this edition and it does not affect the value.",
+      "reasoning": "Biometric characteristics (face, fingerprint, iris, voice) cannot be changed after compromise and remain usable for identification and tracking for the rest of a person's life. No jurisdiction reviewed sets a confidentiality period. Estimate: the subject's remaining lifetime, taken as 50 to 80 years from collection for adults and children respectively. Templates from obsolete algorithms may lose value sooner, but raw images do not. There is no general federal biometric statute. Illinois BIPA is reported to require destruction within 3 years of the last interaction; its text could not be verified for this edition (retried) and it does not affect the value.",
       "legal_basis": [
         {
           "instrument": "Illinois Biometric Information Privacy Act, 740 ILCS 14/15",
           "provision": "(a)",
           "url": "https://www.ilga.gov/Documents/legislation/ilcs/documents/074000140K15.htm",
-          "quote_or_summary": "Reported to require a written retention schedule and destruction of biometric identifiers when the initial purpose is satisfied or within 3 years of the individual's last interaction with the private entity, whichever occurs first. Primary text could not be retrieved for this edition (server refused connection); not used for any value.",
+          "quote_or_summary": "Reported to require a written retention schedule and destruction of biometric identifiers when the initial purpose is satisfied or within 3 years of the individual's last interaction with the private entity, whichever occurs first. Primary text could not be retrieved for edition 0.1 or, on retry, for edition 0.2 (www.ilga.gov and ilga.gov both refused the connection); not used for any value.",
           "retrieved": "2026-11-14",
           "status": "unverified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Biometrics cannot be reissued after compromise. A face or fingerprint template harvested today can enable impersonation or tracking for the rest of the person's life.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "biometric-data/SG",
+      "data_category": {
+        "id": "biometric-data",
+        "name": "Biometric data",
+        "definition": "Data from technical processing of physical, physiological or behavioural characteristics that allow or confirm unique identification (cf. GDPR Art. 4(14)): face templates, fingerprints, iris and voice prints."
+      },
+      "jurisdiction": {
+        "code": "SG",
+        "name": "Singapore",
+        "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 80,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Biometric characteristics (face, fingerprint, iris, voice) cannot be changed after compromise and remain usable for identification and tracking for the rest of a person's life. No jurisdiction reviewed sets a confidentiality period. Estimate: the subject's remaining lifetime, taken as 50 to 80 years from collection for adults and children respectively. Templates from obsolete algorithms may lose value sooner, but raw images do not. Singapore's regulator says biometric data should not be retained once its purpose is fulfilled, without setting a period.",
+      "legal_basis": [
+        {
+          "instrument": "PDPC Guide on Responsible Use of Biometric Data in Security Applications (17 May 2022)",
+          "provision": "retention",
+          "url": "https://www.pdpc.gov.sg/-/media/files/pdpc/pdf-files/other-guides/guide-to-biometric_17may2022.pdf",
+          "quote_or_summary": "'Biometric data should not be retained once the purpose of its collection is fulfilled and there is no business or legal requirement for its continued retention.' No fixed period.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
         }
       ],
       "hndl_notes": "High HNDL relevance. Biometrics cannot be reissued after compromise. A face or fingerprint template harvested today can enable impersonation or tracking for the rest of the person's life.",
@@ -1957,6 +3119,118 @@
           "provision": "whole section",
           "url": "https://www.ecfr.gov/current/title-16/section-312.10",
           "quote_or_summary": "An operator shall retain personal information collected online from a child for only as long as is reasonably necessary to fulfill the specific purpose(s) for which it was collected ... Personal information collected online from a child may not be retained indefinitely. The operator must maintain a written data retention policy with a timeframe for deletion.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Data collected in childhood is attached to a person with the longest remaining lifetime; harm (safeguarding, profiling, identity theft not noticed until adulthood) extends well past the age of majority.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "childrens-data/FR",
+      "data_category": {
+        "id": "childrens-data",
+        "name": "Children's data",
+        "definition": "Personal data about people under 18 (or under the local age of digital consent): education, safeguarding, location, health and online-service data."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 70,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Data collected about a child is attached to the person with the longest remaining lifetime. Harm from disclosure (safeguarding and location risks, profiling, identity fraud that goes unnoticed until adulthood, embarrassment from records of childhood) continues well past the age of majority. No law reviewed sets a confidentiality period. Estimate: from collection until well into adulthood (20 years at the low end) up to the subject's remaining lifetime (about 70 years) for sensitive data. France sets the digital-consent age at 15 (Loi n° 78-17 art. 45). Public-archive law closes police and court records relating to minors for 100 years (or 25 years after death if shorter) (Code du patrimoine L213-2 I.5°); that benchmark covers a narrow and especially sensitive class and supports treating the upper value as a floor for such records.",
+      "legal_basis": [
+        {
+          "instrument": "Loi n° 78-17 du 6 janvier 1978 (Informatique et Libertés)",
+          "provision": "art. 45",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000037823135",
+          "quote_or_summary": "From age fifteen « un mineur peut consentir seul à un traitement de données à caractère personnel » for information-society services; below 15, « le traitement n'est licite que si le consentement est donné conjointement » with the holder(s) of parental authority.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Code du patrimoine",
+          "provision": "art. L213-2, I, 5°",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043887707",
+          "quote_or_summary": "100 years (or 25 years after death if shorter) for documents listed in I.4° (police investigations, court files, notarial and civil-status records) « qui se rapportent à une personne mineure », and for documents touching « l'intimité de la vie sexuelle des personnes ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Data collected in childhood is attached to a person with the longest remaining lifetime; harm (safeguarding, profiling, identity theft not noticed until adulthood) extends well past the age of majority.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "childrens-data/SG",
+      "data_category": {
+        "id": "childrens-data",
+        "name": "Children's data",
+        "definition": "Personal data about people under 18 (or under the local age of digital consent): education, safeguarding, location, health and online-service data."
+      },
+      "jurisdiction": {
+        "code": "SG",
+        "name": "Singapore",
+        "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 70,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Data collected about a child is attached to the person with the longest remaining lifetime. Harm from disclosure (safeguarding and location risks, profiling, identity fraud that goes unnoticed until adulthood, embarrassment from records of childhood) continues well past the age of majority. No law reviewed sets a confidentiality period. Estimate: from collection until well into adulthood (20 years at the low end) up to the subject's remaining lifetime (about 70 years) for sensitive data. Singapore's regulator treats anyone under 18 as a child and expects parental consent below 13; it sets no retention or confidentiality period.",
+      "legal_basis": [
+        {
+          "instrument": "PDPC Advisory Guidelines on the PDPA for Children's Personal Data in the Digital Environment (March 2024)",
+          "provision": "definitions; para 4.5",
+          "url": "https://www.pdpc.gov.sg/-/media/files/pdpc/pdf-files/advisory-guidelines/advisory-guidelines-on-the-pdpa-for-children's-personal-data-in-the-digital-environment_mar24.pdf",
+          "quote_or_summary": "''child' or 'children' refers to an individual or individuals who is or are below 18 years of age'. 'Where the child is below 13 years of age, the organisation must obtain consent from the child's parent or guardian' (para 4.5). No retention period.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "High HNDL relevance. Data collected in childhood is attached to a person with the longest remaining lifetime; harm (safeguarding, profiling, identity theft not noticed until adulthood) extends well past the age of majority.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "childrens-data/IN",
+      "data_category": {
+        "id": "childrens-data",
+        "name": "Children's data",
+        "definition": "Personal data about people under 18 (or under the local age of digital consent): education, safeguarding, location, health and online-service data."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 70,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Data collected about a child is attached to the person with the longest remaining lifetime. Harm from disclosure (safeguarding and location risks, profiling, identity fraud that goes unnoticed until adulthood, embarrassment from records of childhood) continues well past the age of majority. No law reviewed sets a confidentiality period. Estimate: from collection until well into adulthood (20 years at the low end) up to the subject's remaining lifetime (about 70 years) for sensitive data. Indian law treats everyone under 18 as a child and requires verifiable parental consent before processing their data (DPDP Act s. 2(f), s. 9(1)); it sets no confidentiality period.",
+      "legal_basis": [
+        {
+          "instrument": "Digital Personal Data Protection Act, 2023 (No. 22 of 2023)",
+          "provision": "s. 2(f) and s. 9(1)",
+          "url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
+          "quote_or_summary": "''child' means an individual who has not completed the age of eighteen years'. A Data Fiduciary shall, 'before processing any personal data of a child or a person with disability who has a lawful guardian obtain verifiable consent of the parent'.",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -2149,6 +3423,69 @@
       "confidence": "low"
     },
     {
+      "id": "telecom-metadata/FR",
+      "data_category": {
+        "id": "telecom-metadata",
+        "name": "Telecommunications metadata",
+        "definition": "Traffic, location and subscriber data generated by communications services (who communicated with whom, when, where, for how long), excluding message content."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 30,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Subscriber civil identity: 5 years after the end of the contract.",
+          "years_min": 5,
+          "trigger": "end of contract",
+          "legal_basis_index": 0
+        },
+        {
+          "summary": "Technical connection-source data (e.g. IP addresses): 1 year from connection.",
+          "years_min": 1,
+          "trigger": "connection",
+          "legal_basis_index": 0
+        },
+        {
+          "summary": "Traffic and location data: 1 year, only under a Prime Minister's injunction for national security (current decree n° 2026-920).",
+          "years_min": 1,
+          "trigger": "communication",
+          "legal_basis_index": 1
+        }
+      ],
+      "reasoning": "Statutory retention of communications metadata caps how long providers keep the data; it does not cap how long a harvested copy is harmful. Metadata reveals relationships, locations, sources and routines; disclosure can endanger journalists' sources, dissidents and abuse survivors for decades. Estimate: 10 to 30 years. French law requires operators to erase or anonymise communications data except as listed (CPCE L34-1): civil identity 5 years after the contract ends, connection-source data 1 year, and traffic and location data 1 year only under a renewable Prime Minister's injunction (currently décret n° 2026-920 of 30 September 2026).",
+      "legal_basis": [
+        {
+          "instrument": "Code des postes et des communications électroniques",
+          "provision": "art. L34-1, II and II bis",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000051741279",
+          "quote_or_summary": "Operators « effacent ou rendent anonymes, sous réserve des II bis à VI, les données relatives aux communications électroniques ». Civil identity: « jusqu'à l'expiration d'un délai de cinq ans à compter de la fin de validité de son contrat »; connection-source data: « ...d'un délai d'un an à compter de la connexion ou de l'utilisation des équipements terminaux ».",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Décret n° 2026-920 du 30 septembre 2026",
+          "provision": "article 1",
+          "url": "https://www.legifrance.gouv.fr/jorf/article_jo/JORFARTI000054945181",
+          "quote_or_summary": "Orders retention « pour une durée d'un an » of « les données de trafic et de localisation respectivement énumérées au V de l'article R. 10-13 » (national-security injunction under CPCE L34-1 III).",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Metadata reveals social graphs, locations and journalistic or political sources. Legal retention is short (weeks to two years), but disclosure can harm people for decades. Much metadata is visible to network operators anyway; HNDL matters for metadata carried inside encrypted tunnels (VPNs, encrypted DNS, messaging).",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
       "id": "telecom-metadata/AU",
       "data_category": {
         "id": "telecom-metadata",
@@ -2158,7 +3495,7 @@
       "jurisdiction": {
         "code": "AU",
         "name": "Australia (Commonwealth)",
-        "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+        "scope_note": "Commonwealth law. State and territory health-records law is not covered."
       },
       "recommended_confidentiality_years": {
         "min": 10,
@@ -2182,6 +3519,47 @@
           "provision": "s. 187C(1)",
           "url": "https://www.legislation.gov.au/C2004A02124/latest/text",
           "quote_or_summary": "Subscriber/account information must be kept until 2 years after the account is closed; other retained data for 2 years after it came into existence. Providers may keep data longer (s. 187C(3)).",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Moderate HNDL relevance. Metadata reveals social graphs, locations and journalistic or political sources. Legal retention is short (weeks to two years), but disclosure can harm people for decades. Much metadata is visible to network operators anyway; HNDL matters for metadata carried inside encrypted tunnels (VPNs, encrypted DNS, messaging).",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    },
+    {
+      "id": "telecom-metadata/IN",
+      "data_category": {
+        "id": "telecom-metadata",
+        "name": "Telecommunications metadata",
+        "definition": "Traffic, location and subscriber data generated by communications services (who communicated with whom, when, where, for how long), excluding message content."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 30,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Call, exchange and IP detail records: at least 2 years.",
+          "years_min": 2,
+          "trigger": "creation",
+          "legal_basis_index": 0
+        }
+      ],
+      "reasoning": "Statutory retention of communications metadata caps how long providers keep the data; it does not cap how long a harvested copy is harmful. Metadata reveals relationships, locations, sources and routines; disclosure can endanger journalists' sources, dissidents and abuse survivors for decades. Estimate: 10 to 30 years.",
+      "legal_basis": [
+        {
+          "instrument": "Department of Telecommunications, Unified Licence Agreement (version dated 31.03.2023)",
+          "provision": "condition 39.20",
+          "url": "https://www.dot.gov.in/static/uploads/2026/05/0c5fb687a94fa7f9faec61626f3a3284.pdf",
+          "quote_or_summary": "'The Licensee shall maintain all commercial records/ Call Detail Record (CDR)/ Exchange Detail Record (EDR)/ IP Detail Record (IPDR) ... Such records shall be archived for at least two years for scrutiny by the Licensor for security reasons'.",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -2386,6 +3764,50 @@
       "confidence": "medium"
     },
     {
+      "id": "personal-data-general/FR",
+      "data_category": {
+        "id": "personal-data-general",
+        "name": "Personal data (general)",
+        "definition": "Information about an identified or identifiable living person not covered by a more specific category: contact details, identifiers, purchase and usage records."
+      },
+      "jurisdiction": {
+        "code": "FR",
+        "name": "France",
+        "scope_note": "National law. Public-archive communication periods (Code du patrimoine) govern public archives only; they are used here as statutory benchmarks for how long the law treats information as sensitive."
+      },
+      "recommended_confidentiality_years": {
+        "min": 50,
+        "max": 100,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Data protection law limits how long personal data may be kept ('no longer than necessary') but does not say how long it stays harmful. Contact details and identifiers stay useful for fraud and phishing for years; purchase and usage histories lose value faster. French public-archive law gives explicit periods for person-related records: documents whose communication would harm private life are closed for 50 years from the document date (Code du patrimoine L213-2 I.3°); police, court, notarial and civil-status records for 75 years (I.4°); such records about minors, and documents on sexual intimacy, for 100 years (I.5°). These are the best statutory evidence of how long French law treats personal information as sensitive, hence 50 to 100 years. Scope: public archives; private-sector data is governed by storage limitation without a fixed period (CNIL).",
+      "legal_basis": [
+        {
+          "instrument": "Code du patrimoine",
+          "provision": "art. L213-2, I, 3° to 5°",
+          "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000043887707",
+          "quote_or_summary": "Private life: « Cinquante ans à compter de la date du document » (I.3°); police, court, notarial and civil-status records: « Soixante-quinze ans à compter de la date du document » (I.4°); the same records about minors and documents on sexual intimacy: 100 years (I.5°); in I.4° and I.5°, or 25 years after death if shorter.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        },
+        {
+          "instrument": "Commission nationale de l'informatique et des libertés (CNIL)",
+          "provision": "Les durées de conservation des données",
+          "url": "https://www.cnil.fr/fr/les-durees-de-conservation-des-donnees",
+          "quote_or_summary": "« Les données personnelles ne peuvent pas être conservées indéfiniment ». Data passes through active base, intermediate archive and final archive; CNIL publishes sector retention tables. No general fixed period.",
+          "retrieved": "2026-11-14",
+          "status": "verified",
+          "language": "fr"
+        }
+      ],
+      "hndl_notes": "Low to moderate HNDL relevance per record, but high in aggregate: bulk harvests of identity data enable fraud, phishing and profiling at scale. Values are deliberately broad.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
       "id": "personal-data-general/CA",
       "data_category": {
         "id": "personal-data-general",
@@ -2395,7 +3817,7 @@
       "jurisdiction": {
         "code": "CA",
         "name": "Canada (federal)",
-        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered in v0.1."
+        "scope_note": "Federal law. Provincial private-sector and health-information statutes are not covered, except Ontario health records (separate entry, CA-ON)."
       },
       "recommended_confidentiality_years": {
         "min": 20,
@@ -2403,8 +3825,15 @@
         "basis": "legal_minimum",
         "counted_from": "creation_or_transmission"
       },
-      "legal_retention_periods": [],
-      "reasoning": "Data protection law in every jurisdiction reviewed limits how long personal data may be kept ('no longer than necessary') but does not say how long it stays harmful. Contact details and identifiers stay useful for fraud and phishing for years; purchase and usage histories lose value faster. Where public-archive law sets closure periods for person-related records, those are the best statutory evidence for how long personal information is considered sensitive. The federal Privacy Act stops treating information as protected personal information for use and disclosure once the individual has been dead for more than 20 years (s. 3, para. (m)). Counting from creation, that is the person's remaining lifetime plus 20 years. Scope: federal government institutions only. PIPEDA (private sector) sets no period.",
+      "legal_retention_periods": [
+        {
+          "summary": "Federal institutions: at least 2 years after the information was last used for an administrative purpose.",
+          "years_min": 2,
+          "trigger": "last administrative use",
+          "legal_basis_index": 3
+        }
+      ],
+      "reasoning": "Data protection law in every jurisdiction reviewed limits how long personal data may be kept ('no longer than necessary') but does not say how long it stays harmful. Contact details and identifiers stay useful for fraud and phishing for years; purchase and usage histories lose value faster. Where public-archive law sets closure periods for person-related records, those are the best statutory evidence for how long personal information is considered sensitive. The federal Privacy Act stops treating information as protected personal information for use and disclosure once the individual has been dead for more than 20 years (s. 3, para. (m)). Counting from creation, that is the person's remaining lifetime plus 20 years. For the private sector, PIPEDA allows disclosure without consent once the earlier of 100 years after the record's creation and 20 years after the person's death has passed (s. 7(3)(h)), which supports the 100-year upper value. PIPEDA's retention principle (4.5.3) sets no fixed period.",
       "legal_basis": [
         {
           "instrument": "Privacy Act (R.S.C. 1985, c. P-21)",
@@ -2415,10 +3844,26 @@
           "status": "verified"
         },
         {
+          "instrument": "Personal Information Protection and Electronic Documents Act (PIPEDA)",
+          "provision": "s. 7(3)(h)",
+          "url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/section-7.html",
+          "quote_or_summary": "An organisation may disclose personal information without the individual's knowledge or consent if the disclosure is 'made after the earlier of (i) one hundred years after the record containing the information was created, and (ii) twenty years after the death of the individual whom the information is about'.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
           "instrument": "Personal Information Protection and Electronic Documents Act (PIPEDA), Schedule 1",
           "provision": "Principle 4.5, clause 4.5.3",
           "url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/page-7.html",
           "quote_or_summary": "Personal information that is no longer required to fulfil the identified purposes should be destroyed, erased, or made anonymous. Sets no fixed period.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Privacy Regulations (SOR/83-508)",
+          "provision": "s. 4(1)(a)",
+          "url": "https://laws-lois.justice.gc.ca/eng/regulations/SOR-83-508/section-4.html",
+          "quote_or_summary": "Personal information used for an administrative purpose 'shall be retained by the institution ... for at least two years following the last time the personal information was used for an administrative purpose unless the individual consents to its disposal'.",
           "retrieved": "2026-11-14",
           "status": "verified"
         }
@@ -2437,7 +3882,7 @@
       "jurisdiction": {
         "code": "AU",
         "name": "Australia (Commonwealth)",
-        "scope_note": "Commonwealth law. State and territory health-records law is not covered in v0.1."
+        "scope_note": "Commonwealth law. State and territory health-records law is not covered."
       },
       "recommended_confidentiality_years": {
         "min": 10,
@@ -2460,6 +3905,139 @@
       "hndl_notes": "Low to moderate HNDL relevance per record, but high in aggregate: bulk harvests of identity data enable fraud, phishing and profiling at scale. Values are deliberately broad.",
       "last_reviewed": "2026-11-14",
       "confidence": "low"
+    },
+    {
+      "id": "personal-data-general/SG",
+      "data_category": {
+        "id": "personal-data-general",
+        "name": "Personal data (general)",
+        "definition": "Information about an identified or identifiable living person not covered by a more specific category: contact details, identifiers, purchase and usage records."
+      },
+      "jurisdiction": {
+        "code": "SG",
+        "name": "Singapore",
+        "scope_note": "National law. Singapore Statutes Online refused automated access for this edition, so several provisions are cited through official regulator publications (PDPC, MAS, IRAS, MOM, MOH) that state them."
+      },
+      "recommended_confidentiality_years": {
+        "min": 20,
+        "max": 100,
+        "basis": "legal_minimum",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [],
+      "reasoning": "Data protection law limits how long personal data may be kept ('no longer than necessary') but does not say how long it stays harmful. Contact details and identifiers stay useful for fraud and phishing for years; purchase and usage histories lose value faster. The PDPA keeps its disclosure and protection obligations for personal data of a deceased person until 10 years after death, and stops applying altogether to records at least 100 years old (s. 4(4)). Counted from creation, that is the person's remaining lifetime plus 10 years, capped at 100 years. The retention limitation obligation sets no fixed period.",
+      "legal_basis": [
+        {
+          "instrument": "Personal Data Protection Act 2012 (2020 Revised Edition)",
+          "provision": "s. 4(4)",
+          "url": "https://sso.agc.gov.sg/Act/PDPA2012?ProvIds=pr4-",
+          "quote_or_summary": "'This Act does not apply in respect of — (a) personal data about an individual that is contained in a record that has been in existence for at least 100 years; or (b) personal data about a deceased individual, except that the provisions relating to the disclosure of personal data and section 24 (protection of personal data) apply in respect of personal data about an individual who has been dead for 10 years or less.'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "PDPC Advisory Guidelines on Key Concepts in the PDPA (revised 29 April 2026)",
+          "provision": "paras 18.1 to 18.3 (Retention Limitation Obligation)",
+          "url": "https://www.pdpc.gov.sg/-/media/files/pdpc/pdf-files/advisory-guidelines/ag-on-key-concepts/advisory-guidelines-on-key-concepts-in-the-pdpa-17-may-2022.pdf",
+          "quote_or_summary": "Organisations must cease to retain personal data once the purpose is no longer served and retention is no longer necessary for legal or business purposes. 'the Retention Limitation Obligation does not specify a fixed duration of time' (para 18.2).",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Low to moderate HNDL relevance per record, but high in aggregate: bulk harvests of identity data enable fraud, phishing and profiling at scale. Values are deliberately broad.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "medium"
+    },
+    {
+      "id": "personal-data-general/IN",
+      "data_category": {
+        "id": "personal-data-general",
+        "name": "Personal data (general)",
+        "definition": "Information about an identified or identifiable living person not covered by a more specific category: contact details, identifiers, purchase and usage records."
+      },
+      "jurisdiction": {
+        "code": "IN",
+        "name": "India",
+        "scope_note": "Central law. The Income-tax Act, 2025 replaced the Income-tax Act, 1961 from 1 April 2026. Most obligations in the Digital Personal Data Protection Rules, 2025 apply eighteen months after publication (from about May 2027). State law is not covered."
+      },
+      "recommended_confidentiality_years": {
+        "min": 10,
+        "max": 70,
+        "basis": "reasoned_estimate",
+        "counted_from": "creation_or_transmission"
+      },
+      "legal_retention_periods": [
+        {
+          "summary": "Large e-commerce, online-gaming and social-media platforms: erase 3 years after the user last engaged (from about May 2027).",
+          "years_max": 3,
+          "trigger": "last contact by the data principal",
+          "legal_basis_index": 1
+        },
+        {
+          "summary": "Personal data, traffic data and processing logs: kept at least 1 year from processing (from about May 2027).",
+          "years_min": 1,
+          "trigger": "processing",
+          "legal_basis_index": 2
+        }
+      ],
+      "reasoning": "Data protection law limits how long personal data may be kept ('no longer than necessary') but does not say how long it stays harmful. Contact details and identifiers stay useful for fraud and phishing for years; purchase and usage histories lose value faster. India's DPDP Act requires erasure once the purpose is no longer served (s. 8(7)); the DPDP Rules 2025 add a 3-year erasure period for the largest platforms and a 1-year minimum retention of logs, both applying from about May 2027. Neither measures harm. No Indian law reviewed sets a protection period for personal data after death. Same estimate as the EU entry.",
+      "legal_basis": [
+        {
+          "instrument": "Digital Personal Data Protection Act, 2023 (No. 22 of 2023)",
+          "provision": "s. 8(7)(a)",
+          "url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
+          "quote_or_summary": "'unless retention is necessary for compliance with any law for the time being in force,-- (a) erase personal data, upon the Data Principal withdrawing her consent or as soon as it is reasonable to assume that the specified purpose is no longer being served, whichever is earlier'",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Digital Personal Data Protection Rules, 2025 (G.S.R. 846(E))",
+          "provision": "r. 8(1) and Third Schedule; r. 1(4)",
+          "url": "https://egazette.gov.in/WriteReadData/2025/267650.pdf",
+          "quote_or_summary": "Data Fiduciaries in the Third Schedule (e-commerce and social-media intermediaries with at least 2 crore users, online-gaming intermediaries with at least 50 lakh users in India) erase personal data after 'Three years from the date on which the Data Principal last approached the Data Fiduciary ...'. Rule 8 comes into force 'eighteen months after the date of publication' (published 14 November 2025).",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        },
+        {
+          "instrument": "Digital Personal Data Protection Rules, 2025 (G.S.R. 846(E))",
+          "provision": "r. 8(3)",
+          "url": "https://egazette.gov.in/WriteReadData/2025/267650.pdf",
+          "quote_or_summary": "'retain ... such personal data, associated traffic data and other logs of the processing for a minimum period of one year from the date of such processing'.",
+          "retrieved": "2026-11-14",
+          "status": "verified"
+        }
+      ],
+      "hndl_notes": "Low to moderate HNDL relevance per record, but high in aggregate: bulk harvests of identity data enable fraud, phishing and profiling at scale. Values are deliberately broad.",
+      "last_reviewed": "2026-11-14",
+      "confidence": "low"
+    }
+  ],
+  "changes": [
+    {
+      "summary": "Added France (10 entries), Singapore (7), India (9), four further Canada (federal) entries and one Ontario (CA-ON) entry: 31 new entries in total."
+    },
+    {
+      "entry_id": "government-classified/AU",
+      "summary": "Reviewed Archives Act 1983 s. 33 (exempt records): exemptions have no time limit, so the value is now open-ended (21-31+). Range unchanged."
+    },
+    {
+      "entry_id": "personal-data-general/CA",
+      "summary": "Added PIPEDA s. 7(3)(h) (100 years after creation or 20 years after death), which now supports the 100-year upper value for the private sector, and the Privacy Regulations 2-year retention rule. Value unchanged."
+    },
+    {
+      "entry_id": "tax-records/CA",
+      "summary": "Added Income Tax Act s. 241 (taxpayer confidentiality, no time limit). Value unchanged."
+    },
+    {
+      "entry_id": "health-records/GB",
+      "summary": "NHS England Records Management Code: retried; former address no longer resolves and the new NHS England Digital page refused automated access. Citation still unverified, URL updated."
+    },
+    {
+      "entry_id": "biometric-data/US",
+      "summary": "Illinois BIPA 740 ILCS 14/15: retried on www.ilga.gov and ilga.gov; both refused the connection. Citation still unverified."
+    },
+    {
+      "summary": "Jurisdiction scope notes for Canada and Australia no longer refer to 'v0.1'. Canada now notes the Ontario entry."
     }
   ]
 }

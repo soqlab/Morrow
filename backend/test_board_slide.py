@@ -158,7 +158,7 @@ def test_full_measured_share_trend_actions_and_sources():
         "Re-scan 1 endpoint Morrow could not read, so the picture is complete."]
     src = " | ".join(c["sources"])
     assert "Scans: 3 endpoints, newest scan 2026-11-01 (Morrow, measured)" in src
-    assert "Shelf-Life v0.1" in src and "dated 20" in src
+    assert "Shelf-Life v0.2" in src and "dated 20" in src
     assert "Trend: Morrow scans, Sep 2026 to 2026-11-16, measured" in src
     assert "Next actions: Morrow fix queue, newest scan 2026-11-01" in src
     assert c["sources"][-1] == "Generated 2026-11-16 by Morrow for Acme Ltd"

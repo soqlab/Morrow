@@ -86,8 +86,9 @@ def _choices() -> Dict[str, List[Dict[str, str]]]:
 def _assumption(data: Optional[Dict[str, Any]]) -> str:
     if data is None:
         return "Morrow could not load the Shelf-Life catalogue, so the sentence does not say how long the data must stay private."
-    span = (f"{data['min_years']} years" if data["min_years"] == data["max_years"] else
-            f"{data['min_years']} to {data['max_years']}{'+' if data['open_ended'] else ''} years")
+    more = "+" if data["open_ended"] else ""
+    span = (f"{data['min_years']}{more} years" if data["min_years"] == data["max_years"] else
+            f"{data['min_years']} to {data['max_years']}{more} years")
     where = "" if data["jurisdiction"] == "INT" else f" under {data['jurisdiction_short']} law"
     lead = "Assumes" if data["assumed"] else "For"
     return (f"{lead} {_lower_first(data['label'])}{where}: Shelf-Life v{data['edition']} says {span}; "
