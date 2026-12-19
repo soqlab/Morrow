@@ -247,7 +247,7 @@
       "</section>" +
       '<section class="hs-done hs-wrap" id="hs-done" aria-labelledby="hs-done-h">' +
         '<div class="hs-rv"><p class="hs-kicker">Then fix it</p><h2 class="hs-h2" id="hs-done-h">One click.<br><span class="hs-ok">Done.</span></h2>' +
-          '<p class="hs-lede">Where your DNS is on Cloudflare, Morrow makes the change, checks it from the outside, and hands you a signed proof. Everywhere else, the exact change for your server.</p></div>' +
+          '<p class="hs-lede">Where your DNS is on Cloudflare, Morrow makes the change, checks it from the outside, and hands you a signed proof. Everywhere else, the exact change for your server. Whoever migrates you, Morrow proves it was done.</p></div>' +
         '<div class="hs-rv" data-on="demo"><div class="hs-demo" id="hs-demo">' +
           '<p class="hs-demo-dom"><span>YOURCOMPANY.COM</span><span class="hs-demo-tag">Example</span></p>' +
           '<div class="hs-disc" data-state="warn" id="hs-demo-disc" aria-hidden="true"><span class="hs-d-wait">?</span><span class="hs-d-warn">C</span><span class="hs-d-safe">A</span></div>' +

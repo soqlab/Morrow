@@ -1979,8 +1979,10 @@ _PUBLIC_INFO_PAGES = {
     "/data-boundary": "data-boundary.html",
     "/airlock-deployment": "airlock-deployment.html",
     "/dpa": "dpa.html",
+    # What Morrow costs (nothing) and what companies can ask for on request.
+    "/pricing": "pricing.html",
     # The free checker's own public documents. They are separate from /terms and /privacy because
-    # those cover accounts and the paid product, while these cover a service used by people who
+    # those cover accounts and the console, while these cover a service used by people who
     # never create an account and by domain owners who never visited at all.
     #
     # None of them sits under /check/, because /check/{domain} is the permalink route and would
@@ -1998,6 +2000,7 @@ _PUBLIC_INFO_PAGES = {
 @app.get("/data-boundary", include_in_schema=False)
 @app.get("/airlock-deployment", include_in_schema=False)
 @app.get("/dpa", include_in_schema=False)
+@app.get("/pricing", include_in_schema=False)
 @app.get("/public-check/terms", include_in_schema=False)
 @app.get("/public-check/acceptable-use", include_in_schema=False)
 @app.get("/public-check/privacy", include_in_schema=False)
@@ -2019,13 +2022,13 @@ _RETIRED_PAGES = {
 }
 
 
-#: Pages folded into the product itself. Morrow is free, so there is nothing to price and no pilot to
-#: scope, and the Trust Passport is shown inside the console where a real one is made. Each address
-#: answers with a permanent (301) redirect to the instrument; the files stay in static/ unserved.
-_MOVED_TO_HOME = frozenset({"/pricing", "/pilot", "/trust-passport-demo"})
+#: Pages folded into the product itself. There is no pilot to scope, and the Trust Passport is shown
+#: inside the console where a real one is made. Each address answers with a permanent (301) redirect
+#: to the instrument; the files stay in static/ unserved. /pricing is served again: Morrow is free,
+#: and that page says so and lists what companies can ask for on request.
+_MOVED_TO_HOME = frozenset({"/pilot", "/trust-passport-demo"})
 
 
-@app.api_route("/pricing", methods=["GET", "HEAD"], include_in_schema=False)
 @app.api_route("/pilot", methods=["GET", "HEAD"], include_in_schema=False)
 @app.api_route("/trust-passport-demo", methods=["GET", "HEAD"], include_in_schema=False)
 def moved_to_home_page():
@@ -2084,6 +2087,7 @@ _SITEMAP_PAGES = (
     ("/security", "0.7", "monthly"),
     ("/data-boundary", "0.6", "monthly"),
     ("/legal", "0.5", "monthly"),
+    ("/pricing", "0.5", "monthly"),
     ("/public-check/terms", "0.4", "yearly"),
     ("/public-check/acceptable-use", "0.4", "yearly"),
     ("/public-check/privacy", "0.4", "yearly"),
@@ -2625,7 +2629,7 @@ def _public_access_policy() -> Dict[str, Any]:
             {"path": "/plain", "purpose": "the same answers as plain HTML without scripts"},
             {"path": "/api/public", "purpose": "public grade, badge, history, league, build, deploys and manifest; read-only, rate limited"},
             {"path": "/legal", "purpose": "index of every policy: terms, privacy, data processing, opt-out, security"},
-            {"path": "/pricing", "purpose": "old pricing address; Morrow is free, redirects to /"},
+            {"path": "/pricing", "purpose": "free to use and self-host; support, training and a commercial licence on request"},
             {"path": "/pilot", "purpose": "old pilot address; redirects to /"},
             {"path": "/data-boundary", "purpose": "evidence collection and privacy boundary"},
             {"path": "/airlock-deployment", "purpose": "collector deployment guide"},
