@@ -541,7 +541,9 @@ def detect_platform(server_header: Optional[str], headers: Optional[Dict[str, st
 #: so services/make_safe.py can name the stack. Names only from this list; nothing else is stored.
 EDGE_HEADERS = ("server", "via", "cf-ray", "x-amz-cf-id", "x-amz-cf-pop", "x-amz-apigw-id", "x-amzn-requestid",
                 "x-azure-ref", "x-served-by", "x-fastly-request-id", "x-cache", "x-akamai-transformed",
-                "akamai-grn", "x-goog-generation", "x-cloud-trace-context", "x-powered-by")
+                "akamai-grn", "x-goog-generation", "x-cloud-trace-context", "x-powered-by",
+                "x-vercel-id", "x-nf-request-id", "rndr-id", "x-render-origin-server", "fly-request-id",
+                "x-envoy-upstream-service-time")
 
 
 def edge_headers(headers: Optional[Dict[str, str]]) -> Dict[str, str]:

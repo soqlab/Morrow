@@ -33,6 +33,22 @@
 .ms-steps li { margin: 3px 0; }
 details.ms-more { margin-top: 10px; }
 details.ms-more summary { cursor: pointer; color: var(--muted, #9aa3ac); }
+/* the fix card: where the one change is made, the change, what the re-check looks for */
+.ms-card { margin: 12px 0; padding: 12px; border: 1px solid var(--line-2, rgba(232, 240, 248, .2)); min-width: 0; }
+.ms-card > :first-child { margin-top: 0; }
+.ms-card-k { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted, #9aa3ac); }
+.ms-card-k .ms-where { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--dim, #7d868f); margin-left: 6px; overflow-wrap: anywhere; }
+.ms-action { margin: 0 0 8px; }
+.ms-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 10px; }
+.ms-preview > div { display: flex; flex-direction: column; min-width: 0; }
+.ms-pk { font-size: 12px; color: var(--dim, #7d868f); }
+.ms-pv { font-family: var(--mono, monospace); font-size: 14px; overflow-wrap: anywhere; }
+.ms-pv[data-s="now"] { color: var(--bad, #ff7676); }
+.ms-pv[data-s="after"] { color: var(--ok, #3ee38f); }
+.ms-arrow { color: var(--dim, #7d868f); }
+.ms-cert { border-left: 4px solid var(--warn, #ffb547); }
+#ms-cert-out:empty { display: none; }
+@media (max-width: 420px) { .ms-card { padding: 10px; } .ms-preview .ms-arrow { display: none; } }
 @media (prefers-reduced-motion: reduce) { .ms-light { transition: none; } }
 
 /* ── the proof page ───────────────────────────────────────────────────── */
