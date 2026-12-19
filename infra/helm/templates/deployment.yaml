@@ -1,59 +1,87 @@
+{{- $sharedVolume := and .Values.persistence.enabled (ne .Values.persistence.accessMode "ReadWriteMany") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "morrow.fullname" . }}
   labels:
     {{- include "morrow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
 spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- if $sharedVolume }}
+  # One ReadWriteOnce volume: the old pod has to let go of it before the new one can start.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "morrow.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
-        {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
+        {{- include "morrow.podAnnotations" . | nindent 8 }}
       labels:
         {{- include "morrow.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api
     spec:
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
+      {{- include "morrow.podSpec" . | nindent 6 }}
+      {{- with .Values.affinity }}
+      affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "morrow.serviceAccountName" . }}
-      securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if and .Values.migrate.enabled (include "morrow.usesPostgres" .) }}
+      initContainers:
+        # Creates the tables and applies the Alembic revisions. Safe to repeat.
+        - name: migrate
+          {{- include "morrow.container" . | nindent 10 }}
+          env:
+            - name: APP_COMPONENT
+              value: migrate
+            {{- if .Values.secrets.migrationDatabaseUrl }}
+            {{- range list "DATABASE_URL" "MORROW_PRODUCT_DATABASE_URL" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "morrow.migrateSecretName" $ }}
+                  key: {{ . }}
+            {{- end }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- end }}
       containers:
         - name: {{ .Chart.Name }}
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "%s-api" .Chart.AppVersion) }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+          {{- include "morrow.container" . | nindent 10 }}
+          env:
+            - name: APP_COMPONENT
+              value: api
+            - name: PORT
+              value: {{ .Values.service.targetPort | quote }}
+            {{- if include "morrow.hasBroker" . }}
+            # Turns off the schedule loop inside the API: the scheduler pod drives schedules.
+            - name: WORKER_ROLE
+              value: api
+            {{- end }}
           ports:
             - name: http
-              containerPort: 8000
+              containerPort: {{ .Values.service.targetPort }}
               protocol: TCP
-          envFrom:
-            - configMapRef:
-                name: {{ include "morrow.fullname" . }}
-            - secretRef:
-                name: {{ include "morrow.fullname" . }}
-          volumeMounts:
-            - name: data
-              mountPath: /data
-            - name: tmp
-              mountPath: /tmp
-          livenessProbe:
-            {{- toYaml .Values.livenessProbe | nindent 12 }}
-          readinessProbe:
-            {{- toYaml .Values.readinessProbe | nindent 12 }}
+          {{- range $probe := list "startupProbe" "livenessProbe" "readinessProbe" }}
+          {{ $probe }}:
+            httpGet:
+              path: /healthz
+              port: http
+              {{- with include "morrow.publicHost" $ }}
+              # Morrow answers 400 to host names it does not serve, and a probe sends the pod's IP.
+              httpHeaders:
+                - name: Host
+                  value: {{ . | quote }}
+              {{- end }}
+            {{- toYaml (index $.Values $probe) | nindent 12 }}
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
@@ -66,15 +94,3 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}

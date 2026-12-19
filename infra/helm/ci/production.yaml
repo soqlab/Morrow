@@ -1,0 +1,11 @@
+# The smallest complete set of values. Every value here is a throwaway for CI: use your own.
+publicUrl: https://morrow.example.com
+secrets:
+  databaseUrl: postgresql://morrow:ci-only@postgres:5432/morrow
+  redisUrl: redis://:ci-only@redis:6379/0
+  pqVaultMasterKey: cHFjLXNjYW5uZXItdGVzdC1vbmx5LWtleS0zMmJ5dGU=
+  pqPlatformAdminKey: ci-platform-admin-key-32-chars-min
+  airlockSigningKey: ci-only-airlock-signing-key
+  jwtIssuer: https://idp.example.com/
+  jwtAudience: morrow
+  jwksUrl: https://idp.example.com/.well-known/jwks.json

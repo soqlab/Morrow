@@ -1,0 +1,47 @@
+# ingress-nginx: the controller's ConfigMap sets TLS for every host behind it.
+# Keys: https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/configmap/
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: morrow-pq-ingress-nginx
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["configmaps"]
+    # The labels the official Helm chart and manifests put on the controller's ConfigMap.
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/name: ingress-nginx
+        app.kubernetes.io/component: controller
+  variables:
+    - name: protocols
+      expression: >-
+        has(object.data) && 'ssl-protocols' in object.data
+        ? object.data['ssl-protocols'].split(' ') : ['TLSv1.2', 'TLSv1.3']
+    - name: curves
+      expression: >-
+        has(object.data) && 'ssl-ecdh-curve' in object.data
+        ? object.data['ssl-ecdh-curve'] : 'auto'
+  validations:
+    - expression: "'TLSv1.3' in variables.protocols"
+      message: >-
+        ssl-protocols leaves out TLSv1.3. Post-quantum key exchange exists only in TLS 1.3, so no
+        connection through this controller can use it.
+    - expression: "!variables.protocols.exists(p, p in ['SSLv2', 'SSLv3', 'TLSv1', 'TLSv1.1'])"
+      message: "ssl-protocols allows a version older than TLS 1.2. Use: TLSv1.2 TLSv1.3"
+    - expression: "variables.curves == 'auto' || variables.curves.contains('X25519MLKEM768')"
+      message: >-
+        ssl-ecdh-curve is set to a list without X25519MLKEM768. Use X25519MLKEM768:X25519:prime256v1,
+        or remove the key on a controller built with OpenSSL 3.5 or later.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: morrow-pq-ingress-nginx
+spec:
+  policyName: morrow-pq-ingress-nginx
+  validationActions: [Warn, Audit]

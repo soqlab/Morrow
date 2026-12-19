@@ -1,0 +1,7 @@
+# One pod with SQLite: no PostgreSQL, no Redis, no identity provider. For trying Morrow on a
+# cluster nobody else can reach. Sign-in is required but headers are trusted, so any caller that
+# can reach the Service can claim any role. Do not expose it.
+env:
+  MORROW_ENVIRONMENT: local
+  MORROW_MAIN_DB_BACKEND: sqlite
+  MORROW_AUTH_MODE: headers

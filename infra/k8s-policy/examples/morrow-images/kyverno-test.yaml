@@ -1,0 +1,22 @@
+# Run with ../../test-images.sh, which writes policy-all-ghcr.yaml.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: morrow-images
+policies:
+  - policy-all-ghcr.yaml
+resources:
+  - pass-release.yaml
+  - fail-other-signer.yaml
+  - fail-unsigned.yaml
+results:
+  - policy: morrow-image-signature
+    isImageValidatingPolicy: true
+    kind: Pod
+    resources: [morrow-release]
+    result: pass
+  - policy: morrow-image-signature
+    isImageValidatingPolicy: true
+    kind: Pod
+    resources: [other-signer, unsigned]
+    result: fail

@@ -1,0 +1,21 @@
+# warning: tls.minProtocolVersion allows a version older than TLS 1.2
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: shop
+  namespace: default
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      hosts:
+        - shop.example.com
+      tls:
+        mode: MUTUAL
+        credentialName: shop-tls
+        minProtocolVersion: TLSV1_0
+        ecdhCurves: [X25519MLKEM768, X25519]

@@ -1,3 +1,17 @@
+{{- include "morrow.validate" . -}}
+{{- /* env comes last, so a value set there wins over anything derived here. */ -}}
+{{- $config := dict
+  "MORROW_MAIN_DB_BACKEND" "postgres"
+  "MORROW_API_REPLICA_COUNT" (include "morrow.maxReplicas" .)
+  "MORROW_SQLITE_STATE_PERSISTENT" (ternary "1" "0" .Values.persistence.enabled) }}
+{{- if .Values.publicUrl }}
+{{- $_ := set $config "MORROW_PUBLIC_BASE_URL" .Values.publicUrl }}
+{{- $_ := set $config "MORROW_CORS_ORIGINS" .Values.publicUrl }}
+{{- $_ := set $config "MORROW_ALLOWED_HOSTS" (join "," (prepend .Values.extraAllowedHosts (include "morrow.publicHost" .) | uniq)) }}
+{{- end }}
+{{- range $k, $v := .Values.env }}
+{{- $_ := set $config $k (toString $v) }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -5,16 +19,6 @@ metadata:
   labels:
     {{- include "morrow.labels" . | nindent 4 }}
 data:
-  PYTHONPATH: /app
-  MORROW_MAIN_DB_BACKEND: postgres
-  {{- if .Values.postgresql.enabled }}
-  MORROW_PRODUCT_DATABASE_URL: {{ include "morrow.postgresUrl" . | quote }}
-  DATABASE_URL: {{ include "morrow.postgresUrl" . | quote }}
-  {{- end }}
-  {{- if .Values.redis.enabled }}
-  CELERY_BROKER_URL: {{ include "morrow.redisUrl" . | quote }}
-  CELERY_RESULT_BACKEND: {{ printf "%s" (include "morrow.redisUrl" .) | replace "/0" "/1" | quote }}
-  {{- end }}
-  {{- range $k, $v := .Values.env }}
+  {{- range $k, $v := $config }}
   {{ $k }}: {{ $v | quote }}
   {{- end }}

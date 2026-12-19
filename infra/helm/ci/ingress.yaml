@@ -1,0 +1,7 @@
+# On top of production.yaml: an Ingress with TLS for the host in publicUrl.
+ingress:
+  enabled: true
+  tls:
+    - secretName: morrow-tls
+      hosts:
+        - morrow.example.com

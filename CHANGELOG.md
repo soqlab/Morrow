@@ -5,8 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Kubernetes policy pack (infra/k8s-policy): admission policies that warn when a change would take a cluster's TLS below post-quantum-ready. Kubernetes' built-in ValidatingAdmissionPolicy checks the ingress-nginx ConfigMap, Istio `Gateway`, Envoy Gateway `ClientTrafficPolicy` (TLS 1.3 available, nothing below TLS 1.2, X25519MLKEM768 offered) and cert-manager CAs on ECDSA P-256; a Kyverno policy checks the cosign signature of Morrow's own images. Warn and audit only, never deny, until an admin changes it. Its README says what it cannot see: it reads configuration, not handshakes.
+- CI for Kubernetes (.github/workflows/kubernetes.yml): the Helm chart is linted, rendered and schema-checked with Helm 3 and 4 and installed into a kind cluster; every policy example runs against a real API server.
+
 ### Changed
 - Shelf-Life edition 0.2 (82 entries, was 51): the harvest clock and the risk sentence now cover France, Singapore, India and Ontario and more of Canadian law; .fr, .sg and .in domains default to their own law
+
+### Fixed
+- The Helm chart (infra/helm, now chart 1.1.0) could not have started: it ran as UID 1000 instead of the image's 1001, skipped the image's entrypoint, pointed at PostgreSQL and Redis servers it never installed, left out settings the app requires, and its health probes would have been refused once `MORROW_ALLOWED_HOSTS` was set. It also trusted identity headers from any caller and used "changeme" as the database passwords, and had no worker or scheduler, so queued scans would never have run. It now runs the API, a worker and the scheduler in production mode with single sign-on, creates the database tables first, keeps the database address in a Secret instead of a ConfigMap, and refuses to render, naming every missing value, rather than fall back to a default. **Changed values:** `postgresql.*` and `redis.*` are gone (use `secrets.databaseUrl` and `secrets.redisUrl`), `publicUrl` is new and required, and autoscaling is off until auxiliary state has moved to PostgreSQL.
+- Single-server guide: the migration command ran nothing (the image executes any arguments before it reaches the migration step), so a new or updated PostgreSQL deployment kept an old schema; it is now `run --rm -e APP_COMPONENT=migrate api`
 
 ## [1.0.0] — 2026-12-19
 

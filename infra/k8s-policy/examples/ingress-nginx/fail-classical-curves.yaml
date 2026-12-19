@@ -1,0 +1,11 @@
+# warning: ssl-ecdh-curve is set to a list without X25519MLKEM768
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingress-nginx-controller
+  namespace: default
+  labels:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/component: controller
+data:
+  ssl-ecdh-curve: X25519:prime256v1

@@ -1,0 +1,304 @@
+# The Helm chart (infra/helm) and the policy pack (infra/k8s-policy), on every pull request and push
+# that touches them, the API image's entrypoint or this file.
+#
+#   chart     lint, render and schema-check every set of values in infra/helm/ci, with Helm 3 and 4.
+#   install   builds the API image from the checkout, installs the chart into a kind cluster with a
+#             throwaway PostgreSQL and Redis, and asks /healthz through the Service.
+#   policies  runs every example of the admission policies against a real API server that has the
+#             real Istio, Envoy Gateway and cert-manager CRDs.
+#   images    checks the image signature policy against Morrow's released images on ghcr.io.
+#
+# Every download is checked against a SHA-256 and every action is pinned to a commit. Failures are
+# also raised as annotations: the job log needs a sign-in, the checks list does not.
+
+name: Kubernetes
+
+on:
+  pull_request:
+    paths: &paths
+      - "infra/helm/**"
+      - "infra/k8s-policy/**"
+      - "backend/Dockerfile"
+      - "backend/entrypoint.sh"
+      - ".github/workflows/kubernetes.yml"
+  push:
+    branches: [main, Sprint*]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KIND_URL: https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  chart:
+    name: Helm chart (Helm ${{ matrix.helm }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - helm: 4.3.3
+            sha256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+          - helm: 3.22.2
+            sha256: ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Helm and kubeconform
+        env:
+          HELM: ${{ matrix.helm }}
+          HELM_SHA256: ${{ matrix.sha256 }}
+          KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSLo helm.tgz "https://get.helm.sh/helm-v$HELM-linux-amd64.tar.gz"
+          curl -fsSLo kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          printf '%s  helm.tgz\n%s  kubeconform.tgz\n' "$HELM_SHA256" "$KUBECONFORM_SHA256" | sha256sum -c -
+          tar -xzf helm.tgz -C bin --strip-components=1 linux-amd64/helm
+          tar -xzf kubeconform.tgz -C bin kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Lint, render and check against the Kubernetes schemas
+        working-directory: infra/helm
+        env:
+          SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936
+        run: |
+          trap 'echo "::error title=Helm chart::$BASH_COMMAND failed (values: ${values:-defaults})"' ERR
+          conform() {
+            kubeconform -strict -summary -kubernetes-version 1.35.0 \
+              -schema-location "$SCHEMAS/{{ .NormalizedKubernetesVersion }}-standalone{{ .StrictSuffix }}/{{ .ResourceKind }}{{ .KindSuffix }}.json" "$@"
+          }
+          helm lint .
+          for values in "production" "production ingress" "production autoscaling" "existing-secret" "evaluation"; do
+            args=(); for v in $values; do args+=(-f "ci/$v.yaml"); done
+            helm lint --strict . "${args[@]}"
+            helm template morrow . "${args[@]}" > rendered.yaml
+            conform rendered.yaml
+          done
+          rm rendered.yaml
+          conform ../k8s-policy/policies
+
+      - name: Refuse to render what cannot run
+        working-directory: infra/helm
+        run: |
+          refuse() {  # refuse "text the error must contain" <helm arguments>
+            local want=$1 out; shift
+            if out=$(helm template morrow . "$@" 2>&1) || ! grep -qF -- "$want" <<<"$out"; then
+              echo "::error title=Helm chart::expected a refusal with \"$want\" for: $*"; echo "$out" | tail -20; exit 1
+            fi
+          }
+          for key in publicUrl secrets.{databaseUrl,redisUrl,pqVaultMasterKey,pqPlatformAdminKey,airlockSigningKey,jwtIssuer,jwtAudience,jwksUrl}; do
+            refuse "$key is required"
+            refuse "$key is required" -f ci/production.yaml --set "$key="
+          done
+          refuse "MORROW_AUXILIARY_STATE_MIGRATED" -f ci/production.yaml --set replicaCount=2
+          refuse "ReadWriteOnce" -f ci/production.yaml -f ci/autoscaling.yaml --set persistence.enabled=true
+          refuse "never installed" -f ci/production.yaml --set postgresql.enabled=true
+          refuse "publicUrl must be" -f ci/production.yaml --set publicUrl=https://morrow.example.com/
+          ! grep -rniE 'changeme|password: *[a-z0-9]' values.yaml
+
+  install:
+    name: Install the chart (kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Helm and kind
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSLo helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          curl -fsSLo bin/kind "$KIND_URL"
+          printf '%s  helm.tgz\n%s  bin/kind\n' 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 "$KIND_SHA256" | sha256sum -c -
+          tar -xzf helm.tgz -C bin --strip-components=1 linux-amd64/helm
+          chmod +x bin/kind
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # The released image is in a package that is not public yet, so build the same Dockerfile.
+      - name: Build the API image
+        run: docker build -t morrow:ci backend
+
+      - name: Create the cluster
+        run: |
+          kind create cluster --wait 120s \
+            --image kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          kind load docker-image morrow:ci
+
+      - name: Throwaway PostgreSQL and Redis
+        run: |
+          kubectl apply -f - <<'YAML'
+          apiVersion: v1
+          kind: Pod
+          metadata: {name: postgres, labels: {app: postgres}}
+          spec:
+            containers:
+              - name: postgres
+                image: postgres:16@sha256:46c592b0bb6e4fe0b4278f2263ce1fe1e82354d143ffb55469e17a07a0fe0a2f
+                env:
+                  - {name: POSTGRES_USER, value: morrow}
+                  - {name: POSTGRES_PASSWORD, value: ci-only}
+                readinessProbe: {exec: {command: [pg_isready, -h, 127.0.0.1, -U, morrow]}, periodSeconds: 2}
+          ---
+          apiVersion: v1
+          kind: Pod
+          metadata: {name: redis, labels: {app: redis}}
+          spec:
+            containers:
+              - name: redis
+                image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+                args: [--requirepass, ci-only]
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata: {name: postgres}
+          spec: {selector: {app: postgres}, ports: [{port: 5432}]}
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata: {name: redis}
+          spec: {selector: {app: redis}, ports: [{port: 6379}]}
+          YAML
+          kubectl wait --for=condition=Ready pod/postgres pod/redis --timeout=180s
+
+      - name: Install the chart in production mode
+        run: |
+          helm install morrow infra/helm -f infra/helm/ci/production.yaml \
+            --set image.repository=morrow --set image.tag=ci --wait --timeout 10m
+
+      - name: Ask /healthz through the Service, and the worker for a ping
+        run: |
+          exec > >(tee check.txt) 2>&1
+          set -x
+          kubectl port-forward service/morrow 8080:80 > /dev/null &
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -H "Host: morrow.example.com" http://127.0.0.1:8080/healthz | tee health.json
+          test "$(jq -r .status health.json)" = ok
+          # The migrate step created the tables and brought them to the newest revision.
+          newest=$(cd backend/alembic/versions && ls [0-9]*.py | sort | tail -1)
+          test "$(kubectl exec postgres -- psql -U morrow -Atc 'select version_num from alembic_version')" = "${newest%.py}"
+          test "$(kubectl exec postgres -- psql -U morrow -Atc "select count(*) from pg_tables where tablename in ('scans','assets','organizations')")" = 3
+          # A host name Morrow does not serve stays refused, which is why the probes send one.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz)" = 400
+          test "$(kubectl exec deploy/morrow -c morrow -- id -u)" = 1001
+          kubectl exec deploy/morrow -c morrow -- sh -c 'touch /data/writable && ! touch /app/writable 2>/dev/null'
+          kubectl exec deploy/morrow-worker -- sh -c 'celery -A tasks.celery_app inspect ping -t 20 -d "celery@$HOSTNAME"'
+          timeout 60 sh -c 'until kubectl logs deploy/morrow-beat | grep -i "beat: starting"; do sleep 2; done'
+          memory=$(kubectl exec deploy/morrow -c morrow -- cat /sys/fs/cgroup/memory.current)
+          echo "::notice title=Idle API pod::$((memory / 1048576)) MiB of memory after the first requests"
+
+      - name: Upgrade in place, then install the evaluation values beside it
+        run: |
+          helm upgrade morrow infra/helm -f infra/helm/ci/production.yaml \
+            --set image.repository=morrow --set image.tag=ci --set env.PER_TARGET_TIMEOUT=21 --wait --timeout 10m
+          helm install trial infra/helm -n trial --create-namespace -f infra/helm/ci/evaluation.yaml \
+            --set image.repository=morrow --set image.tag=ci --wait --timeout 10m
+          kubectl get pods -A
+
+      - name: What went wrong
+        if: failure()
+        run: |
+          set +e
+          {
+            echo "== checks"; tail -20 check.txt
+            kubectl get pods -A -o wide
+            kubectl get events -A --field-selector type=Warning | tail -15
+            for d in morrow morrow-worker morrow-beat; do
+              echo "== $d"; kubectl logs "deploy/$d" --all-containers --tail=25 2>&1
+            done
+            echo "== trial"; kubectl -n trial logs deploy/trial-morrow --tail=25 2>&1
+          } | tee wrong.txt
+          for part in 1 2 3; do
+            echo "::error title=Install the chart ($part)::$(cut -c1-300 wrong.txt | sed -n "$(((part-1)*40+1)),$((part*40))p" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"
+          done
+
+  policies:
+    name: Admission policies (Kubernetes ${{ matrix.kubernetes }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kubernetes: "1.37"
+            image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+          - kubernetes: "1.34"
+            image: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create the cluster
+        env:
+          NODE_IMAGE: ${{ matrix.image }}
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kind" "$KIND_URL"
+          echo "$KIND_SHA256  $RUNNER_TEMP/kind" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/kind"
+          "$RUNNER_TEMP/kind" create cluster --wait 120s --image "$NODE_IMAGE"
+
+      - name: Install the real CRDs (Istio 1.32.2, Envoy Gateway 1.10.1, cert-manager 1.22.0)
+        run: |
+          cd "$RUNNER_TEMP"
+          raw=https://raw.githubusercontent.com
+          curl -fsSLo istio.yaml $raw/istio/istio/1.32.2/manifests/charts/base/files/crd-all.gen.yaml
+          curl -fsSLo envoy.yaml $raw/envoyproxy/gateway/v1.10.1/charts/gateway-crds-helm/templates/generated/gateway.envoyproxy.io_clienttrafficpolicies.yaml
+          curl -fsSLo certs.yaml $raw/cert-manager/cert-manager/v1.22.0/deploy/crds/cert-manager.io_certificates.yaml
+          sha256sum -c - <<'SUMS'
+          c65d3908ee5eefea7cb5f3baad2622455fd7b483e920ee428500b44da73f2601  istio.yaml
+          92424363d585fce67238aad1a78428ab03f83e2d6afbfbd161cdfbb798e690af  envoy.yaml
+          c437e5e36ecb6d324ed24460dc404621078cf64271df168eb0379dd2d6a8874c  certs.yaml
+          SUMS
+          sed -i '/^{{-/d' envoy.yaml   # the one Helm condition around the CRD
+          kubectl apply --server-side -f istio.yaml -f envoy.yaml -f certs.yaml
+          kubectl wait --for=condition=Established crd --all --timeout=60s
+
+      - name: Run every example
+        run: |
+          set +e
+          bash infra/k8s-policy/test.sh 2>&1 | tee out.txt
+          status=${PIPESTATUS[0]}
+          [ "$status" = 0 ] || echo "::error title=Admission policies::$(tail -30 out.txt | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"
+          exit "$status"
+
+  images:
+    name: Image signature policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A pull request from a fork has no access to the package.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: A signed release, an image signed by somebody else and an unsigned image
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/kyverno.tgz" https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          echo "06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2  $RUNNER_TEMP/kyverno.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/kyverno.tgz" -C "$RUNNER_TEMP" kyverno
+          set +e
+          PATH="$RUNNER_TEMP:$PATH" bash infra/k8s-policy/test-images.sh 2>&1 | tee out.txt
+          status=${PIPESTATUS[0]}
+          [ "$status" = 0 ] || echo "::error title=Image signature policy::$(tail -30 out.txt | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"
+          exit "$status"

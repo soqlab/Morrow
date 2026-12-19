@@ -1,0 +1,17 @@
+# Signed by Morrow's release workflow.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: morrow-release
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+  containers:
+    - name: app
+      image: ghcr.io/soqlab/morrow:1.0.0-api
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]

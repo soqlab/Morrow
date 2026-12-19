@@ -77,7 +77,7 @@ C="docker compose -f docker-compose.prod.yml -f deploy/single-host/compose.yml -
 
 $C build
 $C up -d db redis
-$C run --rm -e AUTO_MIGRATE=1 api true     # migrations, once, explicitly
+$C run --rm -e APP_COMPONENT=migrate api   # migrations, once, explicitly
 $C up -d
 $C logs -f caddy                            # watch the certificate issue, then Ctrl-C
 ```
@@ -214,7 +214,7 @@ the whole path a customer takes, and it is the one worth walking before anyone e
 ```bash
 cd /srv/morrow && git pull
 $C build
-$C run --rm -e AUTO_MIGRATE=1 api true
+$C run --rm -e APP_COMPONENT=migrate api
 $C up -d
 ```
 
