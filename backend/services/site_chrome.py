@@ -43,7 +43,7 @@ HEADER = (
 #: The footer's links, the same everywhere (the instrument's footer lists exactly these).
 FOOTER_LINKS = (
     ("/plain", "Plain version"),
-    ("/trust", "No tracking: checked live"),
+    ("/trust", "No third-party tracking: checked live"),
     ("/legal", "Legal &amp; trust"),
     ("/abuse", "Opt a domain out"),
     ("/about-scanner", "What connects to your server"),

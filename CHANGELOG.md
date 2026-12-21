@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Anonymous daily counts of visits (services/visits.py): page views by page template, visitors, checks, the referring site, phone or computer, and the labels of pressed buttons and links. No cookie, no browser identifier, no address stored with them: a visitor is a keyed hash that changes every day and is deleted when the day is over. The domain looked up is never part of a count. Do Not Track and Global Privacy Control are honoured; `MORROW_VISIT_COUNTS=0` turns it off. The owner reads the numbers, with accounts and sign-ins, from `GET /api/owner/numbers` using `MORROW_MONITOR_KEY`; without that setting the address is a 404. The privacy pages describe it, and the footer now says "No third-party tracking".
 - A simpler page at /simple, for review: one question ("Is your website safe from quantum computers?"), one answer, one button. It uses the same public check as the front page, which is unchanged. Nothing links to it and it asks search engines not to list it.
 
 ## [1.0.1] — 2026-12-19

@@ -98,6 +98,18 @@
       <p>What the badge shows comes only from Morrow's own daily check of the domain, never from the visitor. Browsers and caches may keep the image for up to an hour.</p>
     </section>
 
+    <section class="doc-section" id="counts">
+      <h2>Counting Visits</h2>
+      <p>Morrow counts how its public pages are used, as daily totals. Only Morrow's operator sees them, and nobody else's service is involved.</p>
+      <ul>
+        <li><strong>What is counted:</strong> page views, the number of visitors that day, checks started, the name of the site a visitor came from, whether it was a phone or a computer, and the label of a button or link that was pressed. A result page counts as &ldquo;a result page&rdquo;, without the domain that was looked up. Web and email addresses in a label are masked before it is sent. What you type is never part of it.</li>
+        <li><strong>How visitors are counted:</strong> your address, your browser's name and the date are turned into a keyed hash. The same person tomorrow gives a different, unrelated value, and a day's hashes are deleted after that day ends, leaving only the total. No cookie is set and nothing is stored in your browser for it.</li>
+        <li><strong>How to switch it off:</strong> turn on Do Not Track or Global Privacy Control in your browser. Your button presses are then not sent and you are not counted as a visitor; only the page view is added to the total.</li>
+        <li><strong>How long:</strong> the totals are kept for 400 days.</li>
+      </ul>
+      <p>These counts are separate from the request journal above, which does hold addresses, for security, for its own short retention time.</p>
+    </section>
+
     <section class="doc-section" id="your-connection">
       <h2>Your Connection, Right Now</h2>
       <p>To show which key exchange your browser used to reach Morrow, the home page and each <code>/r/</code> record read Cloudflare's <code>/cdn-cgi/trace</code> on this site from your own browser; that answer also holds your IP address, which the page never shows, stores or sends anywhere, and only the key exchange name is used.</p>
@@ -112,7 +124,7 @@
   <div class="i-foot-in">
     <span id="i-build" data-build><a href="/trust">Which commit this server runs</a></span>
     <a href="/plain">Plain version</a>
-    <a href="/trust">No tracking: checked live</a>
+    <a href="/trust">No third-party tracking: checked live</a>
     <a href="/legal">Legal &amp; trust</a>
     <a href="/abuse">Opt a domain out</a>
     <a href="/about-scanner">What connects to your server</a>

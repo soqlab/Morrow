@@ -97,6 +97,10 @@ services:
         value: "1"
       - key: MORROW_TRAFFIC_PERSIST_TO_DB
         value: "1"
+      # Opens GET /api/owner/numbers (visits, clicks, accounts, sign-ins) to the owner's own monitor page
+      # and nothing else. 32 characters or more, set in the dashboard; unset, that address is a 404.
+      - key: MORROW_MONITOR_KEY
+        sync: false
       - key: MORROW_TRIAL_API_CALLS_PER_MIN
         value: "60"
       - key: MORROW_TRIAL_SCANS_PER_HOUR

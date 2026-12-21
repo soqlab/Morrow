@@ -746,6 +746,7 @@ from services import request_identity as _request_identity
 from services import analytics_snapshots as _analytics_snapshots
 from services import audit_queue as _audit_queue
 from services import usage_rollups as _usage_rollups
+from services import visits as _visits
 from services import org_rate_limits as _org_rate_limits
 
 # Backward-compatible aliases used by existing tests and extension points.
@@ -2391,6 +2392,8 @@ def _auth_public_path(path: str) -> bool:
         "/auth/team-join/preview",
         # Console banner source. Anonymous callers only see notices addressed to everyone.
         "/announcements/active",
+        # The owner's numbers (routers/owner_numbers.py): its own key is the credential; 404 when unset.
+        "/api/owner/numbers",
         # Public halves of the migration-proof signing keys, so a proof can be checked without an account.
         "/.well-known/morrow-proof-keys.json",
     }:
@@ -2649,6 +2652,7 @@ def _public_access_policy() -> Dict[str, Any]:
             {"path": "/api/public-check", "purpose": "the public checker's API; rate limited per IP, per domain and globally"},
             {"path": "/api/public/grade/{domain}", "purpose": "public quantum-readiness grade (A-F) of a public HTTPS endpoint; JSON, .txt for terminals; rate limited and cached"},
             {"path": "/api/public/badge/{domain}.svg", "purpose": "embeddable quantum-readiness grade badge"},
+            {"path": "/api/public/click", "purpose": "adds one to the daily count of a button or link; no cookie, no address, no answer"},
             {"path": "/api/public/stats", "purpose": "aggregate counts of public grade checks; no names"},
             {"path": "/api/public/history/{domain}", "purpose": "stored public grades for one public domain"},
             {"path": "/api/public/domain/{domain}", "purpose": "the whole domain in three rows, Web, Mail and DNS: the public grade, MX and mail-server TLS, DNSSEC and CAA; rate limited and cached"},
@@ -3623,6 +3627,8 @@ class _LivenessFastPath:
 
 
 app.add_middleware(_LivenessFastPath)
+# Anonymous daily counts of page views and clicks (services/visits.py): no cookie, no address stored.
+app.add_middleware(_visits.VisitCounter, address=lambda scope: _client_ip_for_monitoring(Request(scope)))
 
 
 #: Cache for the RLS posture probe. _security_warnings() is called on the /health path, which load
@@ -11673,6 +11679,14 @@ _register_platform_schema("public_grade", lambda *_: _public_grade.init_tables()
 from routers.threat_board import create_threat_board_router  # noqa: E402
 
 app.include_router(create_threat_board_router())
+# The owner's own monitor page reads this one address with MORROW_MONITOR_KEY (services/visits.py).
+from routers.owner_numbers import create_owner_numbers_router  # noqa: E402
+
+app.include_router(create_owner_numbers_router(_PlatformAdminDeps(
+    issuer_db=lambda: _db(),
+    organizations=lambda: {str(o["id"]): str(o.get("name") or o["id"]) for o in list_organizations(limit=500, offset=0)},
+)))
+_register_platform_schema("visits", _visits.init_tables)
 # Make it safe (services/make_safe.py, routers/make_safe.py): the fix for the host's own stack, spaced
 # re-checks through the public grade above, and the signed quantum-safe proof at /r/{domain}/proof.
 # Public under /api/public and /r, which the auth gate already lets through; no tenant data.

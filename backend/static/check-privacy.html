@@ -49,7 +49,8 @@
     <div class="matrix">
       <div class="matrix-row"><strong>The check log</strong><p>One row per attempt, including refusals: the domain you typed, the time in UTC, a salted SHA-256 hash of your IP address truncated to 128 bits, the outcome, a short detail such as an error code, and how long the check took. Your IP address itself is not written to this log, and the hash cannot be reversed to recover it. Two rows with the same hash came from the same address; that is all this log supports.</p></div>
       <div class="matrix-row"><strong>The platform request journal</strong><p>Separately from the check log, this server journals ordinary request metadata for every route, including these ones: <strong>the source IP address in the clear</strong>, the method, the path, the status code, the duration and a browser category. It is visible to platform administrators only and is kept for 7 days by default (configurable). This is the same journal described on the <a href="/data-boundary">data boundary</a> page, and it is the reason this notice does not claim that your address is never stored.</p></div>
-      <div class="matrix-row"><strong>Nothing else</strong><p>No account, no cookie set by these pages, no analytics, no advertising identifier, and no third-party request from the page itself. Results are not stored against any customer account, and a check never reads or writes any customer's workspace.</p></div>
+      <div class="matrix-row"><strong>Nothing else</strong><p>No account, no cookie set by these pages, no outside analytics, no advertising identifier, and no third-party request from the page itself. Results are not stored against any customer account, and a check never reads or writes any customer's workspace.</p></div>
+      <div class="matrix-row"><strong>Anonymous daily counts</strong><p>Page views, visitors and button presses are added up per day, without the domain you looked up. <a href="/privacy#counts">What is counted, and how to switch it off</a>.</p></div>
     </div>
     <h3>Why</h3>
     <p>The check log exists so that an abuse report about a domain can be investigated, and so the per-address, per-domain and service-wide limits can be enforced. Without it, a complaint from a domain owner could not be answered with facts. The request journal exists to operate and secure the service.</p>
@@ -109,7 +110,7 @@
   <div class="i-foot-in">
     <span id="i-build" data-build><a href="/trust">Which commit this server runs</a></span>
     <a href="/plain">Plain version</a>
-    <a href="/trust">No tracking: checked live</a>
+    <a href="/trust">No third-party tracking: checked live</a>
     <a href="/legal">Legal &amp; trust</a>
     <a href="/abuse">Opt a domain out</a>
     <a href="/about-scanner">What connects to your server</a>

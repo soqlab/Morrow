@@ -11,6 +11,10 @@
  *   copied(btn)  the "Copied" answer on a copy button; [data-copy-from] buttons copy an element.
  *   since(...)   "changed since your last visit", from what this browser saw last time. Nothing
  *                here leaves the browser: no request is made for it and nothing is sent.
+ *   clicks       the label of a button or link that was pressed is sent to this same server, which
+ *                adds one to a daily count (services/visits.py). No cookie, no identifier, nothing
+ *                typed; addresses are masked before sending. Off under Do Not Track, Global Privacy
+ *                Control, and on the signed-in views, whose buttons can carry private names.
  *
  * Nothing loops: a count-up is one run of frames that ends, a bar is one transition, and under
  * prefers-reduced-motion every value is simply shown.
@@ -210,8 +214,27 @@
     }).observe(main, { childList: true, subtree: true });
   }
 
+  /* ── which buttons are used: a daily count, nobody's trail ── */
+  var PRIVATE = /^\/(estate|watching|vendors|ui|vendor-admin)(\/|$)/;
+  function mask(text) {
+    return String(text || "").replace(/\s+/g, " ").trim().slice(0, 200)
+      .replace(/\S+@\S+/g, "[email]").replace(/(https?:\/\/)?[\w-]+(\.[\w-]+)*\.[a-z]{2,}\S*/gi, "[site]").slice(0, 80);
+  }
+  function bindClicks() {
+    if (!navigator.sendBeacon || navigator.doNotTrack === "1" || navigator.globalPrivacyControl) return;
+    document.addEventListener("click", function (e) {
+      var el = e.target && e.target.closest && e.target.closest("a, button, summary");
+      if (!el || PRIVATE.test(location.pathname)) return;
+      var label = mask(el.getAttribute("aria-label") || el.textContent);
+      var path = location.pathname.split("/")[1] || "";
+      if (path.indexOf(".") >= 0) path = "x.x"; // a result page: which site it is stays here
+      if (label) navigator.sendBeacon("/api/public/click", JSON.stringify({ p: "/" + path, c: label }));
+    }, true);
+  }
+
   function start() {
     bindTheme();
+    bindClicks();
     count(document);
     grow(document);
     bindCopy();

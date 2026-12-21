@@ -230,7 +230,7 @@ async function testMainUi(page) {
 async function testPublicPages(page) {
   log("public launch and legal pages");
   // /launch was the decorative product overview; it now lands on the live instrument at /.
-  await assertContains(page, "/launch", ["Go to anything", "No tracking: checked live"]);
+  await assertContains(page, "/launch", ["Go to anything", "No third-party tracking: checked live"]);
   await assertContains(page, "/security", ["minimum customer access", "Production Controls"]);
   await assertContains(page, "/privacy", ["Privacy Policy", "Data We Do Not Collect By Default"]);
   await assertContains(page, "/terms", ["Terms of Service", "Authorization To Scan"]);

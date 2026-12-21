@@ -1572,7 +1572,7 @@
       '<div class="ch-grid"><div class="span-6">' + panel("", "Running commit", '<div id="tr-build" class="i-muted">Reading&hellip;</div>', { ch: "trust" }) + "</div>" +
       '<div class="span-6">' + panel("", "The files this page loaded", '<div id="tr-man" class="i-muted">Reading&hellip;</div>', { ch: "trust" }) + "</div>" +
       '<div class="span-12">' + panel("", "Deploy log", '<div id="tr-log" class="i-muted">Reading&hellip;</div>', { ch: "trust" }) + "</div>" +
-      '<div class="span-6">' + panel("", "No tracking: what this page contacted", '<div id="tr-req" class="i-muted">Reading&hellip;</div>', { ch: "trust" }) + "</div>" +
+      '<div class="span-6">' + panel("", "No third-party tracking: what this page contacted", '<div id="tr-req" class="i-muted">Reading&hellip;</div>', { ch: "trust" }) + "</div>" +
       '<div class="span-6">' + panel("", "Rebuild it yourself", '<p>Release images are built reproducibly: two builds of the same commit give the same image digest, and each release image carries a keyless cosign signature and build attestations. The steps are in <a href="https://github.com/soqlab/Morrow/blob/main/docs/REPRODUCIBLE_BUILDS.md" rel="noopener">docs/REPRODUCIBLE_BUILDS.md</a>.</p>' +
         '<p>To check this server from a terminal, with a clone of the repository:</p><pre id="tr-cmd">python scripts/verify-deploy.py --url ' + esc(location.origin) + ' --repo .</pre><button type="button" class="i-btn" id="tr-copy">Copy</button>' +
         '<p class="i-fine">It compares every served file with the commit\'s source, and recomputes the deploy log\'s hash chain.</p>', { ch: "tools" }) + "</div></div>";
@@ -1640,7 +1640,7 @@
         entries.unshift(location.href);
         var origins = {}; entries.forEach(function (u) { try { var o = new URL(u).origin; origins[o] = (origins[o] || 0) + 1; } catch (e) { /* ignore */ } });
         var foreign = Object.keys(origins).filter(function (o) { return o !== location.origin; });
-        $("#tr-req").innerHTML = '<p class="' + (foreign.length ? "v-bad\">This page contacted " + foreign.map(esc).join(", ") : "v-ok\">Every one of the " + entries.length + " requests this page has made went to " + esc(location.origin) + ". No analytics, no fonts or scripts from elsewhere, no cookies set by this page.") + "</p>" +
+        $("#tr-req").innerHTML = '<p class="' + (foreign.length ? "v-bad\">This page contacted " + foreign.map(esc).join(", ") : "v-ok\">Every one of the " + entries.length + " requests this page has made went to " + esc(location.origin) + ". No outside analytics, no fonts or scripts from elsewhere, no cookies set by this page.") + "</p>" +
           '<p class="i-fine">Read live from your browser\'s own list of requests (Resource Timing). The policy the server sent with this page forbids anything else:</p><pre>' + esc(csp || "(not readable here)") + "</pre>";
       });
     }
