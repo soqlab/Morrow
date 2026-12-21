@@ -21,14 +21,17 @@ STATIC = pathlib.Path(__file__).parent / "static"
 
 @pytest.fixture()
 def client(monkeypatch, tmp_path):
-    monkeypatch.setenv("MORROW_SCANNER_DB", str(tmp_path / "visits.db"))
+    # Other tests load pages too, and the background writer may be storing those counts right now. Wait
+    # for it and drop what is left before switching databases, or they land in this test's own.
+    with visits._flush_lock:
+        visits._counts.clear()
+        visits._seen.clear()
+        monkeypatch.setenv("MORROW_SCANNER_DB", str(tmp_path / "visits.db"))
     monkeypatch.setenv("MORROW_MONITOR_KEY", KEY)
     import app as application
 
     monkeypatch.setattr(application, "AUTH_REQUIRED", True)
     monkeypatch.setattr(application, "AUTH_MODE", "jwt")
-    visits._counts.clear()
-    visits._seen.clear()
     visits._clicks["by"].clear()
     with TestClient(application.app) as c:
         yield c
