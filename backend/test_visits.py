@@ -3,6 +3,8 @@
 import json
 import os
 import pathlib
+import uuid
+from types import SimpleNamespace
 
 os.environ.setdefault("MORROW_AUTH_JWT_SECRET", "test-secret-for-unit-tests-only-x9z7q8r1m2n3")
 os.environ.setdefault("MORROW_LLM_DISABLED", "1")
@@ -27,6 +29,12 @@ def client(monkeypatch, tmp_path):
         visits._counts.clear()
         visits._seen.clear()
         monkeypatch.setenv("MORROW_SCANNER_DB", str(tmp_path / "visits.db"))
+        # On PostgreSQL (CI, and the live site) every test shares one database: start from no counts.
+        visits.init_tables()
+        with store.feature_conn() as conn:
+            conn.execute("DELETE FROM visit_daily")
+            conn.execute("DELETE FROM visit_seen")
+            conn.commit()
     monkeypatch.setenv("MORROW_MONITOR_KEY", KEY)
     import app as application
 
@@ -81,7 +89,7 @@ def test_the_site_that_was_looked_up_is_never_kept(client):
     assert "secret" not in stored and "testclient" not in stored and "Chrome" not in stored
 
 
-def test_a_click_says_nothing_and_leaves_no_request_record(client):
+def test_a_click_says_nothing_and_leaves_no_request_record(client, monkeypatch):
     r = click(client, "/simple", "Check")
     assert r.status_code == 204 and r.content == b"" and "set-cookie" not in r.headers
     click(client, "/simple", "Check", origin="https://evil.example")
@@ -93,9 +101,11 @@ def test_a_click_says_nothing_and_leaves_no_request_record(client):
     assert dict(numbers(client)["clicks"]) == {"/simple · Check": 1}
     import app as application
     assert not [e for e in application._TRAFFIC_EVENTS if "click" in e["path"]]
+    visits._clicks["by"].clear()
+    monkeypatch.setattr(visits, "time", SimpleNamespace(time=lambda: 600.0))  # one minute, however slow the machine
     for _ in range(visits.CLICKS_PER_MINUTE + 20):
         click(client, "/simple", "Again")
-    assert dict(numbers(client)["clicks"])["/simple · Again"] <= visits.CLICKS_PER_MINUTE
+    assert dict(numbers(client)["clicks"])["/simple · Again"] == visits.CLICKS_PER_MINUTE
 
 
 def test_privacy_signals_leave_only_the_page_view(client):
@@ -161,17 +171,19 @@ def test_the_numbers_open_only_with_their_own_key(client, monkeypatch):
 def test_accounts_and_sign_ins(client):
     import app as application
     from services import auth_issuer, security_journal
+    user_id = uuid.uuid4().hex  # the accounts and the sign-in journal can hold other tests' rows
+    name = "Jo " + user_id[:8]
     with application._db() as db:
-        auth_issuer.create_passkey_user(db, "user-1", "", full_name="Jo", role="admin", org_id="org-alpha")
+        auth_issuer.create_passkey_user(db, user_id, "", full_name=name, role="admin", org_id="org-alpha")
         db.commit()
-    security_journal.record_auth("login.success", user={"id": "user-1", "org_id": "org-alpha", "role": "admin"},
-                                 method="passkey", source_ip="192.0.2.9", user_agent=CHROME)
     security_journal.record_auth("login.failure", method="passkey", source_ip="192.0.2.9", user_agent=CHROME, status_code=401)
+    security_journal.record_auth("login.success", user={"id": user_id, "org_id": "org-alpha", "role": "admin"},
+                                 method="passkey", source_ip="192.0.2.9", user_agent=CHROME)
     body = numbers(client)
-    mine = next(a for a in body["accounts"] if a["name"] == "Jo")
+    mine = next(a for a in body["accounts"] if a["name"] == name)
     assert (mine["signins"], mine["days_signed_in"]) == (1, 1)
-    assert body["days"][-1]["signins"] == 1 and body["days"][-1]["signups"] >= 1
-    assert {(s["who"], s["ok"], s["browser"]) for s in body["signins"]} == {("Jo", True, "Chrome"), ("", False, "Chrome")}
+    assert body["days"][-1]["signins"] >= 1 and body["days"][-1]["signups"] >= 1
+    assert [(s["who"], s["ok"], s["browser"]) for s in body["signins"][:2]] == [(name, True, "Chrome"), ("", False, "Chrome")]
     assert "192.0.2.9" not in json.dumps(body)
 
 
