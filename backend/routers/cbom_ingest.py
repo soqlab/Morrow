@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from db import reset_current_organization_id, set_current_organization_id
 from services import cbom_webhook
+from services.request_identity import header_user_id
 
 RUNTIME_INGEST_PATH = "/v1/runtime/cbom/ingest"
 
@@ -42,7 +43,7 @@ def _presented_token(request: Request) -> str:
 
 def _actor_name(request: Request) -> str:
     claims = getattr(request.state, "auth_claims", {}) or {}
-    return str(claims.get("sub") or claims.get("email") or request.headers.get("x-user-id") or "unknown")[:160]
+    return str(claims.get("sub") or claims.get("email") or header_user_id(request) or "unknown")[:160]
 
 
 async def _read_body(request: Request) -> bytes:

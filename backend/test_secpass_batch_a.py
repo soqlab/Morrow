@@ -1,0 +1,343 @@
+"""Security pass, batch A: the sign-in gate, identity headers, request limits and a few smaller refusals.
+
+Every test here builds its own identifiers, so it can share one database with the rest of the suite.
+"""
+
+import asyncio
+import os
+import re
+import uuid
+
+os.environ.setdefault("MORROW_AUTH_JWT_SECRET", "test-secret-for-unit-tests-only-x9z7q8r1m2n3")
+os.environ.setdefault("MORROW_LLM_DISABLED", "1")
+
+import pytest
+from fastapi.testclient import TestClient
+
+from services import route_paths
+
+
+def _uid(prefix="secpass"):
+    return f"{prefix}-{uuid.uuid4().hex[:16]}"
+
+
+def raw_request(asgi_app, method, path, headers=None, body=b"", client_ip="203.0.113.77"):
+    """One request with ``path`` exactly as the server hands it to the application.
+
+    A web server percent-decodes the request target once. The test client decodes it a second time and
+    removes dot segments, so a spelling that only exists after one decoding cannot be sent through it.
+    """
+    out = {"status": 0, "body": b"", "headers": {}}
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            out["status"] = message["status"]
+            out["headers"] = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in message.get("headers") or []}
+        elif message["type"] == "http.response.body":
+            out["body"] += message.get("body", b"")
+
+    header_list = [(b"host", b"testserver")]
+    header_list += [(str(k).lower().encode("latin-1"), str(v).encode("latin-1")) for k, v in (headers or {}).items()]
+    if body:
+        header_list.append((b"content-length", str(len(body)).encode()))
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+        "path": path, "raw_path": path.encode("utf-8"), "query_string": b"", "root_path": "",
+        "headers": header_list, "client": (client_ip, 40000), "server": ("testserver", 80),
+    }
+    asyncio.run(asgi_app(scope, receive, send))
+    return out
+
+
+@pytest.fixture
+def application(monkeypatch):
+    import app as module
+
+    monkeypatch.setattr(module.limiter, "enabled", False)
+    return module
+
+
+@pytest.fixture
+def jwt_app(application, monkeypatch):
+    """The hosted configuration: tokens are the identity and a sign-in is required."""
+    monkeypatch.setattr(application, "AUTH_MODE", "jwt")
+    monkeypatch.setattr(application, "AUTH_REQUIRED", True)
+    with TestClient(application.app, raise_server_exceptions=False):
+        yield application
+
+
+@pytest.fixture
+def jwt_optional_app(application, monkeypatch):
+    """Tokens are the identity, and a request without one is still let through to the handler."""
+    monkeypatch.setattr(application, "AUTH_MODE", "jwt")
+    monkeypatch.setattr(application, "AUTH_REQUIRED", False)
+    with TestClient(application.app, raise_server_exceptions=False) as client:
+        yield application, client
+
+
+@pytest.fixture
+def headers_app(application, monkeypatch):
+    """The local and trusted-proxy configuration: the identity headers are the identity."""
+    monkeypatch.setattr(application, "AUTH_MODE", "headers")
+    with TestClient(application.app, raise_server_exceptions=False) as client:
+        yield application, client
+
+
+def _token(application, **claims):
+    import time
+
+    import jwt
+
+    payload = {"sub": _uid("user"), "role": "viewer", "exp": int(time.time()) + 600, **claims}
+    return jwt.encode(payload, application.AUTH_JWT_SECRET, algorithm="HS256")
+
+
+# ── 1. The sign-in gate decides on the path the router dispatches ─────────────────────────────
+
+FORGED = {"x-user-role": "admin", "x-user-id": "someone-else"}
+
+#: Ways of writing "/../" and "/" that only look like separators after another round of decoding.
+#: Each is the form the application receives, after the web server has decoded the target once.
+_SEPARATORS = [
+    ("%2f", ".."), ("%2F", ".."), ("%252f", ".."), ("\\", ".."), ("%5c", ".."), ("%5C", ".."),
+    ("%2f", "%2e%2e"), ("%2F", "%2E%2e"), ("%2f", "%252e%252e"), ("%2f", ".%2e"),
+]
+_PUBLIC_TARGETS = ["r/y", "check", "check/y", "api/public/y", "api/public-check/y", "trial-request",
+                   "verify/y", "integrations/tickets/inbound/y", "health", "auth/login", "ui/x", "plain"]
+
+
+def _evasions(depth, target):
+    for sep, up in _SEPARATORS:
+        yield "x" + (sep + up) * depth + sep + target.replace("/", sep)
+        yield "x;" + (sep + up) * depth + sep + target.replace("/", sep)
+
+
+@pytest.mark.parametrize("path", [
+    "/assets/{k}%2f..%2f..%2fr%2fy",
+    "/assets/{k}%2F..%2F..%2Fr%2Fy",
+    "/assets/{k}%252f..%252f..%252fr%252fy",
+    "/assets/{k}\\..\\..\\r\\y",
+    "/assets/{k}%5c..%5c..%5cr%5cy",
+    "/assets/{k}%2f%2e%2e%2f%2e%2e%2fcheck",
+    "/assets/{k}%2f..%2f..%2fapi%2fpublic%2fy",
+    "/assets/{k};%2f..%2f..%2fr%2fy",
+    "/v1/assets/{k}%2f..%2f..%2fr%2fy",
+    "/V1/assets/{k}%2f..%2f..%2fr%2fy",
+    "/v1/v1/assets/{k}%2f..%2f..%2fv1%2fcheck",
+    "/assets/{k}%2f..%2f..%2fverify%2fy",
+    "/assets/{k}%2f..%2f..%2fintegrations%2ftickets%2finbound%2fy",
+])
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+def test_a_protected_route_is_not_reachable_signed_out_by_spelling_its_path_like_a_public_one(jwt_app, path, method):
+    org = str(uuid.uuid4())
+    key = _uid("asset")
+    spelled = path.replace("{k}", key)
+    res = raw_request(jwt_app.app, method, spelled, headers={**FORGED, "x-org-id": org, "content-type": "application/json"},
+                      body=b"{}" if method == "PUT" else b"")
+    assert res["status"] in (401, 404), (spelled, res["status"], res["body"][:200])
+    assert key.encode() not in res["body"]
+
+
+def test_the_public_decision_never_differs_from_the_route_the_router_picks(application):
+    """For every protected route with a text parameter, no spelling that reaches it is called public."""
+    checked = 0
+    wrongly_public = []
+    for route in application.app.routes:
+        template = str(getattr(route, "path", "") or "")
+        regex = getattr(route, "path_regex", None)
+        if "{" not in template or regex is None or not hasattr(route, "endpoint"):
+            continue
+        plain = re.sub(r"\{[^}]+\}", "x", template)
+        if application._auth_public_path(plain):
+            continue  # a public route: nothing to protect
+        depth = template.count("/")
+        head, _, _ = template.rpartition("{")
+        if "{" in head or not template.endswith("}"):
+            continue  # keep to routes whose last segment is the only parameter
+        for target in _PUBLIC_TARGETS:
+            for value in _evasions(depth, target):
+                spelled = head + value
+                if not regex.match(spelled):
+                    continue
+                checked += 1
+                if application._auth_public_path(spelled):
+                    wrongly_public.append(spelled)
+    assert checked > 500, checked
+    assert not wrongly_public, wrongly_public[:10]
+
+
+@pytest.mark.parametrize("path", [
+    "/check/../assets/x", "/r/../assets/x", "/r/./../assets/x", "//assets/x", "/r//../assets/x",
+    "/api/public/../../assets/x", "/R/y", "/CHECK", "/Api/Public/y", "/r;x/y", "/check;/y", "/r\\y",
+    "/r%2fy", "/check%2f..%2fassets", "/r/y%00", "/r/y\x00", "/assets/q?/../../r/y", "/assets/q#/../../r/y",
+    "/ui/../assets/x", "/auth/saml/../../assets/x", "/vendor-attestation/../assets/x", "/vendor-admin/../assets/x",
+    "/v1/check/../assets/x", "/v1/runtime/../check", "/v1/runtime/passive/ingest/../../../assets/x",
+])
+def test_a_path_the_router_would_not_dispatch_as_written_is_never_public(application, path):
+    assert application._auth_public_path(path) is False
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/health", "/status", "/check", "/check/", "/check/example.com", "/r/example.com", "/r/Example.COM",
+    "/api/public/grade", "/api/public-check/x", "/trial-request", "/verify", "/verify/abc", "/api/verify",
+    "/auth/login", "/auth/config", "/auth/saml/login", "/auth/oidc/config", "/ui/index.html", "/ui/app.js",
+    "/vendor-attestation/tok", "/integrations/github/webhook", "/integrations/tickets/inbound/jira",
+    "/v1/runtime/passive/ingest", "/v1/runtime/cbom/ingest", "/plain", "/example.com",
+    "/v1/check", "/v1/check/example.com", "/v1/v1/check", "/v1/r/example.com", "/v1/api/public/grade",
+])
+def test_the_public_pages_stay_public(application, path):
+    assert application._auth_public_path(path) is True
+
+
+@pytest.mark.parametrize("path, status", [
+    ("/health", 200), ("/auth/config", 200), ("/check", 200), ("/v1/check", 200), ("/v1/v1/check", 200),
+    ("/v1/health", 200), ("/v1/auth/config", 200),
+])
+def test_public_routes_answer_signed_out_under_every_version_prefix(jwt_app, path, status):
+    res = raw_request(jwt_app.app, "GET", path)
+    assert res["status"] in (status, 307, 308), (path, res["status"], res["body"][:200])
+
+
+def test_a_platform_key_only_opens_paths_that_are_platform_paths_as_written(jwt_app, monkeypatch):
+    key = "secpass-platform-key-" + uuid.uuid4().hex
+    monkeypatch.setattr(jwt_app, "_PLATFORM_ADMIN_KEY", key)
+    asset = _uid("asset")
+    org = str(uuid.uuid4())
+    for spelled in (f"/assets/{asset}%2f..%2f..%2fplatform%2fy", f"/assets/{asset}\\..\\..\\platform\\y",
+                    f"/assets/{asset}%2f..%2f..%2fv1%2fplatform"):
+        res = raw_request(jwt_app.app, "GET", spelled, headers={"x-platform-key": key, "x-org-id": org, **FORGED})
+        assert res["status"] in (401, 404), (spelled, res["status"], res["body"][:200])
+        assert asset.encode() not in res["body"]
+
+
+def test_exact_form_is_what_the_router_matches_literally():
+    for path in ("/", "/a", "/a/b", "/a/b/", "/v1/a", "/a.b/c-d_e~f", "/r/Example.COM", "/a b/c"):
+        assert route_paths.is_exact(path), path
+    for path in ("", "a", "//a", "/a//b", "/a/./b", "/a/../b", "/a/..", "/a%2fb", "/a%2Fb", "/a%252fb", "/a\\b",
+                 "/a%5cb", "/a/%2e%2e/b", "/a?b", "/a#b", "/a\x00", "/a\nb", "/a\x7f", "/a//"):
+        assert not route_paths.is_exact(path), path
+    assert route_paths.under("/r/y", ("/r",)) and route_paths.under("/r", ("/r",))
+    for path in ("/R/y", "/repositories", "/r;x/y", "/x/../r/y", "/v1/r/y", "/r%2fy"):
+        assert not route_paths.under(path, ("/r",)), path
+
+
+# ── 1b. With tokens as the identity, the identity headers are never read ─────────────────────
+
+def test_signed_out_headers_do_not_set_role_user_or_organization_when_tokens_are_the_identity(jwt_optional_app):
+    application, client = jwt_optional_app
+    org = str(uuid.uuid4())
+    res = client.get("/auth/context", headers={**FORGED, "x-org-id": org})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["authenticated"] is False
+    assert body["actor_role"] == application.DEFAULT_USER_ROLE != "admin"
+    assert body["actor_id"] != "someone-else"
+    assert body["organization_id"] == application.DEFAULT_ORG_ID
+
+
+def test_an_unsigned_token_does_not_choose_the_organization(jwt_optional_app):
+    import jwt
+
+    application, client = jwt_optional_app
+    org = str(uuid.uuid4())
+    forged = jwt.encode({"sub": "x", "role": "admin", "org_id": org, "exp": 4102444800}, "not-the-signing-key-" + "k" * 32,
+                        algorithm="HS256")
+    res = client.get("/auth/context", headers={"Authorization": f"Bearer {forged}"})
+    assert res.status_code == 200, res.text
+    assert res.json()["authenticated"] is False
+    assert res.json()["organization_id"] == application.DEFAULT_ORG_ID
+
+
+def test_a_signed_in_request_keeps_its_token_identity_whatever_the_headers_say(jwt_app):
+    org, other = str(uuid.uuid4()), str(uuid.uuid4())
+    user = _uid("user")
+    token = _token(jwt_app, sub=user, role="viewer", org_id=org)
+    with TestClient(jwt_app.app, raise_server_exceptions=False) as client:
+        res = client.get("/auth/context", headers={"Authorization": f"Bearer {token}", **FORGED, "x-org-id": other})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert (body["actor_id"], body["actor_role"], body["organization_id"]) == (user, "viewer", org)
+
+
+def test_a_token_without_an_organization_does_not_take_one_from_a_header(jwt_app):
+    other = str(uuid.uuid4())
+    token = _token(jwt_app, role="viewer")
+    with TestClient(jwt_app.app, raise_server_exceptions=False) as client:
+        res = client.get("/auth/context", headers={"Authorization": f"Bearer {token}", "x-org-id": other})
+    assert res.status_code == 200, res.text
+    assert res.json()["organization_id"] == jwt_app.DEFAULT_ORG_ID
+
+
+@pytest.mark.parametrize("reader", ["_actor_id", "_get_actor_id"])
+def test_user_id_helpers_ignore_the_header_when_tokens_are_the_identity(application, monkeypatch, reader):
+    from starlette.requests import Request
+
+    scope = {"type": "http", "method": "GET", "path": "/x", "query_string": b"", "state": {},
+             "headers": [(b"x-user-id", b"someone-else"), (b"x-pq-user-id", b"someone-else")]}
+    monkeypatch.setattr(application, "AUTH_MODE", "jwt")
+    assert getattr(application, reader)(Request(scope)) != "someone-else"
+    monkeypatch.setattr(application, "AUTH_MODE", "headers")
+    assert getattr(application, reader)(Request(scope)) == "someone-else"
+
+
+def test_headers_stay_the_identity_in_headers_mode(headers_app):
+    application, client = headers_app
+    org = str(uuid.uuid4())
+    user = _uid("user")
+    res = client.get("/auth/context", headers={"x-user-role": "operator", "x-user-id": user, "x-org-id": org})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert (body["actor_id"], body["actor_role"], body["organization_id"]) == (user, "operator", org)
+
+
+# ── 1c. The other path rules in the gate: API keys and support sessions ───────────────────────
+
+@pytest.mark.parametrize("path", [
+    "/admin/x%2f..%2f..%2fassets%2fy", "/admin/x\\..\\..\\assets\\y", "/v1/admin/x%2f..%2f..%2fassets",
+    "/platform/x%2f..%2f..%2fassets", "/vendor-admin/x%2f..%2f..%2fassets", "/ADMIN/x%2f..%2f..%2fassets",
+    "/auth/api-keys/x%2f..%2f..%2f..%2fassets", "/auth/x%2f..%2fcontext", "/auth/tokens/x%2f..%2f..%2fauth%2fcontext",
+    "/admin/audit-log", "/v1/v1/admin/audit-log", "/assets/..%2fadmin%2fusers", "/auth/login",
+])
+def test_no_spelling_takes_an_api_key_onto_a_route_keys_may_not_call(path):
+    from services import api_keys
+
+    assert api_keys.blocked_route(path) is True
+
+
+@pytest.mark.parametrize("path", ["/assets/x", "/v1/assets/x", "/auth/context", "/auth/memberships", "/scans"])
+def test_api_keys_still_reach_the_routes_they_always_could(path):
+    from services import api_keys
+
+    assert api_keys.blocked_route(path) is False
+
+
+def test_a_sign_only_key_is_held_to_its_one_route_as_written(monkeypatch):
+    from services import api_keys
+
+    record = {"id": _uid("key"), "organization_id": str(uuid.uuid4()), "scopes": ["sign"], "role": "operator"}
+    monkeypatch.setattr(api_keys, "verify_token", lambda token: (record, "", 200))
+    claims, _, status = api_keys.claims_for_request("pq_test", "POST", "/pq-signing/signatures")
+    assert status == 200 and claims["api_key_id"] == record["id"]
+    claims, _, status = api_keys.claims_for_request("pq_test", "POST", "/v1/pq-signing/signatures")
+    assert status == 200 and claims
+    for spelled in ("/assets/x%2f..%2f..%2fpq-signing%2fsignatures", "/scans/x\\..\\..\\pq-signing\\signatures",
+                    "/assets/x%2f..%2f..%2fv1%2fpq-signing%2fsignatures", "/pq-signing/signatures%2f..%2f..%2fscans"):
+        claims, _, status = api_keys.claims_for_request("pq_test", "POST", spelled)
+        assert (claims, status) == (None, 403), spelled
+
+
+def test_a_support_view_is_only_let_onto_allow_listed_paths_as_written():
+    from services import support_sessions
+
+    org = str(uuid.uuid4())
+    assert support_sessions.route_decision("GET", "/executive-dashboard", org)[0] is True
+    assert support_sessions.route_decision("GET", "/v1/executive-dashboard", org)[0] is True
+    assert support_sessions.route_decision("POST", support_sessions.END_PATH, org)[0] is True
+    for spelled in ("/assets/x%2f..%2f..%2fexecutive-dashboard", "/assets/x\\..\\..\\heatmap",
+                    "/remediations/x%2f..%2f..%2fauth%2fcontext", "/assets/x%2f..%2f..%2fv1%2fsearch"):
+        assert support_sessions.route_decision("GET", spelled, org)[0] is False, spelled
+    spelled_end = "/assets/x%2f..%2f.." + support_sessions.END_PATH.replace("/", "%2f")
+    assert support_sessions.route_decision("POST", spelled_end, org)[0] is False

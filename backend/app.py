@@ -2315,8 +2315,54 @@ def _jwt_payload_from_auth_header(auth_header: str) -> Dict[str, Any]:
         return {}
 
 
+#: Version-prefixed routes that are registered as such; api_version_prefix leaves them alone.
+_NATIVE_V1_PREFIXES = (
+    "/v1/org/",
+    "/v1/assets/",
+    "/v1/evidence/",
+    "/v1/repos/",
+    "/v1/repositories/",
+    "/v1/providers/",
+    "/v1/policy/",
+    "/v1/remediation-candidates",
+    "/v1/code/",
+    "/v1/cloud/",
+    "/v1/runtime/",
+)
+
+
+def _dispatch_path(path: str) -> str:
+    """The path the router matches for a request path: what api_version_prefix turns it into.
+
+    One function for the middleware that rewrites the path and for every rule that lets a request
+    through on its path, so the two cannot disagree about which route a spelling reaches.
+    """
+    raw = str(path or "") or "/"
+    if raw.startswith(_NATIVE_V1_PREFIXES):
+        return raw
+    # Strip EVERY /v1, not just the first. The route table has /v1/admin/... aliases, so a
+    # doubled prefix used to be rewritten to a real handler while the API-key denylist -- which
+    # also stripped one -- saw an unblocked-looking /v1/admin/... See services/route_paths.py.
+    return _route_paths.strip_version_prefixes(raw)
+
+
+def _routed_path(request: Request) -> str:
+    """The request path as the server handed it over, which is what the router goes on to match.
+
+    Not request.url.path: that is rebuilt from a URL string, so a path holding a decoded "?" or "#"
+    comes back cut short there.
+    """
+    return str(request.scope.get("path") or "") or "/"
+
+
 def _auth_public_path(path: str) -> bool:
-    p = str(path or "").strip() or "/"
+    # The decision is made on the path the router dispatches, as written. A path that is not in that
+    # form (something left to decode, a backslash, a dot or empty segment) is never public: the router
+    # would hand it to whatever route its raw text matches, which need not be the one its tidied-up
+    # form names. See services/route_paths.py, "Refusing and allowing are not the same question".
+    p = _dispatch_path(path)
+    if not _route_paths.is_exact(p):
+        return False
     if p in _PUBLIC_INFO_PAGES or p in _RETIRED_PAGES or p in _MOVED_TO_HOME:
         return True
     # /status is documented as "suitable for a public/internal status page" and deliberately reports
@@ -2405,21 +2451,21 @@ def _auth_public_path(path: str) -> bool:
     # Exempt from the customer auth gate and from the per-organization limiter (it has no
     # organization), but not from the per-IP limiter, and not from its own guardrails: the opt-out
     # list, the SSRF guard, the per-IP/per-domain/global check budgets, the bounded queue and the
-    # cache all live in services/public_check.py and run on every call. has_prefix is used rather
-    # than startswith so /v1/check and /CHECK reach the same decision as /check does. The operator
-    # routes under /platform/public-check are deliberately NOT here.
+    # cache all live in services/public_check.py and run on every call. Whole segments are compared
+    # (route_paths.under), on the dispatched path, so /v1/check reaches the same decision as /check
+    # does. The operator routes under /platform/public-check are deliberately NOT here.
     # /r/{domain} is the permanent public record the checker writes. Same reasoning, and the same
     # guardrails: it is read-only, it reads stored data, and nothing under it can start a check.
-    # has_prefix compares whole segments, so "/r" here does not also claim /repositories or
-    # /robots.txt the way a startswith would.
+    # Whole segments are compared, so "/r" here does not also claim /repositories or /robots.txt
+    # the way a startswith would.
     #
     # /trial-request was how a stranger asked for an account by email. It is retired and answers 410
     # (routers/trial_requests.py); it stays public so that answer reaches a caller without a login.
     #
     # /api/public is the quantum-readiness grade (routers/public_grade.py): read-only handshake facts
     # about public hosts, with the same kind of guardrails, enforced in services/public_grade.py.
-    if _route_paths.has_prefix(p, ("/check", "/api/public-check", "/r", "/trial-request",
-                                   "/api/trial-request", "/api/public")):
+    if _route_paths.under(p, ("/check", "/api/public-check", "/r", "/trial-request",
+                               "/api/trial-request", "/api/public")):
         return True
     # The public record of post-quantum signatures (routers/pq_signing.py): read-only pages, JSON and
     # a badge, plus POST /api/verify, which checks a signature file and stores nothing.
@@ -2453,7 +2499,7 @@ def _auth_public_path(path: str) -> bool:
     if p == "/integrations/github/webhook":
         return True
     # Jira/ServiceNow status callbacks: each authenticates by the org's signature/token (routers/ticket_sync.py).
-    if _route_paths.has_prefix(p, ("/integrations/tickets/inbound",)):
+    if _route_paths.under(p, ("/integrations/tickets/inbound",)):
         return True
     # Log-shipper ingest: the per-org ingest token is the credential (routers/passive_discovery.py).
     if p == "/v1/runtime/passive/ingest":
@@ -2512,9 +2558,9 @@ def _platform_key_authenticates(request: Request) -> bool:
     still get the 401 they did before, and the endpoint's own _require_platform_admin still runs
     (enforcing production key length and the query-string ban).
     """
-    # The canonical path, so /v1/platform/... and /platform//... reach the same decision as
-    # /platform/... does -- the router collapses those spellings onto the same handler.
-    if not _route_paths.has_prefix(request.url.path, ("/platform",)):
+    # The dispatched path, as written, so /v1/platform/... reaches the same decision as /platform/...
+    # does and no other spelling can borrow it for a route outside /platform.
+    if not _route_paths.under(_dispatch_path(_routed_path(request)), ("/platform",)):
         return False
     provided = str(request.headers.get("x-platform-key") or "").strip()
     if not provided:
@@ -3205,6 +3251,25 @@ def _is_embed_path(path: str) -> bool:
     return path.startswith("/api/public/safe-badge/") and path.endswith(".svg") and path.count("/") == 4
 
 
+def _verified_bearer_claims(request: Request) -> tuple[Dict[str, Any], str]:
+    """(claims, error) for this request's bearer token, verified once and kept for the request.
+
+    Organization context and the request limiter both run before the sign-in gate and both need to
+    know whose request this is; neither may take that from a token nobody has checked. A token cut
+    off by a session revocation that is already known counts as not verified.
+    """
+    header = request.headers.get("authorization", "")
+    kept = getattr(request.state, "verified_bearer", None)
+    if isinstance(kept, tuple) and len(kept) == 3 and kept[0] == header:
+        return kept[1], kept[2]
+    claims, err = _verified_jwt_payload_from_auth_header(header)
+    if claims and not _session_revocation.needs_refresh() and _session_revocation.is_revoked(
+            claims, _extract_org_id_from_payload(claims)):
+        claims, err = {}, "token has been revoked"
+    request.state.verified_bearer = (header, claims, err)
+    return claims, err
+
+
 def _extract_org_id_from_request(request: Request) -> str:
     payload = getattr(request.state, "auth_claims", {}) if hasattr(request.state, "auth_claims") else {}
     org_id = _extract_org_id_from_payload(payload if isinstance(payload, dict) else {})
@@ -3215,14 +3280,18 @@ def _extract_org_id_from_request(request: Request) -> str:
         bearer = _jwt_token_from_auth_header(request.headers.get("authorization", ""))
         if bearer.startswith(_api_keys.TOKEN_PREFIX):
             return _api_keys.organization_for_token(bearer) or DEFAULT_ORG_ID
+        if AUTH_MODE == "jwt" and not _support_sessions.looks_like_support_token(bearer):
+            # Tokens are the identity: the organization is the one on a token whose signature has
+            # been checked, or the default. Never one named by a token nobody verified, and never
+            # the x-org-id header, signed in or not.
+            claims, _ = _verified_bearer_claims(request)
+            return _extract_org_id_from_payload(claims) or DEFAULT_ORG_ID
+        # Headers mode, where the caller is trusted by design; and support tokens in any mode, which
+        # the auth middleware verifies against their session before anything runs and refuses unless
+        # this organization is the session's own (services/support_sessions.authorize).
         payload = _jwt_payload_from_auth_header(request.headers.get("authorization", ""))
         org_id = _extract_org_id_from_payload(payload)
-    # In JWT+required mode, authenticated requests must not use the x-org-id header
-    # as the org source — that would let any caller choose an arbitrary org.
-    # Fall back to DEFAULT_ORG_ID rather than trusting the header.
-    if not org_id and AUTH_MODE == "jwt" and AUTH_REQUIRED and getattr(request.state, "authenticated", False):
-        return DEFAULT_ORG_ID
-    if not org_id:
+    if not org_id and AUTH_MODE != "jwt":
         org_id = str(request.headers.get("x-org-id") or "").strip()
     return org_id or DEFAULT_ORG_ID
 
@@ -3230,26 +3299,8 @@ def _extract_org_id_from_request(request: Request) -> str:
 @app.middleware("http")
 async def api_version_prefix(request: Request, call_next):
     path = request.scope.get("path", "")
-    native_v1_prefixes = (
-        "/v1/org/",
-        "/v1/assets/",
-        "/v1/evidence/",
-        "/v1/repos/",
-        "/v1/repositories/",
-        "/v1/providers/",
-        "/v1/policy/",
-        "/v1/remediation-candidates",
-        "/v1/code/",
-        "/v1/cloud/",
-        "/v1/runtime/",
-    )
-    if isinstance(path, str) and path.startswith(native_v1_prefixes):
-        return await call_next(request)
     if isinstance(path, str):
-        # Strip EVERY /v1, not just the first. The route table has /v1/admin/... aliases, so a
-        # doubled prefix used to be rewritten to a real handler while the API-key denylist -- which
-        # also stripped one -- saw an unblocked-looking /v1/admin/... See services/route_paths.py.
-        request.scope["path"] = _route_paths.strip_version_prefixes(path)
+        request.scope["path"] = _dispatch_path(path)  # the same function the path rules decide on
     return await call_next(request)
 
 
@@ -3270,10 +3321,12 @@ async def set_request_auth_context(request: Request, call_next):
     request.state.auth_error = ""
     request.state.auth_mode = AUTH_MODE
     request.state.authenticated = False
+    # Every path rule below looks at the path the router is about to match (see _routed_path).
+    routed_path = _routed_path(request)
     # A liveness probe is public and carries no identity: it is answered with a constant dict and
     # never reads a row. Skipping credential resolution for it changes nothing about who may reach
     # anything else -- every other path, public or not, still goes through the whole check below.
-    if _is_probe_path(request.url.path):
+    if _is_probe_path(routed_path):
         request.state.skip_traffic_record = True
         return await call_next(request)
     # Organization API keys (Authorization: Bearer pq_...). Checked in every auth mode: a presented key
@@ -3291,7 +3344,7 @@ async def set_request_auth_context(request: Request, call_next):
         return await _support_sessions.handle_request(request, call_next, bearer)
     if bearer.startswith(_api_keys.TOKEN_PREFIX):
         key_claims, key_error, key_status = await run_in_threadpool(
-            _api_keys.claims_for_request, bearer, request.method, request.url.path
+            _api_keys.claims_for_request, bearer, request.method, routed_path
         )
         if not key_claims:
             await run_in_threadpool(_auth_journal, request, "token.rejected", method="api_key", status_code=key_status, required=False)
@@ -3300,7 +3353,7 @@ async def set_request_auth_context(request: Request, call_next):
         request.state.authenticated = True
         return await call_next(request)
     if AUTH_MODE == "jwt":
-        claims, err = _verified_jwt_payload_from_auth_header(request.headers.get("authorization", ""))
+        claims, err = _verified_bearer_claims(request)
         if claims:
             # Operator session revocation: tokens issued at or before a user/org cut-off are rejected.
             if _session_revocation.needs_refresh():
@@ -3313,12 +3366,12 @@ async def set_request_auth_context(request: Request, call_next):
         else:
             request.state.auth_error = str(err or "invalid bearer token")
         if (AUTH_REQUIRED and not request.state.authenticated
-                and not _auth_public_path(request.url.path) and not _platform_key_authenticates(request)):
+                and not _auth_public_path(routed_path) and not _platform_key_authenticates(request)):
             # A path no route could answer is a 404 for everyone, so a signed-out visitor who
             # mistypes an address sees the 404 page rather than "missing bearer token". The answer is
             # built here, never by passing the request on: nothing behind the gate runs unauthenticated.
             # Any path a route could answer, in any spelling, still gets the 401 below.
-            if not _known_routes.exists(app, request.url.path, ignore=_instrument.is_domain_catch_all):
+            if not _known_routes.exists(app, routed_path, ignore=_instrument.is_domain_catch_all):
                 return _apply_security_headers(request, _not_found_response(request))
             await run_in_threadpool(_auth_journal, request, "token.rejected", method="jwt", status_code=401, required=False)
             return JSONResponse(status_code=401, content={"detail": str(request.state.auth_error or "Authentication required")})
@@ -10949,6 +11002,11 @@ def _actor_from_request(request: Request) -> Dict[str, str]:
         actor = _actor_from_claims(claims)
         actor_id = actor["actor_id"]
         actor_role = actor["actor_role"]
+    elif AUTH_MODE == "jwt":
+        # Tokens are the identity. A request without verified claims is nobody in particular with the
+        # default role; x-user-id and x-user-role are not read.
+        actor_id = "local-user"
+        actor_role = DEFAULT_USER_ROLE
     else:
         actor_id = str(request.headers.get("x-user-id") or "local-user").strip() or "local-user"
         actor_role = str(request.headers.get("x-user-role") or DEFAULT_USER_ROLE).strip().lower()
@@ -11161,6 +11219,8 @@ def _actor_id(request: Request) -> str:
         ).strip()
         if actor:
             return actor
+    if AUTH_MODE == "jwt":
+        return "anon"  # tokens are the identity; the user-id headers are not read
     return str(
         request.headers.get("x-pq-user-id")
         or request.headers.get("x-user-id")
@@ -19492,6 +19552,8 @@ def _get_actor_id(request: Request) -> str:
                claims.get("user_id") or claims.get("actor_id") or "")
         if uid:
             return str(uid).strip()
+    if AUTH_MODE == "jwt":
+        return "local-user"  # tokens are the identity; x-user-id is not read
     return str(request.headers.get("x-user-id") or "local-user").strip()
 
 
@@ -24777,7 +24839,10 @@ def api_dep_scan_signatures():
 async def api_push_subscribe(request: Request):
     body = await request.json()
     org_id = _org(request)
-    user_id = request.headers.get("x-user-id")
+    if AUTH_MODE == "jwt":  # tokens are the identity; x-user-id is not read
+        user_id = _actor_id(request) if getattr(request.state, "authenticated", False) else None
+    else:
+        user_id = request.headers.get("x-user-id")
     with _db() as db:
         _push_init(db)
         return _push_store_sub(db, org_id, user_id, body)

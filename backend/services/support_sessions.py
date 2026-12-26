@@ -236,6 +236,10 @@ def route_decision(method: str, path: str, org_id: str, query: Optional[Dict[str
     """(allowed, detail). Pure function of the request; the session checks happen before this."""
     verb = str(method or "GET").upper()
     route = normalize_path(path)
+    if not _route_paths.is_exact(str(path or "")):
+        # The allow-list is matched on the tidied-up path; the router dispatches the path as written.
+        # Only a path that is the same either way can be allowed.
+        return False, "Support view: this page or endpoint is not on the support read-only allow-list."
     if verb not in SAFE_METHODS:
         if verb == "POST" and route == END_PATH:
             return True, ""
@@ -875,7 +879,7 @@ async def handle_request(request: Any, call_next: Callable[..., Any], bearer: st
     from starlette.concurrency import run_in_threadpool
     from starlette.responses import JSONResponse
 
-    path = request.url.path
+    path = str(request.scope.get("path") or "") or "/"  # what the router matches; see route_decision
     query = {k: v for k, v in request.query_params.items() if k in _ORG_QUERY_PARAMS}
     claims, error, status = await run_in_threadpool(
         authorize, bearer, request.method, path, request.headers.get("x-org-id", ""), query

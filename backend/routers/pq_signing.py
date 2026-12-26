@@ -40,6 +40,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from services import pq_signing as store
 from services import route_paths as _route_paths
+from services.request_identity import header_user_id
 
 READ_ROLES = ["viewer", "analyst", "operator", "admin", "owner"]
 UPLOAD_ROLES = ["operator", "admin", "owner"]
@@ -64,7 +65,8 @@ PUBLIC_PREFIXES = ("/verify", "/api/verify")
 
 
 def is_public_path(path: str) -> bool:
-    return _route_paths.has_prefix(path, PUBLIC_PREFIXES)
+    """For the auth gate, which passes the path the router dispatches: literal, whole segments."""
+    return _route_paths.under(path, PUBLIC_PREFIXES)
 
 
 def _http(exc: store.SigningError) -> HTTPException:
@@ -101,7 +103,7 @@ def _text(body: Dict[str, Any], name: str, limit: int) -> str:
 
 def _actor_label(request: Request) -> str:
     claims = getattr(request.state, "auth_claims", {}) or {}
-    return str(claims.get("email") or claims.get("sub") or request.headers.get("x-user-id") or "unknown")[:160]
+    return str(claims.get("email") or claims.get("sub") or header_user_id(request) or "unknown")[:160]
 
 
 def _is_api_key(request: Request) -> bool:
