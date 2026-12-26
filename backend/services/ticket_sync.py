@@ -783,23 +783,42 @@ def _require_http_url(url: str) -> None:
         raise TicketSyncError(400, "ticket system URL refused: it must use http or https")
 
 
+#: The older name of the switch for this feature; MORROW_ALLOW_PRIVATE_DESTINATIONS=1 means the same.
+PRIVATE_HOSTS_ENV = "MORROW_TICKET_SYNC_ALLOW_PRIVATE_HOSTS"
+
+
 def _check_poll_url(url: str) -> str:
-    if str(os.getenv("MORROW_TICKET_SYNC_ALLOW_PRIVATE_HOSTS", "")).strip().lower() in ("1", "true", "yes"):
+    from services import alert_routing
+
+    if alert_routing.private_destinations_allowed(PRIVATE_HOSTS_ENV):
         _require_http_url(url)
         return url
-    from services.alert_routing import AlertRoutingError, validate_webhook_url
-
     try:
-        return validate_webhook_url(url)
-    except AlertRoutingError as exc:
+        return alert_routing.validate_webhook_url(url)
+    except alert_routing.AlertRoutingError as exc:
         raise TicketSyncError(400, f"ticket system URL refused: {exc}") from None
 
 
 def _http_get_json(url: str, headers: Dict[str, str], timeout: int = 15) -> Dict[str, Any]:
+    """GET JSON from the customer's ticket system, through the shared destination guard
+    (services/alert_routing.open_url): the host is resolved once, must resolve only to public
+    addresses, is connected to at that address, and a redirect is refused, not followed."""
+    from services import alert_routing
+
     _require_http_url(url)
     req = urllib.request.Request(url, headers=headers, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310  # nosec B310  # scheme checked to be http/https just above
-        return json.loads(resp.read(MAX_BODY_BYTES).decode("utf-8") or "{}")
+    try:
+        with alert_routing.open_url(req, timeout=timeout, older_switches=(PRIVATE_HOSTS_ENV,)) as resp:
+            return json.loads(resp.read(MAX_BODY_BYTES).decode("utf-8") or "{}")
+    except alert_routing.DestinationRefused as refused:
+        raise TicketSyncError(400, f"ticket system URL refused: {refused.reason}.") from None
+    except urllib.error.HTTPError as exc:
+        code = int(getattr(exc, "code", 0) or 0)
+        exc.close()
+        if 300 <= code < 400:
+            raise TicketSyncError(502, f"the ticket system answered with a redirect (HTTP {code}); "
+                                       "redirects are not followed") from None
+        raise
 
 
 def _basic(user: str, secret: str) -> Dict[str, str]:

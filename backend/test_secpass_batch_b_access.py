@@ -1,17 +1,28 @@
-"""Security pass, batch B: who may change what.
+"""Security pass, batch B: who may change what, and where the server will open a connection.
 
-This file walks the whole route table as a viewer and expects a refusal on every route that changes
+Part 1 walks the whole route table as a viewer and expects a refusal on every route that changes
 something, except the ones listed here with the reason a viewer may call them. A new route that
 changes state fails this file until it either refuses a viewer or is added to that list on purpose.
+
+Part 2 covers every place the server connects to an address a customer supplies: an address inside
+the server's own network is refused before any connection, a redirect is not followed, nothing the
+destination answered is handed back or stored, and the one documented switch for an installation
+inside a company network turns internal destinations back on.
 
 No test here opens a connection to another machine: name lookups and connections are replaced, and a
 fixture fails the test if anything tries to leave the loopback interface. Every test builds its own
 identifiers, so the file can share one database with the rest of the suite.
 """
 
+import email.message
+import io
 import os
 import re
 import socket
+import types
+import urllib.error
+import urllib.request
+import urllib.response
 import uuid
 
 os.environ.setdefault("MORROW_AUTH_JWT_SECRET", "test-secret-for-unit-tests-only-x9z7q8r1m2n3")
@@ -445,3 +456,596 @@ def test_the_q_day_figure_is_only_for_the_callers_own_organization(jwt_client, n
     assert own.status_code == 200, own.text[:200]
     other = client.post("/red-team/qday-event", headers=_bearer("viewer", mine), json={"qday_year": 2031, "org_id": theirs})
     assert other.status_code == 403, other.text[:200]
+
+
+# ── 2. Where the server will open a connection ────────────────────────────────────────────────
+#
+# Every address below is one a customer writes: a webhook, a chat or ticket system, a vault, a code
+# host, a model endpoint, a mail server, the name of a host to scan, or (for the revocation probes)
+# an address inside a certificate a scanned server presents. They all go through one guard,
+# services/alert_routing.py, and these tests replace its three seams: the name lookup
+# (resolve_host), the connection (open_socket) and the HTTP exchange (_opener).
+
+INSIDE = "inside.example.test"        # a name that resolves into the server's own network
+OUTSIDE = "hooks.example.test"        # a name that resolves to a public address
+INSIDE_ADDRESS = "10.0.0.5"
+OUTSIDE_ADDRESS = "93.184.216.34"
+METADATA = "http://169.254.169.254/latest/meta-data/"
+SWITCH = "MORROW_ALLOW_PRIVATE_DESTINATIONS"
+OLDER_SWITCHES = ("MORROW_CODE_HOSTS_ALLOW_PRIVATE", "MORROW_CERT_SOURCES_ALLOW_PRIVATE",
+                  "MORROW_TICKET_SYNC_ALLOW_PRIVATE_HOSTS")
+
+
+def _answer(status, body=b"", location=""):
+    """What the far end says: a response for 2xx, the HTTPError urllib raises for anything else."""
+    def answer(url):
+        headers = email.message.Message()
+        if location:
+            headers["Location"] = location
+        if status >= 300:
+            raise urllib.error.HTTPError(url, status, "answer", headers, io.BytesIO(body))
+        return urllib.response.addinfourl(io.BytesIO(body), headers, url, status)
+    return answer
+
+
+@pytest.fixture
+def wire(monkeypatch, no_network):
+    """Names resolve from a table, and every exchange is recorded here in place of the network."""
+    from services import alert_routing
+
+    for name in (SWITCH, *OLDER_SWITCHES):
+        monkeypatch.delenv(name, raising=False)
+    state = types.SimpleNamespace(
+        names={INSIDE: [INSIDE_ADDRESS], OUTSIDE: [OUTSIDE_ADDRESS]},
+        lookups=[], sockets=[], opened=[], answer=_answer(200, b"{}"), attempts=no_network)
+
+    def resolve(host, port):
+        state.lookups.append(str(host))
+        if host not in state.names:
+            raise socket.gaierror("no such name in this test")
+        return list(state.names[host])
+
+    def open_socket(address, port, timeout):
+        state.sockets.append((address, port))
+        raise ConnectionRefusedError("connections are off in this test")
+
+    class Opener:
+        def __init__(self, address):
+            self.address = address
+
+        def open(self, request, timeout=None):
+            url = request.full_url if hasattr(request, "full_url") else str(request)
+            state.opened.append((self.address, url))
+            return state.answer(url)
+
+    monkeypatch.setattr(alert_routing, "resolve_host", resolve)
+    monkeypatch.setattr(alert_routing, "open_socket", open_socket)
+    monkeypatch.setattr(alert_routing, "_opener", Opener)
+    return state
+
+
+def _senders():
+    """Each feature's own function that sends to a customer's address, called with that address.
+
+    "notify" features deliver something and have no use for the answer; "client" features read JSON
+    from a system the customer runs; "raw" hands the answer to a parser in the same module.
+    """
+    import events
+    import scanner
+    from services import (alerting, cert_inventory, cloud_discovery, code_hosts, kms_health, migration_autopilot,
+                          push_notify, secrets_scanner, slack, ticket_sync, ticketing)
+
+    return {
+        "integration webhook": ("notify", lambda url: events._post_json(url + "/hook", b"{}", "test.ping")),
+        "teams alert": ("notify", lambda url: alerting.send_teams_alert(url + "/hook", "title", "summary")),
+        "alert to slack": ("notify", lambda url: alerting.fire_alert("drift", "title", "summary", "info",
+                                                                     slack_webhook=url + "/hook")),
+        "push webhook": ("notify", lambda url: push_notify._post_json(url + "/hook", {"a": 1})),
+        "slack notice": ("notify", lambda url: slack.test_slack_webhook(url + "/hook")),
+        "revocation probe": ("notify", lambda url: scanner._probe_http_endpoint(url + "/crl")),
+        "revocation probe by post": ("notify", lambda url: scanner._probe_ocsp_post_endpoint(url + "/ocsp")),
+        "ticket creation": ("client", lambda url: ticketing._http_post(url + "/rest/api/3/issue", {"a": 1}, {})),
+        "migration ticket": ("client", lambda url: migration_autopilot.create_jira_issue(
+            url, "someone@example.test", "token", "PQ", "a.example.test:443", "high", "nginx")),
+        "vault secret scan": ("client", lambda url: secrets_scanner.scan_vault(url, "token")),
+        "vault key health": ("client", lambda url: kms_health.check_hashicorp_vault(None, "org", url, "token")),
+        "cloud api read": ("client", lambda url: cloud_discovery._http_get(url + "/v1/things")),
+        "cloud token request": ("client", lambda url: cloud_discovery._http_post(url + "/token", {"a": "b"})),
+        "ticket status poll": ("client", lambda url: ticket_sync._http_get_json(url + "/rest/api/3/issue/PQ-1", {})),
+        "code host": ("client", lambda url: code_hosts._http("GET", url + "/api/v4/user", {})),
+        "certificate source": ("raw", lambda url: cert_inventory._transport("GET", url + "/api", {}, None)),
+    }
+
+
+SENDERS = ("integration webhook", "teams alert", "alert to slack", "push webhook", "slack notice",
+           "revocation probe", "revocation probe by post", "ticket creation", "migration ticket",
+           "vault secret scan", "vault key health", "cloud api read", "cloud token request",
+           "ticket status poll", "code host", "certificate source")
+
+
+def _seen(send, url):
+    """Everything the caller of a sender gets to see: what it returned, or what it raised."""
+    try:
+        return repr(send(url))
+    except Exception as exc:  # noqa: BLE001 - the text of the failure is what is under test
+        return f"{type(exc).__name__}: {exc} {getattr(exc, 'detail', '')}"
+
+
+def test_the_sender_table_names_every_sender():
+    assert set(SENDERS) == set(_senders())
+
+
+@pytest.mark.parametrize("name", SENDERS)
+def test_an_address_inside_the_servers_network_is_refused_before_any_connection(name, wire):
+    _kind, send = _senders()[name]
+    seen = _seen(send, f"https://{INSIDE}")
+    assert wire.opened == [] and wire.sockets == [], "the request left before the address was checked"
+    assert not wire.attempts
+    assert INSIDE_ADDRESS not in seen, "the refusal says what kind of address it is, never the address"
+    # A literal address is no different from a name, and neither is a port or plain http.
+    for url in ("https://127.0.0.1", "https://169.254.169.254", "https://[::ffff:10.0.0.5]",
+                f"http://{OUTSIDE}", f"https://{OUTSIDE}:8443", f"https://user:pw@{OUTSIDE}"):
+        _seen(send, url)
+    opened = [url for _address, url in wire.opened]
+    if name.startswith("revocation probe"):  # OCSP and CRL are plain http by design, on port 80 only
+        assert opened and all(url.startswith(f"http://{OUTSIDE}/") for url in opened), opened
+    elif name == "vault secret scan" or name == "vault key health":  # a vault also listens on 8200, never 8443
+        assert opened == []
+    else:
+        assert opened == []
+    assert wire.sockets == [] and not wire.attempts
+
+
+@pytest.mark.parametrize("name", SENDERS)
+def test_a_redirect_is_not_followed(name, wire):
+    kind, send = _senders()[name]
+    marker = _uid("ANSWER")
+    wire.answer = _answer(302, marker.encode(), location=METADATA)
+    seen = _seen(send, f"https://{OUTSIDE}")
+    assert wire.opened, "the request was never sent"
+    assert all(address == OUTSIDE_ADDRESS for address, _url in wire.opened), "not sent to the address that was checked"
+    assert all(url.startswith(f"https://{OUTSIDE}/") for _address, url in wire.opened), wire.opened
+    if kind == "raw":   # the 302 goes to the module's own parser, which refuses it (test_cert_inventory.py)
+        assert seen.startswith("(302, ")
+    else:
+        assert marker not in seen and "169.254" not in seen
+    assert wire.sockets == [] and not wire.attempts
+
+
+@pytest.mark.parametrize("name", SENDERS)
+def test_what_the_destination_answers_is_not_handed_back(name, wire):
+    kind, send = _senders()[name]
+    if kind == "raw":
+        pytest.skip("this transport hands the bytes to its own parser, covered in test_cert_inventory.py")
+    marker = _uid("ANSWER")
+    wire.answer = _answer(500, f"<html>{marker}</html>".encode())
+    assert marker not in _seen(send, f"https://{OUTSIDE}")
+    if kind == "notify":
+        wire.answer = _answer(200, marker.encode())
+        assert marker not in _seen(send, f"https://{OUTSIDE}")
+    assert wire.opened and not wire.attempts
+
+
+@pytest.mark.parametrize("name", SENDERS)
+def test_the_switch_lets_an_installation_reach_its_own_network(name, wire, monkeypatch):
+    _kind, send = _senders()[name]
+    monkeypatch.setenv(SWITCH, "1")
+    _seen(send, f"http://{INSIDE}:8200")
+    assert wire.opened, "the documented switch did not turn internal destinations back on"
+    assert all(address is None for address, _url in wire.opened), "nothing to pin to inside a company network"
+    assert all(url.startswith(f"http://{INSIDE}:8200") for _address, url in wire.opened)
+    assert wire.lookups == []
+
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1", "127.8.8.8", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+    "224.0.0.1", "240.0.0.1", "0.0.0.0", "255.255.255.255", "192.0.2.1",
+    "::1", "::", "fe80::1", "fc00::1", "fd12:3456::1", "ff02::1",
+    "::ffff:10.0.0.1", "::ffff:127.0.0.1", "::ffff:169.254.169.254",   # IPv4-mapped
+    "2002:0a00:0001::1", "2002:7f00:0001::1",                          # 6to4 of 10.0.0.1 and 127.0.0.1
+    "64:ff9b::a00:1", "64:ff9b::a9fe:a9fe",                            # NAT64 of 10.0.0.1 and 169.254.169.254
+])
+def test_no_form_of_an_internal_address_is_a_destination(address, wire):
+    from services import alert_routing
+
+    assert alert_routing.address_refusal(address)
+    wire.names["form.example.test"] = [address]
+    with pytest.raises(alert_routing.DestinationRefused) as refused:
+        alert_routing.vet_destination("https://form.example.test/x")
+    assert refused.value.kind == "address" and address not in str(refused.value)
+    # One internal answer among public ones is enough: which one a connection would use is not ours to pick.
+    wire.names["mixed.example.test"] = [OUTSIDE_ADDRESS, address]
+    with pytest.raises(alert_routing.DestinationRefused):
+        alert_routing.vet_destination("https://mixed.example.test/x")
+    assert alert_routing.fetch("GET", "https://form.example.test/x")["http_status"] is None
+    assert wire.opened == [] and wire.sockets == []
+
+
+def test_a_public_address_is_a_destination_and_the_servers_own_address_is_not(wire, monkeypatch):
+    from services import alert_routing, public_grade
+
+    assert alert_routing.address_refusal(OUTSIDE_ADDRESS) == ""
+    assert alert_routing.address_refusal("2606:2800:220:1:248:1893:25c8:1946") == ""
+    assert alert_routing.vet_destination(f"https://{OUTSIDE}/x")[1] == OUTSIDE_ADDRESS
+    monkeypatch.setattr(public_grade, "own_addresses", lambda: frozenset({OUTSIDE_ADDRESS}))
+    with pytest.raises(alert_routing.DestinationRefused):
+        alert_routing.vet_destination(f"https://{OUTSIDE}/x")
+    with pytest.raises(alert_routing.DestinationRefused) as missing:
+        alert_routing.vet_destination("https://nowhere.example.test/x")
+    assert missing.value.kind == "unresolvable"
+
+
+def test_an_older_switch_opens_its_own_feature_and_no_other(wire, monkeypatch):
+    from services import alert_routing, code_hosts, ticket_sync
+
+    monkeypatch.setenv("MORROW_CODE_HOSTS_ALLOW_PRIVATE", "1")
+    code_hosts._http("GET", f"https://{INSIDE}:8443/api/v4/user", {})
+    assert wire.opened == [(None, f"https://{INSIDE}:8443/api/v4/user")]
+    with pytest.raises(ticket_sync.TicketSyncError):
+        ticket_sync._http_get_json(f"https://{INSIDE}/rest/api/3/issue/PQ-1", {})
+    assert alert_routing.fetch("POST", f"https://{INSIDE}/hook", body=b"{}")["http_status"] is None
+    assert len(wire.opened) == 1
+
+
+def test_the_real_opener_connects_to_the_checked_address_and_has_no_redirect_handler(monkeypatch, no_network):
+    """The real opener, with only the socket replaced: the piece the tests above stand in for."""
+    from services import alert_routing
+
+    for name in (SWITCH, *OLDER_SWITCHES):
+        monkeypatch.delenv(name, raising=False)
+    connected = []
+
+    def open_socket(address, port, timeout):
+        connected.append((address, port))
+        raise ConnectionRefusedError("connections are off in this test")
+
+    monkeypatch.setattr(alert_routing, "resolve_host", lambda host, port: [OUTSIDE_ADDRESS])
+    monkeypatch.setattr(alert_routing, "open_socket", open_socket)
+    for pinned in (OUTSIDE_ADDRESS, None):
+        handlers = alert_routing._opener(pinned).handlers
+        assert not [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
+    got = alert_routing.fetch("POST", f"https://{OUTSIDE}/hook", body=b"{}")
+    assert got == {"ok": False, "http_status": None, "error": "Connection failed.", "body": b""}
+    assert connected == [(OUTSIDE_ADDRESS, 443)], "the name was looked up again, or never pinned"
+    got = alert_routing.fetch("GET", f"http://{OUTSIDE}/crl", ports=(80, 443), schemes=("http", "https"))
+    assert connected[-1] == (OUTSIDE_ADDRESS, 80) and got["http_status"] is None
+    assert not no_network
+
+
+def test_a_redirect_comes_back_as_its_status_through_the_real_opener(monkeypatch, no_network):
+    """A plain-http exchange over a socket pair: the opener reads a 302 and stops there."""
+    from services import alert_routing
+
+    for name in (SWITCH, *OLDER_SWITCHES):
+        monkeypatch.delenv(name, raising=False)
+    marker = _uid("ANSWER")
+    connected, far_ends = [], []
+
+    def open_socket(address, port, timeout):
+        connected.append((address, port))
+        ours, theirs = socket.socketpair()
+        far_ends.append(theirs)   # stays open while the request is written; the answer is already waiting
+        theirs.sendall((f"HTTP/1.1 302 Found\r\nLocation: {METADATA}\r\nContent-Length: {len(marker)}\r\n"
+                        f"Connection: close\r\n\r\n{marker}").encode())
+        return ours
+
+    monkeypatch.setattr(alert_routing, "resolve_host", lambda host, port: [OUTSIDE_ADDRESS])
+    monkeypatch.setattr(alert_routing, "open_socket", open_socket)
+    try:
+        got = alert_routing.fetch("GET", f"http://{OUTSIDE}/crl", ports=(80,), schemes=("http",))
+    finally:
+        for far_end in far_ends:
+            far_end.close()
+    assert got["http_status"] == 302 and got["ok"] is False
+    assert got["error"] == "HTTP 302 (redirects are not followed)"
+    assert connected == [(OUTSIDE_ADDRESS, 80)], "the redirect was followed"
+    assert not no_network
+
+
+# ── 2a. What is stored, and what an API answers ──────────────────────────────────────────────
+
+def test_a_webhook_delivery_record_keeps_a_status_and_nothing_the_receiver_said(jwt_client, wire):
+    application, client = jwt_client
+    admin = _bearer("admin")
+    marker = _uid("ANSWER")
+    made = client.post("/webhooks", headers=admin, json={"name": _uid("hook"), "url": f"https://{OUTSIDE}/hook"})
+    assert made.status_code == 200, made.text[:200]
+    hook = made.json()["id"]
+
+    wire.answer = _answer(200, marker.encode())
+    sent = client.post(f"/webhooks/{hook}/test", headers=admin)
+    assert sent.status_code == 200 and sent.json()["results"][0]["status"] == "delivered"
+    wire.answer = _answer(500, marker.encode())
+    client.post(f"/webhooks/{hook}/test", headers=admin)
+    wire.answer = _answer(302, marker.encode(), location=METADATA)
+    client.post(f"/webhooks/{hook}/test", headers=admin)
+    sent_so_far = len(wire.opened)
+    assert sent_so_far == 3 and all(address == OUTSIDE_ADDRESS for address, _url in wire.opened)
+
+    # The name now answers with an internal address: checked again at every send, refused, not sent.
+    wire.names[OUTSIDE] = [INSIDE_ADDRESS]
+    refused = client.post(f"/webhooks/{hook}/test", headers=admin)
+    assert refused.json()["results"][0]["status"] == "failed"
+    assert len(wire.opened) == sent_so_far
+
+    records = client.get(f"/webhooks/{hook}/deliveries", headers=admin)
+    assert records.status_code == 200 and records.json()["count"] == 4
+    everything = sent.text + refused.text + records.text
+    assert marker not in everything and INSIDE_ADDRESS not in everything and "169.254" not in everything
+    notes = sorted(str(item["response_body"]) for item in records.json()["deliveries"])
+    assert notes[0] == "" and notes[1] == "HTTP 302 (redirects are not followed)" and notes[2] == "HTTP 500"
+    assert notes[3].startswith("Refused: ")
+    assert wire.sockets == [] and not wire.attempts
+
+
+def test_an_integration_webhook_event_keeps_no_excerpt_of_the_answer(application, wire):
+    import db
+    import events
+
+    wire.names["hooks.slack.com"] = [OUTSIDE_ADDRESS]
+    marker = _uid("ANSWER")
+    saved = db.upsert_webhook(name=_uid("hook"), url="https://hooks.slack.com/services/T000/B000/" + uuid.uuid4().hex)
+    hook = int(saved["id"])
+    answers = []
+    for status in (200, 500, 302):
+        wire.answer = _answer(status, marker.encode(), location=METADATA if status == 302 else "")
+        answers.append(events.deliver_test_ping(hook))
+    assert [a.get("http_status") for a in answers] == [200, 500, 302]
+    assert all(not a.get("response_excerpt") for a in answers)
+    wire.names["hooks.slack.com"] = [INSIDE_ADDRESS]
+    answers.append(events.deliver_test_ping(hook))
+    assert answers[-1]["ok"] is False and answers[-1]["error"].startswith("Refused: ")
+    assert len(wire.opened) == 3
+    rows = [row for row in db.list_webhook_events(limit=500) if int(row.get("webhook_id") or 0) == hook]
+    assert len(rows) == 4
+    stored = repr(rows) + repr(answers)
+    assert marker not in stored and INSIDE_ADDRESS not in stored and "169.254" not in stored
+    assert wire.sockets == [] and not wire.attempts
+
+
+@pytest.mark.parametrize("url", [
+    "https://127.0.0.1/hook", "https://10.0.0.5/hook", "https://169.254.169.254/hook", "https://[::1]/hook",
+    "https://[::ffff:10.0.0.5]/hook", "https://localhost/hook", f"http://{OUTSIDE}/hook",
+    f"https://{OUTSIDE}:8443/hook", f"https://user:pw@{OUTSIDE}/hook", "file:///etc/hostname",
+])
+def test_an_address_the_server_would_refuse_is_refused_when_it_is_saved(url, jwt_client, wire):
+    application, client = jwt_client
+    admin = _bearer("admin")
+    attempts = {
+        "webhook": client.post("/webhooks", headers=admin, json={"name": _uid("hook"), "url": url}),
+        "integration webhook": client.post("/integrations/webhooks", headers=admin,
+                                           json={"name": _uid("hook"), "url": url, "enabled": False}),
+        "push webhook": client.post("/push/webhooks", headers=admin, json={"channel": "slack", "url": url}),
+        "slack setting": client.post("/integrations/slack/settings", headers=admin, json={"webhook_url": url}),
+    }
+    assert {name: r.status_code for name, r in attempts.items()} == dict.fromkeys(attempts, 400), \
+        {name: r.text[:160] for name, r in attempts.items()}
+    assert wire.lookups == [] and wire.opened == [] and not wire.attempts
+
+
+def test_a_ticket_request_answers_with_the_issue_key_or_a_status(jwt_client, wire):
+    application, client = jwt_client
+    operator = _bearer("operator")
+    marker = _uid("ANSWER")
+    body = {"project_key": "PQ", "email": "someone@example.test", "api_token": "token", "summary": "s"}
+
+    def create(host):
+        return client.post("/integrations/jira/create-issue", headers=operator, json={**body, "jira_url": f"https://{host}"})
+
+    inside = create(INSIDE)
+    assert inside.status_code == 400 and "refused" in inside.text and INSIDE_ADDRESS not in inside.text
+    assert wire.opened == []
+
+    wire.answer = _answer(500, f"<html>{marker}</html>".encode())
+    failed = create(OUTSIDE)
+    assert failed.status_code == 500 and marker not in failed.text
+    wire.answer = _answer(302, marker.encode(), location=METADATA)
+    moved = create(OUTSIDE)
+    assert moved.status_code == 502 and marker not in moved.text and "169.254" not in moved.text
+    # Something that is not a ticket system answers 200 with whatever it likes: none of it comes back.
+    wire.answer = _answer(200, ('{"key": "' + marker + ' not a key", "id": "' + marker + '"}').encode())
+    odd = create(OUTSIDE)
+    assert odd.status_code == 502 and marker not in odd.text
+    wire.answer = _answer(201, b'{"key": "PQ-12", "id": "10001", "self": "x"}')
+    made = create(OUTSIDE)
+    assert made.status_code == 200 and made.json() == {"ok": True, "issue_key": "PQ-12", "issue_id": "10001",
+                                                       "url": f"https://{OUTSIDE}/browse/PQ-12"}
+    assert all(address == OUTSIDE_ADDRESS for address, _url in wire.opened)
+    assert wire.sockets == [] and not wire.attempts
+
+
+def test_a_chat_test_message_answers_without_the_receivers_words(jwt_client, wire):
+    application, client = jwt_client
+    marker = _uid("ANSWER")
+    wire.answer = _answer(200, marker.encode())
+    sent = client.post("/alerting/teams/test", headers=_bearer("operator"), params={"webhook_url": f"https://{OUTSIDE}/hook"})
+    assert sent.status_code == 200 and sent.json()["ok"] is True and marker not in sent.text
+    inside = client.post("/alerting/teams/test", headers=_bearer("operator"), params={"webhook_url": f"https://{INSIDE}/hook"})
+    assert inside.json()["ok"] is False and INSIDE_ADDRESS not in inside.text
+    assert len(wire.opened) == 1 and not wire.attempts
+
+
+# ── 2b. Mail, model endpoints, key files, code hosts ─────────────────────────────────────────
+
+def test_a_mail_server_is_reached_at_the_checked_address_or_not_at_all(wire, monkeypatch):
+    import smtplib
+
+    from services import alert_routing, smtp_notify
+
+    with pytest.raises(alert_routing.DestinationRefused):
+        smtp_notify._open_smtp(INSIDE, 587)
+    with pytest.raises(alert_routing.DestinationRefused):
+        smtp_notify._open_smtp(OUTSIDE, 6379)      # not a port mail is sent on
+    assert wire.sockets == [] and not wire.attempts
+    with pytest.raises(OSError):
+        smtp_notify._open_smtp(OUTSIDE, 587)
+    assert wire.sockets == [(OUTSIDE_ADDRESS, 587)]
+
+    by_name = []
+    monkeypatch.setattr(smtplib, "SMTP", lambda host, port, timeout=None: by_name.append((host, port)) or "connected")
+    monkeypatch.setenv(SWITCH, "1")
+    assert smtp_notify._open_smtp(INSIDE, 1025) == "connected" and by_name == [(INSIDE, 1025)]
+
+
+def test_a_model_endpoint_an_organization_supplies_is_checked_and_the_operators_own_is_not(wire, monkeypatch):
+    from services.llm import base as llm_base, transport
+
+    opened = []
+
+    def recorder(url, body, headers, timeout, method="POST"):
+        opened.append((url, transport._PINNED_ADDRESS.get()))
+        raise urllib.error.URLError("connections are off in this test")
+
+    monkeypatch.setattr(transport, "_open", recorder)
+    with pytest.raises(llm_base.LLMError) as refused:
+        transport.post_json(f"https://{INSIDE}/v1/chat/completions", {"a": 1}, retries=0, tenant=True)
+    assert "refused" in str(refused.value) and INSIDE_ADDRESS not in str(refused.value)
+    assert opened == []
+    with pytest.raises(llm_base.LLMError):
+        transport.post_json(f"https://{OUTSIDE}/v1/chat/completions", {"a": 1}, retries=0, tenant=True)
+    assert opened == [(f"https://{OUTSIDE}/v1/chat/completions", OUTSIDE_ADDRESS)]
+    assert transport._PINNED_ADDRESS.get() is None, "the pin outlived its request"
+    # The endpoint in this installation's own environment is the operator's business, as before.
+    with pytest.raises(llm_base.LLMError):
+        transport.post_json(f"http://{INSIDE}:11434/api/chat", {"a": 1}, retries=0)
+    assert opened[-1] == (f"http://{INSIDE}:11434/api/chat", None)
+    monkeypatch.setenv(SWITCH, "1")
+    with pytest.raises(llm_base.LLMError):
+        transport.post_lines(f"http://{INSIDE}:11434/api/chat", {"a": 1}, retries=0, tenant=True)
+    assert opened[-1] == (f"http://{INSIDE}:11434/api/chat", None) and len(opened) == 3
+    assert not wire.attempts
+
+
+@pytest.mark.parametrize("provider", ["openai-compatible", "anthropic", "gemini", "ollama"])
+def test_an_organizations_model_settings_mark_its_requests_as_the_organizations(provider, wire, monkeypatch):
+    from services.llm import config as llm_config, registry, transport
+    from services.llm.base import Conversation, LLMError, Provider, Settings
+
+    seen = []
+
+    def recorder(url, *args, **kwargs):
+        seen.append(url)
+        raise urllib.error.URLError("connections are off in this test")
+
+    monkeypatch.setattr(transport, "_open", recorder)
+    # The organization's data boundary has its own suite; here only what the adapter puts on the wire.
+    monkeypatch.setattr(Provider, "_dispatch", lambda self, payload, invoke, **kwargs: invoke(payload))
+    base = Settings(provider="openai", model="m", api_key="k", retries=0)
+    merged = llm_config.merge_org(base, {"provider": provider, "base_url": f"https://{INSIDE}/v1",
+                                         "model": "m", "api_key": "k"})
+    assert merged.source == "organization"
+    adapter = registry.build(merged)
+    conversation = Conversation(system="", messages=[{"role": "user", "content": "hello"}])
+    with pytest.raises(LLMError) as refused:
+        adapter.complete(conversation, None)
+    assert "refused" in str(refused.value) and seen == []
+    # The same adapter on this installation's own settings is not the organization's request.
+    own = registry.build(merged.with_(source="environment"))
+    with pytest.raises(LLMError):
+        own.complete(conversation, None)
+    assert len(seen) == 1 and seen[0].startswith(f"https://{INSIDE}/")
+
+
+def test_a_google_key_file_cannot_name_where_its_token_request_goes(wire, monkeypatch):
+    from services import alert_routing
+
+    info = {"type": "service_account", "client_email": "x@example.test", "token_uri": METADATA}
+    assert alert_routing.google_key_file(info)["token_uri"] == "https://oauth2.googleapis.com/token"
+    assert info["token_uri"] == METADATA, "the caller's own copy is left alone"
+    monkeypatch.setenv(SWITCH, "1")
+    assert alert_routing.google_key_file(info)["token_uri"] == METADATA
+
+
+def test_a_code_host_redirect_is_followed_on_the_same_host_only(wire):
+    from services import code_hosts
+
+    hops = iter([_answer(301, b"", location="/api/v4/projects/renamed"), _answer(200, b'{"id": 7}')])
+    wire.answer = lambda url: next(hops)(url)
+    assert code_hosts._http("GET", f"https://{OUTSIDE}/api/v4/projects/old", {}) == (200, {"id": 7})
+    assert [url for _address, url in wire.opened] == [f"https://{OUTSIDE}/api/v4/projects/old",
+                                                      f"https://{OUTSIDE}/api/v4/projects/renamed"]
+    for elsewhere in (METADATA, f"https://{INSIDE}/x", f"http://{OUTSIDE}/x", f"https://{OUTSIDE}:8443/x"):
+        wire.opened.clear()
+        wire.answer = _answer(302, b"", location=elsewhere)
+        with pytest.raises(code_hosts.CodeHostError):
+            code_hosts._http("GET", f"https://{OUTSIDE}/api/v4/user", {})
+        assert len(wire.opened) == 1, elsewhere
+    wire.opened.clear()
+    wire.answer = _answer(307, b"", location="/api/v4/elsewhere")
+    with pytest.raises(code_hosts.CodeHostError):   # a write is never replayed
+        code_hosts._http("POST", f"https://{OUTSIDE}/api/v4/projects", {}, body={"a": 1})
+    assert len(wire.opened) == 1
+    wire.opened.clear()
+    with pytest.raises(code_hosts.CodeHostError):   # and a loop ends
+        code_hosts._http("GET", f"https://{OUTSIDE}/api/v4/user", {})
+    assert len(wire.opened) == code_hosts.MAX_SAME_HOST_REDIRECTS + 1
+
+
+# ── 2c. Scans ────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def hosted_scans(wire, monkeypatch):
+    """Organizations scan only their verified domains, and this one has verified both names."""
+    from services import domain_verification
+
+    monkeypatch.setattr(domain_verification, "enforcement_enabled", lambda: True)
+    monkeypatch.setattr(domain_verification, "refusal_for_current_org", lambda host: "")
+    connections = []
+
+    def create_connection(address, timeout=None, *args, **kwargs):
+        connections.append(address)
+        raise ConnectionRefusedError("connections are off in this test")
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    wire.connections = connections
+    return wire
+
+
+def test_a_scan_of_a_verified_name_does_not_reach_an_address_inside_the_network(hosted_scans):
+    import ike_scanner
+    import scanner
+    import ssh_scanner
+
+    tls = scanner.scan_host(INSIDE, 443)
+    ssh = ssh_scanner.scan_ssh(INSIDE, 22)
+    ike = ike_scanner.scan_ike(INSIDE, 500)
+    for result in (tls, ssh, ike):
+        assert result["error_code"] == "NOT_PERMITTED", result.get("error")
+        assert INSIDE_ADDRESS not in repr(result) and SWITCH in result["error"]
+    assert hosted_scans.connections == [] and not hosted_scans.attempts
+
+
+def test_a_scan_connects_to_the_address_that_was_checked_and_looks_the_name_up_once(hosted_scans):
+    import ike_scanner
+    import scanner
+    import ssh_scanner
+
+    scanner.scan_host(OUTSIDE, 443)
+    assert hosted_scans.connections, "the scan never tried to connect"
+    assert {address[0] for address in hosted_scans.connections} == {OUTSIDE_ADDRESS}
+    assert hosted_scans.lookups.count(OUTSIDE) == 1
+
+    ssh_scanner.scan_ssh(OUTSIDE, 22)
+    ike_scanner.scan_ike(OUTSIDE, 500)
+    assert ("connect", OUTSIDE_ADDRESS, 22) in hosted_scans.attempts
+    assert OUTSIDE not in [attempt[1] for attempt in hosted_scans.attempts], "a scanner looked the name up itself"
+
+    # The name is pointed inward after it was checked: the next scan looks it up again and stops.
+    hosted_scans.names[OUTSIDE] = [INSIDE_ADDRESS]
+    hosted_scans.connections.clear()
+    assert scanner.scan_host(OUTSIDE, 443)["error_code"] == "NOT_PERMITTED"
+    assert hosted_scans.connections == []
+
+
+def test_an_installation_that_scans_its_own_network_still_does(hosted_scans, monkeypatch):
+    import scanner
+    from services import domain_verification
+
+    monkeypatch.setenv(SWITCH, "1")
+    assert scanner._scope_refusal(INSIDE) == "" and scanner._scan_address(INSIDE) == INSIDE
+    monkeypatch.delenv(SWITCH)
+    assert scanner._scope_refusal(INSIDE) != ""
+    # Without the verified-domain limit an installation scans whatever it is asked to, by name.
+    monkeypatch.setattr(domain_verification, "enforcement_enabled", lambda: False)
+    assert scanner._scope_refusal(INSIDE) == "" and scanner._scan_address(INSIDE) == INSIDE
+    assert hosted_scans.connections == []

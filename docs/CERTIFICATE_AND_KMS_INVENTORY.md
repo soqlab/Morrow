@@ -100,7 +100,9 @@ Every route is also served under `/v1`.
     and Keyfactor paging, the Azure `nextLink` and Azure key IDs.
   - A Morrow installed inside a company network can reach an internal Keyfactor or TPP with
     `MORROW_CERT_SOURCES_ALLOW_PRIVATE=1`. `MORROW_CODE_HOSTS_ALLOW_PRIVATE=1` is honoured too,
-    because it is the same deployment decision. Never set either on a shared hosted instance.
+    because it is the same deployment decision, and so is `MORROW_ALLOW_PRIVATE_DESTINATIONS=1`,
+    the one setting that covers every such destination. Never set any of them on a shared hosted
+    instance. A public server is resolved once and connected to at the address that was checked.
 - **Rate limits.** HTTP 429 and 503, and AWS `ThrottlingException`, are retried up to five times
   with exponential backoff. The wait follows `Retry-After` and is capped at 60 seconds.
 - **Bounds.** Each sync is capped at 50,000 items and 20,000 requests. DigiCert order details are
