@@ -516,3 +516,102 @@ def test_probe_paths_are_not_counted(limited, monkeypatch):
     _jwt_mode(application, monkeypatch)
     with TestClient(application.app, raise_server_exceptions=False):
         assert _statuses(application, LIMIT + 3, _ip(), path="/health") == [200] * (LIMIT + 3)
+
+
+# ── 4. Pasted text is scanned in time proportional to its size ────────────────────────────────
+
+def _signal_patterns():
+    from services import paste_anything
+
+    return [(stack, rx) for stack, rules in paste_anything._SIGNAL_RE.items() for rx, _ in rules]
+
+
+def test_no_signal_pattern_can_run_past_the_end_of_a_line():
+    for stack, rx in _signal_patterns():
+        source = rx.pattern
+        assert not rx.flags & re.DOTALL, (stack, source)
+        # \s, \W and \D match a newline; so does a negated class that does not name it.
+        assert not re.search(r"\\[sWD]", source), (stack, source)
+        for body in re.findall(r"\[\^((?:\\.|[^\]\\])*)\]", source):
+            assert "\\n" in body, (stack, source)
+
+
+def test_no_signal_pattern_matches_across_a_newline():
+    from services import paste_anything
+
+    words = sorted({w for rules in paste_anything._SIGNALS.values() for src, _ in rules
+                    for w in re.findall(r"[A-Za-z][A-Za-z0-9_.-]{2,}", src)})
+    corpus = "".join(f"{w}\n {w} \n\t{w} x.y.z:80 a b\n{w} =\n{w}:\n" for w in words)
+    for stack, rx in _signal_patterns():
+        for match in rx.finditer(corpus):
+            assert "\n" not in match.group(0), (stack, rx.pattern, match.group(0))
+
+
+def _adversarial_pastes(size):
+    from services import paste_anything
+
+    line = paste_anything.MAX_LINE_CHARS
+
+    def fill(unit):
+        return (unit * (size // len(unit) + 1))[:size]
+
+    yield "listen lines", fill("listen x\n")
+    yield "listen and spaces", fill("listen" + " " * (line - 8) + "x\n")
+    yield "spaces then listen", fill(" " * (line - 8) + "listen\n")
+    yield "dotted names", fill("a." * (line // 2 - 2) + "a\n")
+    yield "dotted names with a port", fill("a.b:" + "1" * (line - 8) + "\n")
+    yield "bare keys and spaces", fill("routers" + " " * (line - 10) + "x\n")
+    yield "spaces then bare keys", fill(" " * (line - 12) + "providers\n")
+    yield "keys with no value", fill("minVersion" + " " * (line - 12) + "\n")
+    yield "blocks never opened", fill("server " + "a" * (line - 10) + "\n")
+    yield "bind lines", fill("bind " + "ssl-" * (line // 4 - 4) + "\n")
+    yield "cipher lists", fill("Ciphers " + "a," * (line // 2 - 8) + " x\n")
+    yield "property names", fill("jdk.tls." + "a." * (line // 2 - 8) + "\n")
+    yield "sections never closed", fill("[" + " " * (line - 4) + "\n")
+
+
+def test_a_large_hostile_paste_is_scored_quickly():
+    import time
+
+    from services import paste_anything
+
+    for name, text in _adversarial_pastes(200 * 1024):
+        started = time.perf_counter()
+        paste_anything._score_configs(text)
+        elapsed = time.perf_counter() - started
+        assert elapsed < 2.0, (name, round(elapsed, 2))
+
+
+def test_scoring_time_grows_with_the_size_not_its_square():
+    """The same check without a clock: every pattern, twice the input, about twice the work."""
+    import time
+
+    def cost(size):
+        best = 0.0
+        for _, text in _adversarial_pastes(size):
+            sample = "\n".join(line for line in text.splitlines() if line.strip())
+            for _, rx in _signal_patterns():
+                started = time.perf_counter()
+                rx.findall(sample)
+                best = max(best, time.perf_counter() - started)
+        return best
+
+    small, large = cost(32 * 1024), cost(128 * 1024)
+    assert large < max(0.25, small * 10), (round(small, 4), round(large, 4))
+
+
+@pytest.mark.parametrize("stack, text", [
+    ("nginx", "server {\n    listen 443 ssl;\n    ssl_protocols TLSv1.2 TLSv1.3;\n    server_name example.com;\n}\n"),
+    ("apache", "<VirtualHost *:443>\n  ServerName example.com\n  SSLEngine on\n  SSLProtocol all -SSLv3\n</VirtualHost>\n"),
+    ("haproxy", "global\n    ssl-default-bind-ciphers ECDHE\nfrontend web\n    bind :443 ssl crt /etc/x.pem\n    default_backend app\n"),
+    ("caddy", "example.com:443 {\n    tls {\n        curves x25519\n    }\n    reverse_proxy localhost:8080\n}\n"),
+    ("traefik", "entryPoints:\n  web:\n    address: ':443'\ntls:\n  options:\n    default:\n      minVersion: VersionTLS12\n"),
+    ("openssl_cnf", "openssl_conf = openssl_init\n[ system_default_sect ]\nMinProtocol = TLSv1.2\nCipherString = DEFAULT\n"),
+    ("openssh", "KexAlgorithms curve25519-sha256\nCiphers aes256-gcm@openssh.com\nPermitRootLogin no\nHost *\n"),
+    ("java", "jdk.tls.disabledAlgorithms=SSLv3, RC4\nsecurity.provider.1=SUN\nkeystore.type=pkcs12\n"),
+])
+def test_ordinary_configurations_are_still_recognised(stack, text):
+    from services import paste_anything
+
+    scores = paste_anything._score_configs(text)
+    assert scores and max(scores, key=scores.get) == stack, scores
