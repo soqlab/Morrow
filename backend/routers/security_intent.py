@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from db import current_organization_id, list_assets, list_audit_logs, list_remediations, list_repositories
+from services.request_identity import header_user_id
 from services.security_intent import (
     build_security_graph,
     evaluate_security_intent,
@@ -101,7 +102,7 @@ def create_security_intent_router(require_role: RequireRole) -> APIRouter:
             audit_events=list_audit_logs(limit=200),
         )
         if body.save:
-            actor_id = str(getattr(request.state, "actor_id", "") or request.headers.get("x-user-id") or "")
+            actor_id = str(getattr(request.state, "actor_id", "") or header_user_id(request) or "")
             saved = create_security_intent(body.name, body.intent, evaluation, created_by=actor_id)
             return {"ok": True, "saved": saved, "evaluation": evaluation}
         return evaluation

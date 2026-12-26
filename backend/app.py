@@ -2282,11 +2282,30 @@ def _b64url_decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(raw.encode("utf-8"))
 
 
-def _jwt_parts(token: str) -> Dict[str, Any]:
+_JWT_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _jwt_segment_is_strict(segment: str) -> bool:
+    """True for unpadded base64url with nothing else in it, spelled the one way its bytes encode.
+
+    The standard decoder skips characters outside the alphabet and ignores spare bits, so a token
+    could be lengthened or respelled without changing what it decodes to, and so without breaking
+    its signature. A token is accepted in exactly one spelling.
+    """
+    if not _JWT_SEGMENT_RE.fullmatch(segment) or len(segment) % 4 == 1:
+        return False
+    return base64.urlsafe_b64encode(_b64url_decode(segment)).rstrip(b"=").decode("ascii") == segment
+
+
+def _jwt_parts(token: str, *, strict: bool = True) -> Dict[str, Any]:
     raw = str(token or "").strip()
     parts = raw.split(".")
     if len(parts) != 3:
         raise ValueError("jwt must contain exactly 3 segments")
+    # The one-spelling rule belongs to verifying a token. The reader that never verifies one (headers
+    # mode, where the caller is trusted by design) passes strict=False and reads what it always read.
+    if strict and not all(_jwt_segment_is_strict(part) for part in parts):
+        raise ValueError("jwt segments must be unpadded base64url")
     header_obj = json.loads(_b64url_decode(parts[0]).decode("utf-8", errors="replace") or "{}")
     payload_obj = json.loads(_b64url_decode(parts[1]).decode("utf-8", errors="replace") or "{}")
     return {
@@ -2311,14 +2330,60 @@ def _jwt_payload_from_auth_header(auth_header: str) -> Dict[str, Any]:
     if not token:
         return {}
     try:
-        parts = _jwt_parts(token)
+        parts = _jwt_parts(token, strict=False)
         return parts["payload"] if isinstance(parts["payload"], dict) else {}
     except Exception:
         return {}
 
 
+#: Version-prefixed routes that are registered as such; api_version_prefix leaves them alone.
+_NATIVE_V1_PREFIXES = (
+    "/v1/org/",
+    "/v1/assets/",
+    "/v1/evidence/",
+    "/v1/repos/",
+    "/v1/repositories/",
+    "/v1/providers/",
+    "/v1/policy/",
+    "/v1/remediation-candidates",
+    "/v1/code/",
+    "/v1/cloud/",
+    "/v1/runtime/",
+)
+
+
+def _dispatch_path(path: str) -> str:
+    """The path the router matches for a request path: what api_version_prefix turns it into.
+
+    One function for the middleware that rewrites the path and for every rule that lets a request
+    through on its path, so the two cannot disagree about which route a spelling reaches.
+    """
+    raw = str(path or "") or "/"
+    if raw.startswith(_NATIVE_V1_PREFIXES):
+        return raw
+    # Strip EVERY /v1, not just the first. The route table has /v1/admin/... aliases, so a
+    # doubled prefix used to be rewritten to a real handler while the API-key denylist -- which
+    # also stripped one -- saw an unblocked-looking /v1/admin/... See services/route_paths.py.
+    return _route_paths.strip_version_prefixes(raw)
+
+
+def _routed_path(request: Request) -> str:
+    """The request path as the server handed it over, which is what the router goes on to match.
+
+    Not request.url.path: that is rebuilt from a URL string, so a path holding a decoded "?" or "#"
+    comes back cut short there.
+    """
+    return str(request.scope.get("path") or "") or "/"
+
+
 def _auth_public_path(path: str) -> bool:
-    p = str(path or "").strip() or "/"
+    # The decision is made on the path the router dispatches, as written. A path that is not in that
+    # form (something left to decode, a backslash, a dot or empty segment) is never public: the router
+    # would hand it to whatever route its raw text matches, which need not be the one its tidied-up
+    # form names. See services/route_paths.py, "Refusing and allowing are not the same question".
+    p = _dispatch_path(path)
+    if not _route_paths.is_exact(p):
+        return False
     if p in _PUBLIC_INFO_PAGES or p in _RETIRED_PAGES or p in _MOVED_TO_HOME:
         return True
     # /status is documented as "suitable for a public/internal status page" and deliberately reports
@@ -2407,21 +2472,21 @@ def _auth_public_path(path: str) -> bool:
     # Exempt from the customer auth gate and from the per-organization limiter (it has no
     # organization), but not from the per-IP limiter, and not from its own guardrails: the opt-out
     # list, the SSRF guard, the per-IP/per-domain/global check budgets, the bounded queue and the
-    # cache all live in services/public_check.py and run on every call. has_prefix is used rather
-    # than startswith so /v1/check and /CHECK reach the same decision as /check does. The operator
-    # routes under /platform/public-check are deliberately NOT here.
+    # cache all live in services/public_check.py and run on every call. Whole segments are compared
+    # (route_paths.under), on the dispatched path, so /v1/check reaches the same decision as /check
+    # does. The operator routes under /platform/public-check are deliberately NOT here.
     # /r/{domain} is the permanent public record the checker writes. Same reasoning, and the same
     # guardrails: it is read-only, it reads stored data, and nothing under it can start a check.
-    # has_prefix compares whole segments, so "/r" here does not also claim /repositories or
-    # /robots.txt the way a startswith would.
+    # Whole segments are compared, so "/r" here does not also claim /repositories or /robots.txt
+    # the way a startswith would.
     #
     # /trial-request was how a stranger asked for an account by email. It is retired and answers 410
     # (routers/trial_requests.py); it stays public so that answer reaches a caller without a login.
     #
     # /api/public is the quantum-readiness grade (routers/public_grade.py): read-only handshake facts
     # about public hosts, with the same kind of guardrails, enforced in services/public_grade.py.
-    if _route_paths.has_prefix(p, ("/check", "/api/public-check", "/r", "/trial-request",
-                                   "/api/trial-request", "/api/public")):
+    if _route_paths.under(p, ("/check", "/api/public-check", "/r", "/trial-request",
+                               "/api/trial-request", "/api/public")):
         return True
     # The public record of post-quantum signatures (routers/pq_signing.py): read-only pages, JSON and
     # a badge, plus POST /api/verify, which checks a signature file and stores nothing.
@@ -2455,7 +2520,7 @@ def _auth_public_path(path: str) -> bool:
     if p == "/integrations/github/webhook":
         return True
     # Jira/ServiceNow status callbacks: each authenticates by the org's signature/token (routers/ticket_sync.py).
-    if _route_paths.has_prefix(p, ("/integrations/tickets/inbound",)):
+    if _route_paths.under(p, ("/integrations/tickets/inbound",)):
         return True
     # Log-shipper ingest: the per-org ingest token is the credential (routers/passive_discovery.py).
     if p == "/v1/runtime/passive/ingest":
@@ -2514,9 +2579,9 @@ def _platform_key_authenticates(request: Request) -> bool:
     still get the 401 they did before, and the endpoint's own _require_platform_admin still runs
     (enforcing production key length and the query-string ban).
     """
-    # The canonical path, so /v1/platform/... and /platform//... reach the same decision as
-    # /platform/... does -- the router collapses those spellings onto the same handler.
-    if not _route_paths.has_prefix(request.url.path, ("/platform",)):
+    # The dispatched path, as written, so /v1/platform/... reaches the same decision as /platform/...
+    # does and no other spelling can borrow it for a route outside /platform.
+    if not _route_paths.under(_dispatch_path(_routed_path(request)), ("/platform",)):
         return False
     provided = str(request.headers.get("x-platform-key") or "").strip()
     if not provided:
@@ -3038,6 +3103,11 @@ def _verified_jwt_payload_from_auth_header(auth_header: str) -> tuple[Dict[str, 
             return {}, "jwt header is missing alg"
         if alg not in AUTH_JWT_ALGORITHMS:
             return {}, f"jwt algorithm {alg} is not allowed"
+        # A support-view token is verified and policed in one place only (services/support_sessions.py,
+        # which the auth middleware calls first). It is signed with the same key as ordinary tokens,
+        # so it must never be accepted here, where none of its restrictions would apply.
+        if payload.get("typ") == _support_sessions.TOKEN_TYPE:
+            return {}, "support session tokens are not accepted as ordinary tokens"
 
         if alg == "HS256":
             verified_hs256 = False
@@ -3209,6 +3279,25 @@ def _is_embed_path(path: str) -> bool:
     return path.startswith("/api/public/safe-badge/") and path.endswith(".svg") and path.count("/") == 4
 
 
+def _verified_bearer_claims(request: Request) -> tuple[Dict[str, Any], str]:
+    """(claims, error) for this request's bearer token, verified once and kept for the request.
+
+    Organization context and the request limiter both run before the sign-in gate and both need to
+    know whose request this is; neither may take that from a token nobody has checked. A token cut
+    off by a session revocation that is already known counts as not verified.
+    """
+    header = request.headers.get("authorization", "")
+    kept = getattr(request.state, "verified_bearer", None)
+    if isinstance(kept, tuple) and len(kept) == 3 and kept[0] == header:
+        return kept[1], kept[2]
+    claims, err = _verified_jwt_payload_from_auth_header(header)
+    if claims and not _session_revocation.needs_refresh() and _session_revocation.is_revoked(
+            claims, _extract_org_id_from_payload(claims)):
+        claims, err = {}, "token has been revoked"
+    request.state.verified_bearer = (header, claims, err)
+    return claims, err
+
+
 def _extract_org_id_from_request(request: Request) -> str:
     payload = getattr(request.state, "auth_claims", {}) if hasattr(request.state, "auth_claims") else {}
     org_id = _extract_org_id_from_payload(payload if isinstance(payload, dict) else {})
@@ -3219,14 +3308,18 @@ def _extract_org_id_from_request(request: Request) -> str:
         bearer = _jwt_token_from_auth_header(request.headers.get("authorization", ""))
         if bearer.startswith(_api_keys.TOKEN_PREFIX):
             return _api_keys.organization_for_token(bearer) or DEFAULT_ORG_ID
+        if AUTH_MODE == "jwt" and not _support_sessions.looks_like_support_token(bearer):
+            # Tokens are the identity: the organization is the one on a token whose signature has
+            # been checked, or the default. Never one named by a token nobody verified, and never
+            # the x-org-id header, signed in or not.
+            claims, _ = _verified_bearer_claims(request)
+            return _extract_org_id_from_payload(claims) or DEFAULT_ORG_ID
+        # Headers mode, where the caller is trusted by design; and support tokens in any mode, which
+        # the auth middleware verifies against their session before anything runs and refuses unless
+        # this organization is the session's own (services/support_sessions.authorize).
         payload = _jwt_payload_from_auth_header(request.headers.get("authorization", ""))
         org_id = _extract_org_id_from_payload(payload)
-    # In JWT+required mode, authenticated requests must not use the x-org-id header
-    # as the org source — that would let any caller choose an arbitrary org.
-    # Fall back to DEFAULT_ORG_ID rather than trusting the header.
-    if not org_id and AUTH_MODE == "jwt" and AUTH_REQUIRED and getattr(request.state, "authenticated", False):
-        return DEFAULT_ORG_ID
-    if not org_id:
+    if not org_id and AUTH_MODE != "jwt":
         org_id = str(request.headers.get("x-org-id") or "").strip()
     return org_id or DEFAULT_ORG_ID
 
@@ -3234,26 +3327,8 @@ def _extract_org_id_from_request(request: Request) -> str:
 @app.middleware("http")
 async def api_version_prefix(request: Request, call_next):
     path = request.scope.get("path", "")
-    native_v1_prefixes = (
-        "/v1/org/",
-        "/v1/assets/",
-        "/v1/evidence/",
-        "/v1/repos/",
-        "/v1/repositories/",
-        "/v1/providers/",
-        "/v1/policy/",
-        "/v1/remediation-candidates",
-        "/v1/code/",
-        "/v1/cloud/",
-        "/v1/runtime/",
-    )
-    if isinstance(path, str) and path.startswith(native_v1_prefixes):
-        return await call_next(request)
     if isinstance(path, str):
-        # Strip EVERY /v1, not just the first. The route table has /v1/admin/... aliases, so a
-        # doubled prefix used to be rewritten to a real handler while the API-key denylist -- which
-        # also stripped one -- saw an unblocked-looking /v1/admin/... See services/route_paths.py.
-        request.scope["path"] = _route_paths.strip_version_prefixes(path)
+        request.scope["path"] = _dispatch_path(path)  # the same function the path rules decide on
     return await call_next(request)
 
 
@@ -3274,10 +3349,12 @@ async def set_request_auth_context(request: Request, call_next):
     request.state.auth_error = ""
     request.state.auth_mode = AUTH_MODE
     request.state.authenticated = False
+    # Every path rule below looks at the path the router is about to match (see _routed_path).
+    routed_path = _routed_path(request)
     # A liveness probe is public and carries no identity: it is answered with a constant dict and
     # never reads a row. Skipping credential resolution for it changes nothing about who may reach
     # anything else -- every other path, public or not, still goes through the whole check below.
-    if _is_probe_path(request.url.path):
+    if _is_probe_path(routed_path):
         request.state.skip_traffic_record = True
         return await call_next(request)
     # Organization API keys (Authorization: Bearer pq_...). Checked in every auth mode: a presented key
@@ -3295,7 +3372,7 @@ async def set_request_auth_context(request: Request, call_next):
         return await _support_sessions.handle_request(request, call_next, bearer)
     if bearer.startswith(_api_keys.TOKEN_PREFIX):
         key_claims, key_error, key_status = await run_in_threadpool(
-            _api_keys.claims_for_request, bearer, request.method, request.url.path
+            _api_keys.claims_for_request, bearer, request.method, routed_path
         )
         if not key_claims:
             await run_in_threadpool(_auth_journal, request, "token.rejected", method="api_key", status_code=key_status, required=False)
@@ -3304,7 +3381,7 @@ async def set_request_auth_context(request: Request, call_next):
         request.state.authenticated = True
         return await call_next(request)
     if AUTH_MODE == "jwt":
-        claims, err = _verified_jwt_payload_from_auth_header(request.headers.get("authorization", ""))
+        claims, err = _verified_bearer_claims(request)
         if claims:
             # Operator session revocation: tokens issued at or before a user/org cut-off are rejected.
             if _session_revocation.needs_refresh():
@@ -3317,12 +3394,12 @@ async def set_request_auth_context(request: Request, call_next):
         else:
             request.state.auth_error = str(err or "invalid bearer token")
         if (AUTH_REQUIRED and not request.state.authenticated
-                and not _auth_public_path(request.url.path) and not _platform_key_authenticates(request)):
+                and not _auth_public_path(routed_path) and not _platform_key_authenticates(request)):
             # A path no route could answer is a 404 for everyone, so a signed-out visitor who
             # mistypes an address sees the 404 page rather than "missing bearer token". The answer is
             # built here, never by passing the request on: nothing behind the gate runs unauthenticated.
             # Any path a route could answer, in any spelling, still gets the 401 below.
-            if not _known_routes.exists(app, request.url.path, ignore=_instrument.is_domain_catch_all):
+            if not _known_routes.exists(app, routed_path, ignore=_instrument.is_domain_catch_all):
                 return _apply_security_headers(request, _not_found_response(request))
             await run_in_threadpool(_auth_journal, request, "token.rejected", method="jwt", status_code=401, required=False)
             return JSONResponse(status_code=401, content={"detail": str(request.state.auth_error or "Authentication required")})
@@ -3410,13 +3487,52 @@ async def audit_write_operations(request: Request, call_next):
 
 
 
+#: Longest organization id that goes into a limiter key; real ones are UUIDs.
+_RATE_ORG_ID_MAX = 128
+#: The in-process limiter forgets idle windows once it holds this many (checked once a window at most).
+_RATE_BUCKETS_MAX = 50_000
+_RATE_PRUNED_AT = [0.0]
+
+
+def _rate_limit_bucket(request: Request) -> tuple[str, str]:
+    """(bucket, organization) the request limiter counts this request against.
+
+    The limiter runs before the sign-in gate, so it decides for itself whose request this is, and it
+    only believes a credential it has checked:
+
+      * a valid organization API key, or (MORROW_AUTH_MODE=jwt) a token whose signature verifies:
+        the organization's own allowance, wherever its members connect from;
+      * anything else: the allowance of the client address (the resolver the traffic monitor uses,
+        which honours MORROW_TRUST_PROXY_HEADERS). An organization named by x-org-id or by a token
+        nobody verified is never used, so a signed-out client can neither spend an organization's
+        allowance, nor everyone's, nor get a fresh one by naming a new organization each time;
+      * headers mode, where the identity headers are the identity by design: one allowance per
+        organization and client address, as before.
+    """
+    bearer = _jwt_token_from_auth_header(request.headers.get("authorization", ""))
+    org = ""
+    if bearer.startswith(_api_keys.TOKEN_PREFIX):
+        org = _api_keys.organization_for_token(bearer)
+    elif AUTH_MODE == "jwt" and bearer and not _support_sessions.looks_like_support_token(bearer):
+        claims, _ = _verified_bearer_claims(request)
+        if claims:
+            org = _extract_org_id_from_payload(claims) or DEFAULT_ORG_ID
+    if org:
+        return f"org:{org[:_RATE_ORG_ID_MAX]}", org
+    ip = _client_ip_for_monitoring(request)
+    if AUTH_MODE != "jwt":
+        org = _extract_org_id_from_request(request)
+        return f"{org[:_RATE_ORG_ID_MAX]}:{ip}", org
+    return f"ip:{ip}", ""
+
+
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
-    if _is_cheap_path(request.url.path) or _is_embed_path(request.url.path):
+    routed_path = _routed_path(request)
+    if _is_cheap_path(routed_path) or _is_embed_path(routed_path):
         return await call_next(request)  # see _is_cheap_path
-    ip = request.client.host if request.client else "unknown"
-    org_id = _extract_org_id_from_request(request)
-    key = f"{org_id}:{ip}"
+    key, org_id = _rate_limit_bucket(request)
+    limited_detail = "Rate limit exceeded for organization." if org_id else "Rate limit exceeded."
     now = time.time()
     redis_url = str(os.getenv("CELERY_BROKER_URL") or os.getenv("REDIS_URL") or "").strip()
     if redis_url and time.monotonic() >= _REDIS_RATE_DOWN_UNTIL[0]:
@@ -3424,7 +3540,7 @@ async def rate_limit(request: Request, call_next):
         try:
             if _REDIS_RATE_CLIENT is None:
                 _REDIS_RATE_CLIENT = redis.Redis.from_url(redis_url, socket_connect_timeout=1, socket_timeout=1)
-            bucket_key = f"morrow:rate:{org_id}:{int(now // RATE_LIMIT_WINDOW_SECONDS)}"
+            bucket_key = f"morrow:rate:{key}:{int(now // RATE_LIMIT_WINDOW_SECONDS)}"
 
             def _incr_bucket() -> int:
                 # INCR and EXPIRE in one MULTI/EXEC: a crash between two separate calls left a counter with no TTL.
@@ -3450,9 +3566,15 @@ async def rate_limit(request: Request, call_next):
                     "source": "redis",
                     "created_at": _now_iso(),
                 })
-                return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded for organization."})
+                return JSONResponse(status_code=429, content={"detail": limited_detail})
             return await call_next(request)
 
+    if len(_requests_by_org) > _RATE_BUCKETS_MAX and (now - _RATE_PRUNED_AT[0]) > RATE_LIMIT_WINDOW_SECONDS:
+        # One window per client address would otherwise be kept for the life of the process.
+        _RATE_PRUNED_AT[0] = now
+        for stale in [k for k, v in list(_requests_by_org.items())
+                      if not v or (now - v[-1]) > RATE_LIMIT_WINDOW_SECONDS]:
+            _requests_by_org.pop(stale, None)
     q = _requests_by_org[key]
     while q and (now - q[0]) > RATE_LIMIT_WINDOW_SECONDS:
         q.popleft()
@@ -3463,7 +3585,7 @@ async def rate_limit(request: Request, call_next):
             "source": "memory",
             "created_at": _now_iso(),
         })
-        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded for organization."})
+        return JSONResponse(status_code=429, content={"detail": limited_detail})
     q.append(now)
     return await call_next(request)
 
@@ -3506,9 +3628,16 @@ async def request_logging(request: Request, call_next):
         raise
 
 
+def _api_key_matches(provided: str) -> bool:
+    """Constant-time comparison with MORROW_API_KEY (bytes, so any header value can be compared)."""
+    return bool(API_KEY) and hmac.compare_digest(str(provided or "").encode("utf-8"), API_KEY.encode("utf-8"))
+
+
 @app.middleware("http")
 async def require_api_key(request: Request, call_next):
-    path = request.url.path
+    # The path the router will dispatch, so /v1/docs and /v1/scans are held to the rules of /docs and
+    # /scans. This middleware runs before the version prefix is stripped.
+    path = _dispatch_path(_routed_path(request))
 
     # health always open
     if path in ("/health", "/healthz"):
@@ -3518,8 +3647,7 @@ async def require_api_key(request: Request, call_next):
     if path in ("/docs", "/openapi.json", "/redoc"):
         if not API_KEY:
             return JSONResponse(status_code=404, content={"detail": "API documentation is disabled."})
-        provided = request.headers.get("x-api-key", "")
-        if provided != API_KEY:
+        if not _api_key_matches(request.headers.get("x-api-key", "")):
             return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
         return await call_next(request)
 
@@ -3527,8 +3655,7 @@ async def require_api_key(request: Request, call_next):
         return await call_next(request)
 
     if any(path == p or path.startswith(p + "/") for p in PROTECTED_PREFIXES):
-        provided = request.headers.get("x-api-key", "")
-        if provided != API_KEY:
+        if not _api_key_matches(request.headers.get("x-api-key", "")):
             return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
 
     return await call_next(request)
@@ -10953,6 +11080,12 @@ def _actor_from_request(request: Request) -> Dict[str, str]:
         actor = _actor_from_claims(claims)
         actor_id = actor["actor_id"]
         actor_role = actor["actor_role"]
+    elif AUTH_MODE == "jwt":
+        # Tokens are the identity. A request without verified claims is nobody in particular: it has
+        # the default role under a placeholder name. x-user-id and x-user-role are not read, and no
+        # membership is looked up for the placeholder, so a member who carries that name lends it nothing.
+        return {"actor_id": "local-user",
+                "actor_role": DEFAULT_USER_ROLE if DEFAULT_USER_ROLE in VALID_USER_ROLES else "viewer"}
     else:
         actor_id = str(request.headers.get("x-user-id") or "local-user").strip() or "local-user"
         actor_role = str(request.headers.get("x-user-role") or DEFAULT_USER_ROLE).strip().lower()
@@ -11165,6 +11298,8 @@ def _actor_id(request: Request) -> str:
         ).strip()
         if actor:
             return actor
+    if AUTH_MODE == "jwt":
+        return "anon"  # tokens are the identity; the user-id headers are not read
     return str(
         request.headers.get("x-pq-user-id")
         or request.headers.get("x-user-id")
@@ -16793,18 +16928,23 @@ async def api_github_webhook(request: Request):
     """
     Inbound GitHub webhook receiver for PR lifecycle events.
     When a PR is merged, remediations with matching pr_url are marked as merged.
+
+    The route is public (GitHub has no account here), so the signature is the only thing that says a
+    delivery came from GitHub. Without a secret to check it against, nothing is accepted and nothing
+    is read: the answer is 503 until GITHUB_WEBHOOK_SECRET is set.
     """
+    secret = str(os.getenv("GITHUB_WEBHOOK_SECRET", "") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503,
+                            detail="The GitHub webhook is not configured on this server: set GITHUB_WEBHOOK_SECRET.")
     body = await request.body()
     event = str(request.headers.get("X-GitHub-Event") or "").strip().lower()
     delivery = str(request.headers.get("X-GitHub-Delivery") or "").strip()
 
-    # Optional signature verification for production hardening
-    secret = str(os.getenv("GITHUB_WEBHOOK_SECRET", "") or "").strip()
-    if secret:
-        got = str(request.headers.get("X-Hub-Signature-256") or "").strip()
-        expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-        if not got or not hmac.compare_digest(got, expected):
-            raise HTTPException(status_code=401, detail="invalid GitHub webhook signature")
+    got = str(request.headers.get("X-Hub-Signature-256") or "").strip()
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    if not got or not hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="invalid GitHub webhook signature")
 
     try:
         payload = json.loads(body.decode("utf-8")) if body else {}
@@ -19496,6 +19636,8 @@ def _get_actor_id(request: Request) -> str:
                claims.get("user_id") or claims.get("actor_id") or "")
         if uid:
             return str(uid).strip()
+    if AUTH_MODE == "jwt":
+        return "local-user"  # tokens are the identity; x-user-id is not read
     return str(request.headers.get("x-user-id") or "local-user").strip()
 
 
@@ -24781,7 +24923,10 @@ def api_dep_scan_signatures():
 async def api_push_subscribe(request: Request):
     body = await request.json()
     org_id = _org(request)
-    user_id = request.headers.get("x-user-id")
+    if AUTH_MODE == "jwt":  # tokens are the identity; x-user-id is not read
+        user_id = _actor_id(request) if getattr(request.state, "authenticated", False) else None
+    else:
+        user_id = request.headers.get("x-user-id")
     with _db() as db:
         _push_init(db)
         return _push_store_sub(db, org_id, user_id, body)

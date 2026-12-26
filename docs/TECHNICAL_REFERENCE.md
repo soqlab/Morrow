@@ -578,7 +578,8 @@ Webhook endpoint:
 
 Behavior:
 
-- optionally verifies `X-Hub-Signature-256`
+- answers 503 until `GITHUB_WEBHOOK_SECRET` is set (the same value as the webhook's secret in GitHub)
+- verifies `X-Hub-Signature-256` on every delivery; a missing or wrong signature is 401
 - handles merged close, closed-without-merge, reopened, and synchronized pull request events
 - matches PR URL to remediation
 - marks remediation merged, pr_closed, pr_created, or pr_updated

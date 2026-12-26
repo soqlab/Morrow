@@ -21,12 +21,32 @@ from db import (
 from events import emit_platform_event
 
 
+WEBHOOK_SECRET = "test-github-webhook-secret"
+
+
+def _post_github_webhook(client, payload, delivery):
+    """A delivery signed the way GitHub signs one; the route refuses anything else."""
+    import hashlib
+    import hmac
+    import json
+
+    body = json.dumps(payload).encode("utf-8")
+    signature = "sha256=" + hmac.new(WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return client.post(
+        "/integrations/github/webhook",
+        content=body,
+        headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": delivery,
+                 "X-Hub-Signature-256": signature, "Content-Type": "application/json"},
+    )
+
+
 @pytest.fixture()
 def client():
     tmp_db = tempfile.NamedTemporaryFile(delete=False)
     os.environ["MORROW_SCANNER_DB"] = tmp_db.name
     os.environ["MORROW_MAIN_DB_BACKEND"] = ""
-    os.environ["GITHUB_WEBHOOK_SECRET"] = ""
+    # The GitHub webhook answers 503 without a secret; the delivery below is signed with this one.
+    os.environ["GITHUB_WEBHOOK_SECRET"] = WEBHOOK_SECRET
 
     fastapi_app.app.router.on_startup.clear()
     fastapi_app.app.router.on_shutdown.clear()
@@ -137,10 +157,9 @@ def test_github_webhook_merge_emits_notification(client):
     )
     set_remediation_pr(int(rem["id"]), "https://github.com/acme/merge-demo/pull/22", status="pr_created")
 
-    resp = client.post(
-        "/integrations/github/webhook",
-        headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "delivery-merge-1"},
-        json={
+    resp = _post_github_webhook(
+        client,
+        {
             "action": "closed",
             "pull_request": {
                 "merged": True,
@@ -148,6 +167,7 @@ def test_github_webhook_merge_emits_notification(client):
                 "merged_at": "2026-04-28T12:00:00Z",
             },
         },
+        "delivery-merge-1",
     )
     assert resp.status_code == 200
     updated = get_remediation(int(rem["id"])) or {}

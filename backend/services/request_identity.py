@@ -28,6 +28,16 @@ def _clean(value: Any, limit: int) -> str:
     return "".join(ch for ch in str(value or "") if ch.isprintable()).strip()[:limit]
 
 
+def header_user_id(request: Any, limit: int = 160) -> str:
+    """x-user-id, where the identity headers are the identity; "" when tokens are (MORROW_AUTH_MODE=jwt).
+
+    The auth middleware records the mode on request.state.auth_mode for every request it lets through.
+    """
+    if str(getattr(request.state, "auth_mode", "") or "").strip().lower() == "jwt":
+        return ""
+    return _clean(request.headers.get("x-user-id"), limit)
+
+
 def resolve(request: Any, auth_mode: str) -> Dict[str, Any]:
     state = request.state
     org = _clean(getattr(state, "org_id", ""), 128)

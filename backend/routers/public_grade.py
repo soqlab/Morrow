@@ -399,7 +399,10 @@ class PublicApiCorsMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
-        if not _route_paths.has_prefix(request.url.path, (PREFIX,)):
+        # The public policy is for /api/public as the router dispatches it, not for another route
+        # whose path only tidies up to something under it.
+        routed = _route_paths.strip_version_prefixes(str(request.scope.get("path") or "/"))
+        if not _route_paths.under(routed, (PREFIX,)):
             return await call_next(request)
         origin = str(request.headers.get("origin") or "").rstrip("/")
         allowed = bool(origin) and origin in allowed_origins()

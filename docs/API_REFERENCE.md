@@ -845,7 +845,8 @@ Vault credential operations are scoped to the active organization context. The s
 
 - `POST /integrations/github/webhook`
   - GitHub webhook receiver
-  - verifies `X-Hub-Signature-256` if `GITHUB_WEBHOOK_SECRET` is configured
+  - requires `GITHUB_WEBHOOK_SECRET`: without it every delivery is answered 503 and nothing is read
+  - verifies `X-Hub-Signature-256` against that secret; a missing or wrong signature is 401
   - handles `pull_request` close/merge, close-without-merge, reopen, and synchronize events
   - marks matching remediation(s) by PR URL as merged, pr_closed, pr_created, or pr_updated
 

@@ -407,11 +407,17 @@ def blocked_route(path: str) -> bool:
     (not just the first -- ``/v1/v1/admin/x`` used to read as the unblocked ``/v1/admin/x`` and then
     route to the real ``/v1/admin/x`` handler), decodes percent-encoded separators, resolves ``.``
     and ``..``, removes duplicate and trailing slashes, and lowercases.
+
+    It also runs on the path as written, because that is what the router dispatches:
+    ``/admin/x%2f..%2f..%2fassets`` tidies up to ``/assets`` and is still an ``/admin/{...}`` route.
+    A path is blocked when either form is.
     """
-    route = _route_paths.guard_path(path)
-    if _route_paths.has_prefix(route, BLOCKED_PREFIXES):
-        return True
-    return (route == "/auth" or route.startswith("/auth/")) and route not in AUTH_READ_ALLOWED
+    for route in (_route_paths.guard_path(path), _route_paths.as_written(path)):
+        if _route_paths.has_prefix(route, BLOCKED_PREFIXES):
+            return True
+        if (route == "/auth" or route.startswith("/auth/")) and route not in AUTH_READ_ALLOWED:
+            return True
+    return False
 
 
 def claims_for_request(token: str, method: str, path: str) -> Tuple[Optional[Dict[str, Any]], str, int]:
@@ -424,7 +430,9 @@ def claims_for_request(token: str, method: str, path: str) -> Tuple[Optional[Dic
         return None, error, status
     scopes = set(record.get("scopes") or [])
     if scopes == {"sign"}:
-        if (str(method or "GET").upper(), _route_paths.guard_path(path)) not in SIGN_ONLY_ROUTES:
+        # An allow rule: only for a path the router dispatches as written (route_paths.is_exact).
+        if (not _route_paths.is_exact(str(path or ""))
+                or (str(method or "GET").upper(), _route_paths.guard_path(path)) not in SIGN_ONLY_ROUTES):
             return None, "This API key can only upload signatures (POST /pq-signing/signatures).", 403
     elif str(method or "GET").upper() not in SAFE_METHODS and not scopes & {"write", "admin"}:
         return None, "This API key is read-only; the write scope is required for this request.", 403

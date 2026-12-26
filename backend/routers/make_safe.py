@@ -27,6 +27,7 @@ Every route refuses an opted-out domain. The proof routes read stored grades onl
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Optional
 
 from fastapi import APIRouter, Request
@@ -40,6 +41,8 @@ from services import make_safe_page as _page
 from services import public_check as _check
 from services import public_config as _public_config
 from services import public_grade as _grade
+
+logger = logging.getLogger(__name__)
 
 _NO_STORE = {"Cache-Control": "no-store"}
 #: Plans read DNS; a per-address budget keeps the endpoint from being a free DNS oracle.
@@ -165,6 +168,15 @@ def create_make_safe_router(deps: Any) -> APIRouter:
             del token, body
         except (_grade.GradeError, _safe.MakeSafeError, _done_svc.DoneError) as exc:
             return _error(exc)
+        except Exception as exc:
+            # Anything unexpected ends here. Letting it travel up would hand the frames of this request
+            # (the body, the token) to whatever reports unhandled errors. The answer and the log line
+            # carry the kind of failure and nothing from the request.
+            logger.error("make-safe done %s failed unexpectedly (%s)", action, exc.__class__.__name__)
+            return JSONResponse({"error": "internal_error",
+                                 "detail": "Something went wrong on our side. If a change was being made, look at "
+                                           "the record at your provider before trying again."},
+                                status_code=500, headers=_NO_STORE)
         return JSONResponse(out, headers=_NO_STORE)
 
     @router.post("/api/public/make-safe/{domain}/done/preview")

@@ -140,6 +140,9 @@ x-api-env: &api-env
   GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID:-}"
   GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET:-}"
   GITHUB_CALLBACK_URL: "${GITHUB_CALLBACK_URL:-}"
+  # The secret of the GitHub webhook that reports pull-request merges. POST /integrations/github/webhook
+  # answers 503 until it is set.
+  GITHUB_WEBHOOK_SECRET: "${GITHUB_WEBHOOK_SECRET:-}"
 
 x-logging: &logging
   driver: "json-file"

@@ -545,7 +545,7 @@ def _certificates(blocks: List[Tuple[str, bytes]]) -> Dict[str, Any]:
 _SIGNALS: Dict[str, List[Tuple[str, int]]] = {
     "nginx": [(r"^\s*ssl_(?:protocols|ciphers|ecdh_curve|certificate|conf_command|prefer_server_ciphers)\b", 3),
               (r"^\s*(?:http|server|location|upstream|events)\b[^{\n]*\{", 1),
-              (r"^\s*listen\s+[^;]*;", 1), (r"^\s*(?:proxy_pass|server_name|worker_processes)\s", 2)],
+              (r"^\s*listen\s[^;\n]*;", 1), (r"^\s*(?:proxy_pass|server_name|worker_processes)\s", 2)],
     "apache": [(r"^\s*SSL(?:Protocol|CipherSuite|Engine|OpenSSLConfCmd|CertificateFile|HonorCipherOrder)\b", 3),
                (r"^\s*</?(?:VirtualHost|Directory|IfModule|Location)\b", 2), (r"^\s*(?:ServerName|DocumentRoot|LoadModule)\s", 1)],
     "haproxy": [(r"^\s*ssl-default-(?:bind|server)-(?:options|ciphers|ciphersuites|curves)\b", 3),
@@ -553,9 +553,10 @@ _SIGNALS: Dict[str, List[Tuple[str, int]]] = {
                 (r"^\s*(?:global|defaults)\s*$", 1), (r"^\s*(?:mode\s+(?:http|tcp)|default_backend)\b", 1)],
     "caddy": [(r"^\s*(?:reverse_proxy|file_server|encode|respond|php_fastcgi)\b", 2),
               (r"^\s*tls\b[^{\n]*\{[ \t]*$", 1), (r"^\s*(?:curves|protocols)\s+(?:x25519|secp|tls1\.)", 3),
-              (r"^\s*[a-z0-9*-]+(?:\.[a-z0-9*-]+)+(?::\d+)?[^{\n]*\{[ \t]*$", 1)],
+              # The lookahead ends the name where it really ends, so a long dotted line is read once.
+              (r"^\s*[a-z0-9*-]+(?:\.[a-z0-9*-]+)+(?![a-z0-9*-]|\.[a-z0-9*-])[^{\n]*\{[ \t]*$", 1)],
     "traefik": [(r"\b(?:curvePreferences|minVersion|cipherSuites)\b\s*[:=]", 2), (r"VersionTLS1[0-3]", 2),
-                (r"^\s*(?:entryPoints|certResolvers|routers|providers)\s*[:=]?\s*$", 1), (r"\[tls\.options", 3)],
+                (r"^\s*(?:entryPoints|certResolvers|routers|providers)\s*(?:[:=]\s*)?$", 1), (r"\[tls\.options", 3)],
     "openssl_cnf": [(r"^\s*\[\s*(?:system_default_sect|ssl_sect|openssl_init|req|req_distinguished_name|v3_ca|v3_req)\s*\]", 3),
                     (r"^\s*(?:openssl_conf|ssl_conf|system_default)\s*=", 3),
                     (r"^\s*(?:MinProtocol|MaxProtocol|CipherString|Ciphersuites)\s*=", 3),
@@ -569,8 +570,13 @@ _SIGNALS: Dict[str, List[Tuple[str, int]]] = {
     "iis": [(r"SCHANNEL", 3), (r"^\s*Windows Registry Editor Version", 2), (r"(?:Enable|Disable)-Tls(?:EccCurve|CipherSuite)\b", 3),
             (r"Cryptography\\Configuration\\(?:Local\\)?SSL", 3), (r"^\s*\"(?:Enabled|DisabledByDefault|EccCurves|Functions)\"=", 2)],
 }
-#: Every pattern is anchored to a line start and never lets whitespace cross a line, so the scan is linear.
-_SIGNAL_RE = {k: [(re.compile(p.replace(r"^\s*", r"^[ \t]*"), re.M | re.I if k != "openssh" else re.M), w) for p, w in v]
+#: The scan has to be linear in the size of the paste, so no pattern may run past the end of a line:
+#: every \s above is compiled as "space or tab", every negated class names \n, and no pattern has two
+#: adjacent repeats that could share the same characters (so "listen\s[^;\n]*;", not "listen\s+[^;]*;").
+#: A pattern that crossed lines was retried from every line start to the end of the text, and one with
+#: overlapping repeats from every split of a long line: either made a large paste cost the square of
+#: its size.
+_SIGNAL_RE = {k: [(re.compile(p.replace(r"\s", r"[ \t]"), re.M | re.I if k != "openssh" else re.M), w) for p, w in v]
               for k, v in _SIGNALS.items()}
 
 

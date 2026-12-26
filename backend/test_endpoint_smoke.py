@@ -45,6 +45,8 @@ ALLOWED_UNCONFIGURED = (
     "/auth/github/connect", "/auth/saml/login", "/auth/saml/metadata",
     "/jobs/{job_id}", "/vault/credentials",
     "/vault/credentials/{cred_id}", "/vault/credentials/{cred_id}/reveal",
+    # Refuses every delivery until GITHUB_WEBHOOK_SECRET is set, and says so.
+    "/integrations/github/webhook",
 )
 
 PATH_PARAMS = {
@@ -256,6 +258,8 @@ def test_no_mutating_endpoint_crashes_on_a_malformed_body(probe):
             failures.append(f"{method} {path}  raised {type(exc).__name__}: {str(exc)[:120]}")
             continue
         if response.status_code < 500:
+            continue
+        if _strip_v1(path) in ALLOWED_UNCONFIGURED and response.status_code == 503:
             continue
         try:
             detail = str(response.json())[:160]

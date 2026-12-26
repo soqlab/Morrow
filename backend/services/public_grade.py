@@ -322,7 +322,9 @@ def refusal_reason(address: str, own: Iterable[str] = ()) -> str:
     own_set = {str(a) for a in own}
     if str(ip) in own_set or str(inner) in own_set:
         return "this server's own address"
-    for candidate in {ip, inner}:
+    # The address inside a mapped, 6to4 or NAT64 form first, so the reason names what it really is; a set
+    # here gave either wording depending on the run.
+    for candidate in (inner, ip):
         if candidate.is_unspecified:
             return "the unspecified address"
         if candidate.is_loopback:
@@ -358,10 +360,12 @@ def resolve_pinned(host: str) -> str:
     for address in addresses:
         reason = refusal_reason(address, own)
         if reason:
+            # The address itself stays out of the answer: what a name resolves to from inside this
+            # network is not something to tell an anonymous caller.
             raise GradeError(
                 403, "refused_target",
-                f"{host} resolves to {address}, which is {reason}. This check only contacts "
-                "public internet addresses.")
+                f"{host} resolves to an address that is not on the public internet ({reason}). "
+                "This check only contacts public internet addresses.")
     ipv4 = [a for a in addresses if ":" not in str(a)]
     return str((ipv4 or list(addresses))[0])
 

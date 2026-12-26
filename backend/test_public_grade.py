@@ -351,7 +351,8 @@ def test_one_private_answer_among_public_ones_refuses_the_target(monkeypatch):
     with pytest.raises(_grade.GradeError) as caught:
         _grade.resolve_pinned("example.com")
     assert caught.value.status_code == 403
-    assert "10.0.0.5" in caught.value.detail and "private" in caught.value.detail
+    # The answer says what kind of address it was, never the address: that is the server's own DNS view.
+    assert "10.0.0.5" not in caught.value.detail and "private" in caught.value.detail
 
 
 def test_a_name_resolving_to_this_server_is_refused(monkeypatch):

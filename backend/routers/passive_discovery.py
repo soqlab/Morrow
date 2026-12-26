@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from db import current_organization_id, reset_current_organization_id, set_current_organization_id
 from services import org_rate_limits, passive_discovery, passive_ingest
+from services.request_identity import header_user_id
 
 RequireRole = Callable[..., Dict[str, Any]]
 INGEST_PATH = "/v1/runtime/passive/ingest"
@@ -44,7 +45,7 @@ def _active_org_id(request: Request) -> str:
 
 def _actor(request: Request) -> str:
     claims = getattr(request.state, "auth_claims", {}) or {}
-    return str(claims.get("sub") or claims.get("email") or request.headers.get("x-user-id") or "unknown")[:160]
+    return str(claims.get("sub") or claims.get("email") or header_user_id(request) or "unknown")[:160]
 
 
 def _presented_token(request: Request) -> str:
