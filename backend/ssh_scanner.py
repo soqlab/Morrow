@@ -205,7 +205,7 @@ def scan_ssh(host: str, port: int = 22) -> Dict[str, Any]:
 
     # On a hosted deployment an organization scans only its verified domains
     # (services/domain_verification). Refused before any connection is opened.
-    from scanner import _scope_refusal
+    from scanner import _scan_address, _scope_refusal
 
     refusal = _scope_refusal(host)
     if refusal:
@@ -216,7 +216,8 @@ def scan_ssh(host: str, port: int = 22) -> Dict[str, Any]:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(_TIMEOUT)
     try:
-        sock.connect((host, port))
+        # The address that was checked for this scan, not a second lookup of the name.
+        sock.connect((_scan_address(host), port))
         deadline = time.monotonic() + _DEADLINE
 
         result["banner"] = _read_banner(sock, deadline)

@@ -663,7 +663,10 @@ def _full_offer(*, encr=None, prf=None, integ=None, ke=None, addke=None):
 # ── Scan ─────────────────────────────────────────────────────────────────────
 
 def _resolve(host: str, port: int) -> Tuple[str, int]:
-    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_DGRAM)
+    # The address that was checked for this scan (scanner._scan_address), not a second lookup.
+    from scanner import _scan_address
+
+    infos = socket.getaddrinfo(_scan_address(host), port, 0, socket.SOCK_DGRAM)
     for fam in (socket.AF_INET, socket.AF_INET6):
         for info in infos:
             if info[0] == fam:

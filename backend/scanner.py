@@ -1,6 +1,7 @@
 # backend/scanner.py
 from __future__ import annotations
 
+import contextvars
 import socket
 import ssl
 import hashlib
@@ -12,8 +13,6 @@ import urllib.error
 import warnings
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-
-import requests
 
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -275,7 +274,7 @@ def _connect_handshake(
             return out
 
     try:
-        with socket.create_connection((host, port), timeout=timeout) as sock:
+        with socket.create_connection((_scan_address(host), port), timeout=timeout) as sock:
             with ctx.wrap_socket(sock, server_hostname=host if sni else None) as ssock:
                 out["success"] = True
                 out["tls_version"] = ssock.version() or ""
@@ -791,7 +790,7 @@ def _probe_key_exchange_group(host: str, port: int, timeout: float = DEFAULT_TIM
         return out
 
     try:
-        with socket.create_connection((address or host, port), timeout=timeout) as sock:
+        with socket.create_connection((address or _scan_address(host), port), timeout=timeout) as sock:
             sock.settimeout(timeout)
             sock.sendall(hello)
             reader = _RecordReader(sock, time.monotonic() + 2 * timeout)
@@ -1087,35 +1086,49 @@ def _probe_http_endpoint(url: str, timeout: float = 3.0, max_read: int = 4096) -
 
     try:
         # HEAD first (fast). Some responders reject HEAD (405), which still proves reachability.
-        req = urllib.request.Request(url, method="HEAD")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310  # scheme checked to http/https above
-                _mark_reachable("HEAD", getattr(resp, "status", None) or resp.getcode())
-        except urllib.error.HTTPError as e:
-            _mark_reachable("HEAD", getattr(e, "code", None))
-    except Exception as head_err:
-        try:
+        # Any answer counts, a redirect included; a redirect is recorded, never followed.
+        head = _revocation_fetch("HEAD", url, timeout, 0)
+        if head.get("http_status") is not None:
+            _mark_reachable("HEAD", head["http_status"])
+        else:
             # Fallback GET with Range to limit bytes.
-            req = urllib.request.Request(url, method="GET", headers={"Range": f"bytes=0-{max_read-1}"})
-            try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310  # scheme checked to http/https above
-                    _mark_reachable("GET", getattr(resp, "status", None) or resp.getcode())
-                    _ = resp.read(max_read)
-            except urllib.error.HTTPError as e:
-                _mark_reachable("GET", getattr(e, "code", None))
-        except Exception as get_err:
-            out["error"] = str(get_err or head_err)
+            got = _revocation_fetch("GET", url, timeout, max_read, {"Range": f"bytes=0-{max_read-1}"})
+            if got.get("http_status") is not None:
+                _mark_reachable("GET", got["http_status"])
+            else:
+                out["error"] = str(got.get("error") or head.get("error") or "no answer")
+    except Exception as exc:
+        out["error"] = exc.__class__.__name__
     finally:
         out["elapsed_ms"] = int((time.time() - start) * 1000)
 
     return out
 
 
+def _revocation_fetch(method: str, url: str, timeout: float, max_read: int,
+                      headers: Optional[Dict[str, str]] = None, body: Optional[bytes] = None) -> Dict[str, Any]:
+    """One request to an OCSP or CRL address named in a scanned certificate. Never raises.
+
+    The address is written by whoever issued the certificate the scanned server presents, so it is
+    not ours and not the customer's: it goes through the shared destination guard
+    (services/alert_routing.fetch). http or https on the standard port, a host that resolves only
+    to public addresses, connected to as checked, no redirect followed, a bounded read. An
+    installation inside a company network, whose own CA publishes its responder internally, sets
+    MORROW_ALLOW_PRIVATE_DESTINATIONS=1. Returns {http_status, error}; nothing of the answer is kept.
+    """
+    from services import alert_routing
+
+    got = alert_routing.fetch(method, url, headers=headers, body=body, timeout=timeout, max_bytes=max(0, int(max_read)),
+                              ports=(80, 443), schemes=("http", "https"))
+    return {"http_status": got.get("http_status"), "error": got.get("error") or ""}
+
+
 def _probe_ocsp_post_endpoint(url: str, timeout: float = 2.0, max_read: int = 4096) -> Dict[str, Any]:
     """Sprint 9.7: Best-effort OCSP AIA reachability via POST.
 
     Requirements:
-      - Use requests.post() with strict 2s timeout.
+      - POST with a strict 2s timeout, through the same guard as every other revocation probe
+        (_revocation_fetch).
       - Soft fail on timeout: log warning, do not fail scan.
 
     Notes:
@@ -1133,23 +1146,17 @@ def _probe_ocsp_post_endpoint(url: str, timeout: float = 2.0, max_read: int = 40
     }
 
     try:
-        resp = requests.post(
-            url,
-            data=b"",
-            headers={"Content-Type": "application/ocsp-request"},
-            timeout=timeout,
-        )
-        out["reachable"] = True
-        out["status_code"] = getattr(resp, "status_code", None)
-        try:
-            _ = resp.content[:max_read]
-        except Exception:
-            pass
-    except requests.exceptions.Timeout:
-        out["error"] = "timeout"
-        logger.warning("OCSP POST reachability probe timed out for %s (%.1fs)", url, timeout)
+        got = _revocation_fetch("POST", url, timeout, max_read, {"Content-Type": "application/ocsp-request"}, b"")
+        if got.get("http_status") is not None:
+            out["reachable"] = True
+            out["status_code"] = got["http_status"]
+        elif got.get("error") == "Timed out.":
+            out["error"] = "timeout"
+            logger.warning("OCSP POST reachability probe timed out for %s (%.1fs)", url, timeout)
+        else:
+            out["error"] = str(got.get("error") or "no answer")
     except Exception as e:
-        out["error"] = str(e)
+        out["error"] = e.__class__.__name__
     finally:
         out["elapsed_ms"] = int((time.time() - start) * 1000)
 
@@ -1394,11 +1401,22 @@ def _ca_p256_check(host: str, port: int) -> Dict[str, Any]:
         from services import ca_p256
     except Exception as exc:
         return {"checked": False, "reason": f"chain check unavailable: {type(exc).__name__}"}
-    return ca_p256.check(host, host, port, DEFAULT_TIMEOUT)
+    try:
+        address = _scan_address(host)
+    except OSError as exc:
+        return {"checked": False, "reason": f"the chain could not be read: {type(exc).__name__}"}
+    return ca_p256.check(address, host, port, DEFAULT_TIMEOUT)
 
 
 def _scope_refusal(host: str) -> str:
-    """Why the current organization may not scan host, or "" (services/domain_verification)."""
+    """Why the current organization may not scan host, or "" (services/domain_verification).
+
+    Two rules, both only where organizations are limited to domains they proved they own
+    (MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=1, the shared hosted service): the host is under a
+    verified domain, and the name does not resolve to an address inside this server's own network
+    (_scan_address). Proving a domain says who controls its DNS, and that person can point a name
+    in it anywhere.
+    """
     try:
         from services import domain_verification
     except Exception:
@@ -1406,10 +1424,71 @@ def _scope_refusal(host: str) -> str:
     if not domain_verification.enforcement_enabled():
         return ""
     try:
-        return domain_verification.refusal_for_current_org(host)
+        refusal = domain_verification.refusal_for_current_org(host)
     except Exception as exc:
         # Fail closed: with enforcement on, a check that cannot run is a refusal, not a pass.
         return f"Scan permission could not be checked ({exc.__class__.__name__})."
+    if refusal:
+        return refusal
+    _SCAN_ADDRESSES.set({})  # one lookup per scan: every later connection reuses its answer
+    try:
+        _scan_address(host)
+    except ScanAddressRefused as exc:
+        return str(exc)
+    except OSError:
+        return ""  # a name that does not resolve is the scan's own DNS error, as before
+    return ""
+
+
+class ScanAddressRefused(PermissionError):
+    """The scan target resolves to an address a hosted scan does not connect to."""
+
+
+#: host -> the address checked for it, for the scan running in this context (set by _scope_refusal).
+_SCAN_ADDRESSES: "contextvars.ContextVar[Optional[Dict[str, str]]]" = contextvars.ContextVar("scan_addresses", default=None)
+
+
+def _address_check_applies() -> bool:
+    try:
+        from services import alert_routing, domain_verification
+    except Exception:
+        return False
+    return bool(domain_verification.enforcement_enabled()) and not alert_routing.private_destinations_allowed()
+
+
+def _scan_address(host: str) -> str:
+    """What a scan connects to for ``host``: the name itself, or the one address that was checked.
+
+    Where organizations scan only their verified domains, the name is resolved once, every address
+    in the answer must be a public one (services/alert_routing.pinned_address: no loopback,
+    private, link-local, carrier NAT, multicast, reserved or mapped form, and not this server's
+    own addresses), and the TLS, SSH and IKE scanners all connect to that address while still
+    naming the host in SNI. An installation that scans inside its own network either does not
+    limit organizations to verified domains or sets MORROW_ALLOW_PRIVATE_DESTINATIONS=1; both
+    connect by name, as before.
+
+    Raises ScanAddressRefused for an internal address and socket.gaierror for a name that does
+    not resolve, so a caller's existing DNS handling still applies.
+    """
+    if not _address_check_applies():
+        return host
+    from services import alert_routing
+
+    key = str(host or "").strip().strip("[]").lower()
+    cache = _SCAN_ADDRESSES.get()
+    if cache is not None and key in cache:
+        return cache[key]
+    try:
+        address = alert_routing.pinned_address(key, 0)
+    except alert_routing.DestinationRefused as refused:
+        if refused.kind == "unresolvable":
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known") from None
+        raise ScanAddressRefused(
+            "Not scanned: this name resolves to an address that is not on the public internet, and this "
+            "service only connects to public addresses. " + alert_routing._SWITCH_HINT + ".") from None
+    if cache is not None:
+        cache[key] = address
+    return address
 
 
 def _legacy_cipher_cert_fallback(host: str, port: int, facts: Dict[str, Any]) -> None:
@@ -1430,7 +1509,7 @@ def _legacy_cipher_cert_fallback(host: str, port: int, facts: Dict[str, Any]) ->
             warnings.simplefilter("ignore", DeprecationWarning)
             ctx.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
         ctx.set_ciphers(_VERSION_PROBE_CIPHERS)
-        with socket.create_connection((host, port), timeout=DEFAULT_TIMEOUT) as sock:
+        with socket.create_connection((_scan_address(host), port), timeout=DEFAULT_TIMEOUT) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as ssock:
                 der = ssock.getpeercert(binary_form=True)
                 if not der:
@@ -1562,7 +1641,7 @@ def scan_host(host: str, port: int = 443) -> Dict[str, Any]:
             except Exception:
                 pass
 
-            with socket.create_connection((host, port), timeout=DEFAULT_TIMEOUT) as sock:
+            with socket.create_connection((_scan_address(host), port), timeout=DEFAULT_TIMEOUT) as sock:
                 with ctx.wrap_socket(sock, server_hostname=host) as ssock:
                     facts["tls_version"] = ssock.version() or ""
                     c = ssock.cipher()
@@ -1615,7 +1694,7 @@ def scan_host(host: str, port: int = 443) -> Dict[str, Any]:
                     ctx.set_alpn_protocols(["h2", "http/1.1"])
                 except Exception:
                     pass
-                with socket.create_connection((host, port), timeout=DEFAULT_TIMEOUT) as sock:
+                with socket.create_connection((_scan_address(host), port), timeout=DEFAULT_TIMEOUT) as sock:
                     with ctx.wrap_socket(sock, server_hostname=host) as ssock:
                         # Populate best-effort facts (do not overwrite verify_error)
                         if not facts.get("tls_version"):
