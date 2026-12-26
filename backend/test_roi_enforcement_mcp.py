@@ -133,7 +133,8 @@ def test_guardrails_evaluate_change_allows_clean_change():
         with TestClient(fastapi_app.app) as client:
             resp = client.post(
                 "/v1/guardrails/evaluate-change",
-                headers={"x-user-role": "viewer", "x-user-id": "dev-agent"},
+                # Every evaluation adds a flight-recorder entry, so it takes an operator (or a tool key).
+                headers={"x-user-role": "operator", "x-user-id": "dev-agent"},
                 json={
                     "repo": "acme/app",
                     "tool_source": "coding-agent",

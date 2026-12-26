@@ -102,6 +102,14 @@ def create_security_intent_router(require_role: RequireRole) -> APIRouter:
             audit_events=list_audit_logs(limit=200),
         )
         if body.save:
+            # Evaluating reads; keeping the result adds a record to the organization.
+            require_role(
+                request,
+                allowed_roles=["operator", "admin"],
+                action="security_intent.save",
+                resource_type="organization",
+                resource_id=org_id,
+            )
             actor_id = str(getattr(request.state, "actor_id", "") or header_user_id(request) or "")
             saved = create_security_intent(body.name, body.intent, evaluation, created_by=actor_id)
             return {"ok": True, "saved": saved, "evaluation": evaluation}

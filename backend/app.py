@@ -10661,7 +10661,8 @@ def api_sast_rules(request: Request):
 def api_maturity_assess(req: MaturityAssessRequest, request: Request):
     """Compute post-quantum maturity assessment from domain scores or scan summary."""
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, allowed_roles=["viewer", "operator", "admin"],
+    # The result replaces the organization's stored assessment, so reading is not enough.
+    _require_role(request, allowed_roles=["operator", "admin"],
                   action="maturity.assess", resource_type="organization", resource_id=org_id)
 
     if req.domain_scores:
@@ -11427,7 +11428,7 @@ class SshScanRequest(BaseModel):
 @app.post("/scan/ssh")
 def api_scan_ssh(req: SshScanRequest, request: Request):
     """Scan SSH endpoints for post-quantum readiness and weak algorithm detection."""
-    _require_role(request, allowed_roles=["viewer", "operator", "admin"],
+    _require_role(request, allowed_roles=["operator", "admin"],
                   action="scan.ssh", resource_type="scan", resource_id="")
     _refuse_unverified_targets(request, [t for t in req.targets[:50]])
     from concurrent.futures import ThreadPoolExecutor as _TPE
@@ -12585,6 +12586,7 @@ def _emit_scan_telemetry(scan_id: str, result: Dict[str, Any], org_id: str, sour
 @app.post("/scan")
 @limiter.limit(_RATE_SCAN)
 def scan_legacy(payload: ScanRequest, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="scan.start", resource_type="scan", resource_id="")
     _refuse_unverified_targets(request, payload.targets)
     results = []
     scan_id = str(uuid.uuid4())
@@ -12709,6 +12711,7 @@ def _scan_worker(scan_id: str, targets: List[str], organization_id: str = "") ->
 @app.post("/scans", response_model=ScanStatus)
 @limiter.limit(_RATE_SCAN)
 def create_scan(payload: ScanRequest, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="scan.start", resource_type="scan", resource_id="")
     if len(payload.targets) > MAX_TARGETS:
         raise HTTPException(status_code=400, detail=f"Too many targets. Max is {MAX_TARGETS}.")
     _refuse_unverified_targets(request, payload.targets)
@@ -12957,7 +12960,8 @@ def api_list_baselines(limit: int = 500):
 
 
 @app.post("/baselines")
-def api_set_baseline(req: BaselineRequest):
+def api_set_baseline(req: BaselineRequest, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="baseline.set", resource_type="baseline", resource_id="")
     k = asset_key(req.host, req.port)
     if not load_scan_row(req.baseline_scan_id):
         raise HTTPException(status_code=404, detail="baseline_scan_id not found")
@@ -12966,7 +12970,8 @@ def api_set_baseline(req: BaselineRequest):
 
 
 @app.post("/baselines/from-scan/{scan_id}")
-def api_set_baselines_from_scan(scan_id: str):
+def api_set_baselines_from_scan(scan_id: str, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="baseline.set", resource_type="baseline", resource_id=str(scan_id))
     try:
         return set_baselines_from_scan(scan_id)
     except ValueError:
@@ -13067,6 +13072,7 @@ async def api_import_assets_csv(file: UploadFile = File(...), request: Request =
 
     Returns a summary: imported, skipped, errors.
     """
+    _require_role(request, allowed_roles=["operator", "admin"], action="asset.import", resource_type="asset", resource_id="")
     content = await file.read()
     try:
         text = content.decode("utf-8-sig")
@@ -13104,16 +13110,23 @@ async def api_import_assets_csv(file: UploadFile = File(...), request: Request =
 
 
 @app.get("/assets/{asset_key_str}")
-def api_get_asset(asset_key_str: str):
+def api_get_asset(asset_key_str: str, request: Request):
     a = get_asset(asset_key_str)
     if a:
         return a
+    if _actor_from_request(request)["actor_role"] not in ("operator", "admin"):
+        # Reading is not a reason to write: someone who may not edit assets gets the same empty
+        # shape, and nothing is stored.
+        return {"asset_key": asset_key_str, "owner": "", "team": "", "environment": "", "criticality": "",
+                "confidentiality_lifetime": "", "notes": "", "metadata": {}, "repository_id": 0,
+                "repository_name": "", "repository_html_url": "", "updated_at": "", "tags": []}
     # Create an empty asset record so the UI asset editor can open without a 404.
     return upsert_asset(asset_key_str=asset_key_str)
 
 
 @app.put("/assets/{asset_key_str}")
-def api_put_asset(asset_key_str: str, req: AssetUpdate, request: Request = None):
+def api_put_asset(asset_key_str: str, req: AssetUpdate, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="asset.update", resource_type="asset", resource_id=asset_key_str)
     return upsert_asset(
         asset_key_str,
         owner=req.owner,
@@ -13177,7 +13190,8 @@ async def api_list_collections():
     return {"items": list_collections()}
 
 @app.post("/collections")
-async def api_upsert_collection(req: CollectionUpsertRequest):
+async def api_upsert_collection(req: CollectionUpsertRequest, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="collection.upsert", resource_type="collection", resource_id="")
     try:
         c = upsert_collection(req.name, req.targets_text, description=req.description)
         return c
@@ -13192,7 +13206,8 @@ async def api_get_collection(collection_id: int):
         raise HTTPException(status_code=404, detail="collection not found")
 
 @app.delete("/collections/{collection_id}")
-async def api_delete_collection(collection_id: int):
+async def api_delete_collection(collection_id: int, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="collection.delete", resource_type="collection", resource_id=str(collection_id))
     try:
         delete_collection(collection_id)
         return {"ok": True}
@@ -13200,7 +13215,8 @@ async def api_delete_collection(collection_id: int):
         raise HTTPException(status_code=404, detail="collection not found")
 
 @app.post("/collections/{collection_id}/scan")
-async def api_scan_collection(collection_id: int):
+async def api_scan_collection(collection_id: int, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="scan.start", resource_type="collection", resource_id=str(collection_id))
     try:
         col = get_collection(collection_id)
     except KeyError:
@@ -13235,7 +13251,8 @@ async def api_list_schedules():
     return {"items": list_schedules()}
 
 @app.post("/schedules")
-async def api_create_schedule(req: CollectionScheduleCreateRequest):
+async def api_create_schedule(req: CollectionScheduleCreateRequest, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="schedule.create", resource_type="schedule", resource_id="")
     try:
         return create_schedule(req.collection_id, req.interval_minutes, req.enabled)
     except (KeyError, ValueError) as e:
@@ -13249,14 +13266,16 @@ async def api_get_schedule(schedule_id: int):
         raise HTTPException(status_code=404, detail="schedule not found")
 
 @app.put("/schedules/{schedule_id}")
-async def api_update_schedule(schedule_id: int, req: CollectionScheduleUpdateRequest):
+async def api_update_schedule(schedule_id: int, req: CollectionScheduleUpdateRequest, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="schedule.update", resource_type="schedule", resource_id=str(schedule_id))
     try:
         return update_schedule(schedule_id, req.interval_minutes, req.enabled)
     except (KeyError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.delete("/schedules/{schedule_id}")
-async def api_delete_schedule(schedule_id: int):
+async def api_delete_schedule(schedule_id: int, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="schedule.delete", resource_type="schedule", resource_id=str(schedule_id))
     try:
         delete_schedule(schedule_id)
         return {"ok": True}
@@ -13264,7 +13283,8 @@ async def api_delete_schedule(schedule_id: int):
         raise HTTPException(status_code=404, detail="schedule not found")
 
 @app.post("/schedules/{schedule_id}/run-now")
-async def api_schedule_run_now(schedule_id: int):
+async def api_schedule_run_now(schedule_id: int, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="scan.start", resource_type="schedule", resource_id=str(schedule_id))
     try:
         sch = get_schedule(schedule_id)
         col = get_collection(int(sch["collection_id"]))
@@ -13620,6 +13640,7 @@ def api_sync_gcp(req: GcpSyncRequest, request: Request):
     Kick off a GCP asset inventory sync using a Vault-stored service account JSON.
     Set async_mode=false to run inline (UI can keep async=true).
     """
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.gcp.sync", resource_type="integration", resource_id="")
     project = req.project_id.strip() if isinstance(req.project_id, str) else ""
     org_id = getattr(request.state, "org_id", DEFAULT_ORG_ID)
     if req.async_mode:
@@ -13633,6 +13654,7 @@ def api_sync_github(req: GithubSyncRequest, request: Request):
     """
     Sync GitHub repositories using a Vault-stored PAT.
     """
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.github.sync", resource_type="integration", resource_id="")
     org = req.org.strip() if isinstance(req.org, str) else ""
     visibility = (req.visibility or "all").strip() or "all"
     org_id = getattr(request.state, "org_id", DEFAULT_ORG_ID)
@@ -13850,6 +13872,7 @@ def api_correlate_assets(req: CorrelateRequest, request: Request):
     """
     Heuristic link between assets and repositories via code search.
     """
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.correlate_assets", resource_type="integration", resource_id="")
     asset_limit = max(1, min(int(req.asset_limit or 500), 5000))
     org_id = getattr(request.state, "org_id", DEFAULT_ORG_ID)
     if req.async_mode:
@@ -13873,13 +13896,14 @@ class WebhookIn(BaseModel):
 
 
 @app.post("/integrations/webhooks")
-def api_upsert_webhook(body: WebhookIn):
+def api_upsert_webhook(body: WebhookIn, request: Request):
     """
     STRICT MODE:
     - enabled webhooks MUST have a credential_id (Vault secret).
     - If secret is provided once, we auto-create a Vault credential and store only credential_id.
     - We never store plaintext secrets in SQLite.
     """
+    _require_role(request, allowed_roles=["admin"], action="integrations.webhook.upsert", resource_type="webhook", resource_id="")
     try:
         cred_id = int(body.credential_id) if body.credential_id else None
         if cred_id is None and body.id and not (body.secret or "").strip():
@@ -13929,7 +13953,8 @@ def api_upsert_webhook(body: WebhookIn):
 
 
 @app.post("/integrations/webhooks/{webhook_id}/rotate-secret")
-def api_rotate_webhook_secret(webhook_id: int, body: dict | None = None):
+def api_rotate_webhook_secret(webhook_id: int, request: Request, body: dict | None = None):
+    _require_role(request, allowed_roles=["admin"], action="integrations.webhook.rotate_secret", resource_type="webhook", resource_id=str(webhook_id))
     hooks = list_webhooks(limit=500)
     wh = next((h for h in hooks if int(h.get("id") or 0) == int(webhook_id)), None)
     if not wh:
@@ -13970,7 +13995,8 @@ def api_rotate_webhook_secret(webhook_id: int, body: dict | None = None):
 
 
 @app.post("/integrations/webhooks/{webhook_id}/test")
-def api_test_webhook(webhook_id: int):
+def api_test_webhook(webhook_id: int, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="integrations.webhook.test", resource_type="webhook", resource_id=str(webhook_id))
     # STRICT MODE: do not allow unsigned test pings.
     try:
         # We need the webhook row to enforce credential_id presence.
@@ -13995,7 +14021,8 @@ def api_test_webhook(webhook_id: int):
 
 
 @app.delete("/integrations/webhooks/{webhook_id}")
-def api_delete_webhook(webhook_id: int):
+def api_delete_webhook(webhook_id: int, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="integrations.webhook.delete", resource_type="webhook", resource_id=str(webhook_id))
     delete_webhook(webhook_id)
     return {"ok": True}
 
@@ -14005,7 +14032,8 @@ def api_list_webhook_events(limit: int = 50):
     return {"items": list_webhook_events(limit=limit)}
 
 @app.post("/integrations/webhook-events/retry")
-def api_retry_webhook_events(limit: int = 100):
+def api_retry_webhook_events(request: Request, limit: int = 100):
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.webhook.retry", resource_type="webhook", resource_id="")
     # Force a retry cycle (useful for debugging and a "Retry now" UX button)
     return retry_pending_deliveries(limit=int(limit or 100))
 
@@ -14050,7 +14078,8 @@ def api_get_integration_settings():
 
 
 @app.put("/integrations/settings")
-def api_put_integration_settings(body: dict):
+def api_put_integration_settings(body: dict, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="integrations.settings.update", resource_type="integration", resource_id="")
     # Backward compatible: you can PUT only cert_expiring_soon_days like before.
     body = body or {}
 
@@ -14187,6 +14216,7 @@ async def api_jira_create_issue(request: Request):
 
     Body: { jira_url, project_key, issue_type, summary, description, api_token, email, asset_key, finding_ids }
     """
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.jira.create_issue", resource_type="ticket", resource_id="")
     body = await request.json()
     jira_url = str(body.get("jira_url") or "").rstrip("/")
     project_key = str(body.get("project_key") or "").strip()
@@ -14279,7 +14309,8 @@ def api_list_rules(limit: int = 200):
 
 
 @app.post("/integrations/rules")
-def api_upsert_rule(body: EventRuleIn):
+def api_upsert_rule(body: EventRuleIn, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="integrations.rule.upsert", resource_type="rule", resource_id="")
     # Basic normalization: allow "*" or comma-separated if UI sends a single string by mistake
     try:
         rule = upsert_event_rule(
@@ -14303,13 +14334,16 @@ def api_upsert_rule(body: EventRuleIn):
 
 
 @app.delete("/integrations/rules/{rule_id}")
-def api_delete_rule(rule_id: int):
+def api_delete_rule(rule_id: int, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="integrations.rule.delete", resource_type="rule", resource_id=str(rule_id))
     delete_event_rule(int(rule_id))
     return {"ok": True}
 
 
 @app.post("/integrations/rules/test")
-def api_test_rules(body: dict = None):
+def api_test_rules(request: Request, body: dict = None):
+    # A dry run: it matches the stored rules against a stored scan and sends nothing.
+    _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="integrations.rule.test", resource_type="rule", resource_id="")
     body = body or {}
     scan_id = str(body.get("scan_id") or "").strip()
     if not scan_id:
@@ -14586,7 +14620,8 @@ def _cf_api(method: str, path: str, token: str, body_obj: Optional[Dict[str, Any
 
 
 @app.post("/integrations/cloudflare/connect")
-def api_cloudflare_connect(body: CloudflareConnectIn):
+def api_cloudflare_connect(body: CloudflareConnectIn, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="integrations.cloudflare.connect", resource_type="integration", resource_id="")
     # Attach an existing Vault credential to the Cloudflare connector.
     if not get_credential(int(body.credential_id), reveal=False):
         raise HTTPException(status_code=404, detail="credential not found in Vault")
@@ -14596,7 +14631,8 @@ def api_cloudflare_connect(body: CloudflareConnectIn):
 
 
 @app.post("/integrations/cloudflare/rotate")
-def api_cloudflare_rotate(body: CloudflareRotateIn):
+def api_cloudflare_rotate(body: CloudflareRotateIn, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="integrations.cloudflare.rotate", resource_type="integration", resource_id="")
     """Rotate the Cloudflare API token stored in Vault.
 
     STRICT:
@@ -14630,7 +14666,7 @@ def api_cloudflare_rotate(body: CloudflareRotateIn):
 
         # Optional: immediately verify new token and store verify audit
         try:
-            verify = api_cloudflare_verify()
+            verify = _cloudflare_verify()
         except Exception as e:
             verify = {"ok": False, "error": str(e)}
 
@@ -14671,7 +14707,12 @@ def api_cloudflare_status():
 
 
 @app.post("/integrations/cloudflare/verify")
-def api_cloudflare_verify():
+def api_cloudflare_verify(request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.cloudflare.verify", resource_type="integration", resource_id="")
+    return _cloudflare_verify()
+
+
+def _cloudflare_verify():
     tok = _cf_get_token()
     r = _cf_api("GET", "/user/tokens/verify", tok, timeout_s=20)
     j = r.get("json") or {}
@@ -14745,7 +14786,7 @@ def api_cloudflare_summary(req: Request):
         return {"connected": False, "cloudflare_credential_id": None, "ip": ip, "note": "Not connected. POST /integrations/cloudflare/connect with a Vault credential_id."}
 
     # Verify + Zones (never fail hard; return what we got)
-    verify = api_cloudflare_verify()
+    verify = _cloudflare_verify()
     out: Dict[str, Any] = {
         "connected": True,
         "cloudflare_credential_id": int(cid),
@@ -14776,7 +14817,8 @@ def api_cloudflare_get_policy():
     return {"ok": True, "policy": pol}
 
 @app.post("/integrations/cloudflare/policy")
-def api_cloudflare_set_policy(body: CloudflarePolicyIn):
+def api_cloudflare_set_policy(body: CloudflarePolicyIn, request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.cloudflare.policy", resource_type="integration", resource_id="")
     pol = {"min_tls": str(body.min_tls), "force_https": bool(body.force_https)}
     set_integration_setting("cloudflare_policy_json", json.dumps(pol))
     return {"ok": True, "policy": pol}
@@ -15463,7 +15505,8 @@ def api_v1_guardrails_evaluate_change(req: GuardrailsEvaluateChangeRequest, requ
     actor = _require_tool_or_role(
         request,
         required_scope="guardrails:evaluate",
-        allowed_roles=["viewer", "operator", "admin"],
+        # Every evaluation adds an entry to the flight recorder.
+        allowed_roles=["operator", "admin"],
         action="guardrails.evaluate_change",
         resource_type="repository",
         resource_id=str(req.repo or "unscoped/change"),
@@ -15980,7 +16023,6 @@ def api_v1_write_path_fix_request(req: WritePathFixRequest, request: Request):
 @app.post("/v1/integrations/findings/{finding_id}/write-path")
 def api_v1_external_finding_write_path(finding_id: int, req: ExternalFindingConvertRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID).strip() or DEFAULT_ORG_ID
-    finding = _get_external_finding(finding_id, org_id)
     actor = _require_tool_or_role(
         request,
         required_scope="write_path:request",
@@ -15989,6 +16031,7 @@ def api_v1_external_finding_write_path(finding_id: int, req: ExternalFindingConv
         resource_type="external_findings",
         resource_id=str(finding_id),
     )
+    finding = _get_external_finding(finding_id, org_id)
     evidence = finding.get("evidence") or {}
     changed_files = req.changed_files or evidence.get("changed_files") or []
     desired = req.desired_outcome or finding.get("remediation") or finding.get("description") or finding.get("title") or "Remediate external finding"
@@ -19495,8 +19538,10 @@ def api_red_team_qday_event(body: RedTeamQDayRequest, request: Request):
     Returns blast radius stats for that year without a full simulation run.
     """
     org_id = body.org_id or str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
+    # The organization may be named in the body, so it is checked against the caller's own.
     _require_role(request, allowed_roles=["viewer", "operator", "admin"],
-                  action="red_team.qday_event", resource_type="organization", resource_id=org_id)
+                  action="red_team.qday_event", resource_type="organization", resource_id=org_id,
+                  organization_id=org_id)
     return {"api_version": "v1", **_rt_qday_event(org_id, body.qday_year)}
 
 
@@ -24761,6 +24806,8 @@ def api_dev_requests_list(request: Request, status: str = "", mine: str = "0"):
 @app.post("/v1/dev/requests")
 @app.post("/dev/requests")
 def api_dev_requests_create(body: DevRemediationRequest, request: Request):
+    # Anyone in the organization may ask for a fix; an operator or admin decides (PUT .../status).
+    _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="dev.requests.create", resource_type="request", resource_id="")
     org_id = _org(request)
     actor_id = _actor_id(request)
     with _db() as db:
@@ -24811,6 +24858,7 @@ def api_miot_stats(request: Request):
 @app.post("/v1/mobile-iot/scan")
 @app.post("/mobile-iot/scan")
 async def api_miot_scan(request: Request):
+    _require_role(request, allowed_roles=["admin", "operator"], action="mobile_iot.scan", resource_type="scan", resource_id="")
     from fastapi import UploadFile
     import io as _io
     org_id = _org(request)
@@ -24891,6 +24939,8 @@ class DepScanRequest(BaseModel):
 @app.post("/v1/dep-scan")
 @app.post("/dep-scan")
 async def api_dep_scan(request: Request):
+    # Reads the file text in the body and answers; nothing is stored.
+    _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="dep_scan.run", resource_type="scan", resource_id="")
     body = await request.json()
     files = body.get("files", {})
     if not files:
@@ -24921,6 +24971,8 @@ def api_dep_scan_signatures():
 @app.post("/v1/push/subscribe")
 @app.post("/push/subscribe")
 async def api_push_subscribe(request: Request):
+    # A person registers their own browser.
+    _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="push.subscribe", resource_type="push_subscription", resource_id="")
     body = await request.json()
     org_id = _org(request)
     if AUTH_MODE == "jwt":  # tokens are the identity; x-user-id is not read
@@ -24944,6 +24996,7 @@ def api_push_subs(request: Request):
 @app.post("/v1/push/webhooks")
 @app.post("/push/webhooks")
 async def api_push_upsert_wh(request: Request):
+    _require_role(request, allowed_roles=["admin"], action="push.webhook.upsert", resource_type="webhook", resource_id="")
     body = await request.json()
     org_id = _org(request)
     channel = body.get("channel", "slack")
@@ -24968,6 +25021,7 @@ def api_push_list_wh(request: Request):
 @app.delete("/v1/push/webhooks/{wh_id}")
 @app.delete("/push/webhooks/{wh_id}")
 def api_push_delete_wh(wh_id: int, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="push.webhook.delete", resource_type="webhook", resource_id=str(wh_id))
     org_id = _org(request)
     with _db() as db:
         _push_init(db)
@@ -24978,6 +25032,7 @@ def api_push_delete_wh(wh_id: int, request: Request):
 @app.post("/v1/push/webhooks/{wh_id}/test")
 @app.post("/push/webhooks/{wh_id}/test")
 def api_push_test_wh(wh_id: int, request: Request):
+    _require_role(request, allowed_roles=["admin"], action="push.webhook.test", resource_type="webhook", resource_id=str(wh_id))
     org_id = _org(request)
     with _db() as db:
         _push_init(db)
@@ -24987,6 +25042,7 @@ def api_push_test_wh(wh_id: int, request: Request):
 @app.post("/v1/push/alert")
 @app.post("/push/alert")
 async def api_push_alert(request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="push.alert.send", resource_type="alert", resource_id="")
     body = await request.json()
     org_id = _org(request)
     with _db() as db:
@@ -25032,6 +25088,7 @@ def api_evidence_frameworks():
 @app.post("/v1/evidence/build")
 @app.post("/evidence/build")
 async def api_evidence_build(request: Request):
+    _require_role(request, allowed_roles=["operator", "admin"], action="evidence.build", resource_type="evidence", resource_id="")
     from fastapi.responses import Response as _FResponse
     body = await request.json()
     org_id = _org(request)
