@@ -8,12 +8,31 @@ import app as fastapi_app
 from db import init_db, reset_current_organization_id, save_scan_row, set_current_organization_id, upsert_asset, upsert_repository
 
 
+WEBHOOK_SECRET = "test-github-webhook-secret"
+
+
+def _post_github_webhook(client, payload, delivery):
+    """A delivery signed the way GitHub signs one; the route refuses anything else."""
+    import hashlib
+    import hmac
+    import json
+
+    body = json.dumps(payload).encode("utf-8")
+    signature = "sha256=" + hmac.new(WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return client.post(
+        "/integrations/github/webhook",
+        content=body,
+        headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": delivery,
+                 "X-Hub-Signature-256": signature, "Content-Type": "application/json"},
+    )
+
+
 def _setup_tmp_db():
     tmp_db = tempfile.NamedTemporaryFile(delete=False)
     tmp_db.close()
     os.environ["MORROW_MAIN_DB_BACKEND"] = ""
     os.environ["MORROW_SCANNER_DB"] = tmp_db.name
-    os.environ.pop("GITHUB_WEBHOOK_SECRET", None)
+    os.environ["GITHUB_WEBHOOK_SECRET"] = WEBHOOK_SECRET
     fastapi_app.app.router.on_startup.clear()
     fastapi_app.app.router.on_shutdown.clear()
     init_db()
@@ -126,11 +145,7 @@ def test_github_webhook_records_pr_lifecycle_events():
             "pull_request": {"html_url": pr_url, "number": 12, "merged": False},
         }
         with TestClient(fastapi_app.app) as client:
-            hook = client.post(
-                "/integrations/github/webhook",
-                headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "delivery-sync-1"},
-                json=payload,
-            )
+            hook = _post_github_webhook(client, payload, "delivery-sync-1")
             assert hook.status_code == 200
             assert hook.json()["action"] == "synchronize"
 

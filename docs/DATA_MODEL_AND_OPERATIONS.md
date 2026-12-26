@@ -544,7 +544,8 @@ Security caveat:
 
 ### 5.6 GitHub webhook
 
-- `GITHUB_WEBHOOK_SECRET`
+- `GITHUB_WEBHOOK_SECRET`: required for `POST /integrations/github/webhook`. Use the secret entered
+  for the webhook in GitHub. While it is unset the route answers 503 to every delivery.
 
 ### 5.7 Celery and Redis
 

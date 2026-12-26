@@ -615,3 +615,66 @@ def test_ordinary_configurations_are_still_recognised(stack, text):
 
     scores = paste_anything._score_configs(text)
     assert scores and max(scores, key=scores.get) == stack, scores
+
+
+# ── 7. The GitHub webhook refuses everything until it has a secret to check signatures with ──
+
+def _signed(secret, body):
+    import hashlib
+    import hmac
+
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def _pr_event(pr_url, action="closed", merged=False):
+    import json
+
+    return json.dumps({"action": action, "pull_request": {"html_url": pr_url, "merged": merged, "number": 7}}).encode()
+
+
+@pytest.mark.parametrize("secret_env", [None, "", "   "])
+def test_the_github_webhook_refuses_every_event_while_no_secret_is_configured(headers_app, monkeypatch, secret_env):
+    application, client = headers_app
+    if secret_env is None:
+        monkeypatch.delenv("GITHUB_WEBHOOK_SECRET", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", secret_env)
+    touched = []
+    monkeypatch.setattr(application, "update_remediation_status_by_pr_url", lambda **kw: touched.append(kw) or {})
+    pr_url = f"https://github.com/example/{_uid('repo')}/pull/7"
+    for event, body in (("ping", b"{}"), ("pull_request", _pr_event(pr_url)), ("pull_request", b"not json"), ("ping", b"")):
+        res = client.post("/integrations/github/webhook", content=body,
+                          headers={"X-GitHub-Event": event, "X-GitHub-Delivery": _uid("d"), "x-org-id": str(uuid.uuid4()),
+                                   "X-Hub-Signature-256": _signed("guess", body), "content-type": "application/json"})
+        assert res.status_code == 503, (event, res.status_code, res.text)
+        assert pr_url not in res.text
+    assert touched == []
+
+
+def test_the_github_webhook_checks_the_signature_once_a_secret_is_configured(headers_app, monkeypatch):
+    application, client = headers_app
+    secret = "whsec-" + uuid.uuid4().hex
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", secret)
+    touched = []
+    monkeypatch.setattr(application, "update_remediation_status_by_pr_url", lambda **kw: touched.append(kw) or {})
+    body = _pr_event(f"https://github.com/example/{_uid('repo')}/pull/7")
+    common = {"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": _uid("d"), "content-type": "application/json"}
+    assert client.post("/integrations/github/webhook", content=body, headers=common).status_code in (401, 403)
+    wrong = {**common, "X-Hub-Signature-256": _signed("another-secret", body)}
+    assert client.post("/integrations/github/webhook", content=body, headers=wrong).status_code in (401, 403)
+    assert touched == []
+    ping = client.post("/integrations/github/webhook", content=b"{}",
+                       headers={**common, "X-GitHub-Event": "ping", "X-Hub-Signature-256": _signed(secret, b"{}")})
+    assert ping.status_code == 200 and ping.json()["event"] == "ping"
+    good = client.post("/integrations/github/webhook", content=body,
+                       headers={**common, "X-Hub-Signature-256": _signed(secret, body)})
+    assert good.status_code == 200, good.text
+    assert len(touched) == 1
+
+
+def test_the_hosted_blueprint_declares_the_webhook_secret_without_a_value():
+    import pathlib
+
+    text = (pathlib.Path(__file__).resolve().parent.parent / "render.yaml").read_text(encoding="utf-8")
+    block = re.search(r"- key: GITHUB_WEBHOOK_SECRET\s*\n\s*sync: false", text)
+    assert block, "render.yaml must declare GITHUB_WEBHOOK_SECRET with sync: false"

@@ -101,6 +101,10 @@ services:
       # and nothing else. 32 characters or more, set in the dashboard; unset, that address is a 404.
       - key: MORROW_MONITOR_KEY
         sync: false
+      # The secret of the GitHub webhook that reports pull-request merges (the value entered for the
+      # webhook in GitHub). Set in the dashboard; unset, POST /integrations/github/webhook answers 503.
+      - key: GITHUB_WEBHOOK_SECRET
+        sync: false
       - key: MORROW_TRIAL_API_CALLS_PER_MIN
         value: "60"
       - key: MORROW_TRIAL_SCANS_PER_HOUR

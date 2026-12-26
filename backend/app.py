@@ -16894,18 +16894,23 @@ async def api_github_webhook(request: Request):
     """
     Inbound GitHub webhook receiver for PR lifecycle events.
     When a PR is merged, remediations with matching pr_url are marked as merged.
+
+    The route is public (GitHub has no account here), so the signature is the only thing that says a
+    delivery came from GitHub. Without a secret to check it against, nothing is accepted and nothing
+    is read: the answer is 503 until GITHUB_WEBHOOK_SECRET is set.
     """
+    secret = str(os.getenv("GITHUB_WEBHOOK_SECRET", "") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503,
+                            detail="The GitHub webhook is not configured on this server: set GITHUB_WEBHOOK_SECRET.")
     body = await request.body()
     event = str(request.headers.get("X-GitHub-Event") or "").strip().lower()
     delivery = str(request.headers.get("X-GitHub-Delivery") or "").strip()
 
-    # Optional signature verification for production hardening
-    secret = str(os.getenv("GITHUB_WEBHOOK_SECRET", "") or "").strip()
-    if secret:
-        got = str(request.headers.get("X-Hub-Signature-256") or "").strip()
-        expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-        if not got or not hmac.compare_digest(got, expected):
-            raise HTTPException(status_code=401, detail="invalid GitHub webhook signature")
+    got = str(request.headers.get("X-Hub-Signature-256") or "").strip()
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    if not got or not hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="invalid GitHub webhook signature")
 
     try:
         payload = json.loads(body.decode("utf-8")) if body else {}

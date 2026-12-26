@@ -154,7 +154,7 @@ gcloud secrets versions access latest --secret pq-github-webhook-secret
    - set the webhook secret to the value from Secret Manager
    - subscribe to at least the `Pull request` event
 
-The backend route is `POST /integrations/github/webhook`. It verifies `X-Hub-Signature-256` when `GITHUB_WEBHOOK_SECRET` is present.
+The backend route is `POST /integrations/github/webhook`. It verifies `X-Hub-Signature-256` with `GITHUB_WEBHOOK_SECRET`, and answers 503 to every delivery while that secret is not set.
 
 ## Operational notes
 

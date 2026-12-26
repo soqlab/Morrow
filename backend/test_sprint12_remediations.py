@@ -177,11 +177,30 @@ def test_remediation_pr_branch_name_is_collision_resistant():
     assert re.match(r"^fix/pq-remediation-7-\d{14}-[0-9a-f]{8}$", first)
 
 
+WEBHOOK_SECRET = "test-github-webhook-secret"
+
+
+def _post_github_webhook(client, payload, delivery):
+    """A delivery signed the way GitHub signs one; the route refuses anything else."""
+    import hashlib
+    import hmac
+    import json
+
+    body = json.dumps(payload).encode("utf-8")
+    signature = "sha256=" + hmac.new(WEBHOOK_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return client.post(
+        "/integrations/github/webhook",
+        content=body,
+        headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": delivery,
+                 "X-Hub-Signature-256": signature, "Content-Type": "application/json"},
+    )
+
+
 def test_github_webhook_marks_merged(client_and_repo):
     client, repo = client_and_repo
 
-    # Keep webhook signature optional in tests.
-    os.environ["GITHUB_WEBHOOK_SECRET"] = ""
+    # The route answers 503 without a secret; deliveries below are signed with this one.
+    os.environ["GITHUB_WEBHOOK_SECRET"] = WEBHOOK_SECRET
 
     # Build a fresh remediation that stops at pr_created
     resp = client.post(
@@ -231,11 +250,7 @@ def test_github_webhook_marks_merged(client_and_repo):
             "merged_at": "2026-02-15T00:00:00Z",
         },
     }
-    resp = client.post(
-        "/integrations/github/webhook",
-        headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "test-delivery-1"},
-        json=payload,
-    )
+    resp = _post_github_webhook(client, payload, "test-delivery-1")
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is True
@@ -248,7 +263,7 @@ def test_github_webhook_marks_merged(client_and_repo):
 def test_github_webhook_marks_merged_across_orgs(client_and_repo):
     client, repo = client_and_repo
 
-    os.environ["GITHUB_WEBHOOK_SECRET"] = ""
+    os.environ["GITHUB_WEBHOOK_SECRET"] = WEBHOOK_SECRET
 
     token = set_current_organization_id("org-alpha")
     try:
@@ -305,11 +320,7 @@ def test_github_webhook_marks_merged_across_orgs(client_and_repo):
             "merged_at": "2026-02-15T00:00:00Z",
         },
     }
-    resp = client.post(
-        "/integrations/github/webhook",
-        headers={"X-GitHub-Event": "pull_request", "X-GitHub-Delivery": "test-delivery-cross-org"},
-        json=payload,
-    )
+    resp = _post_github_webhook(client, payload, "test-delivery-cross-org")
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is True
