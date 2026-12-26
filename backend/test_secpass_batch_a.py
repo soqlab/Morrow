@@ -820,3 +820,55 @@ def test_error_reports_carry_no_local_variables_and_no_request_body(monkeypatch)
     assert seen.get("include_local_variables") is False
     assert seen.get("max_request_body_size") == "never"
     assert seen.get("send_default_pii") is False
+
+
+# ── 17. Smaller items ────────────────────────────────────────────────────────────────────────
+
+def test_the_api_key_header_is_compared_in_constant_time(application, monkeypatch):
+    import inspect
+
+    source = inspect.getsource(application.require_api_key)
+    assert "!= API_KEY" not in source and "== API_KEY" not in source
+    key = "k-" + uuid.uuid4().hex
+    monkeypatch.setattr(application, "API_KEY", key)
+    monkeypatch.setattr(application, "AUTH_MODE", "headers")
+    with TestClient(application.app, raise_server_exceptions=False) as client:
+        assert client.get("/scans").status_code == 401
+        assert client.get("/scans", headers={"x-api-key": key[:-1]}).status_code == 401
+        assert client.get("/scans", headers={"x-api-key": key + "x"}).status_code == 401
+        # A header value outside ASCII is compared like any other, not turned into a server error.
+        assert raw_request(application.app, "GET", "/scans", headers={"x-api-key": "cl\u00e9"})["status"] == 401
+        assert client.get("/scans", headers={"x-api-key": key}).status_code != 401
+        assert client.get("/openapi.json", headers={"x-api-key": "wrong"}).status_code == 401
+        assert client.get("/openapi.json", headers={"x-api-key": key}).status_code == 200
+
+
+INTERNAL = "10.11.12.13"
+
+
+def test_a_refused_grade_target_does_not_name_the_address_it_resolved_to(monkeypatch):
+    from services import alert_routing, public_grade
+
+    monkeypatch.setattr(alert_routing, "resolve_host", lambda host, port: [INTERNAL])
+    with pytest.raises(public_grade.GradeError) as caught:
+        public_grade.resolve_pinned("intranet.example")
+    assert caught.value.status_code == 403
+    assert INTERNAL not in str(caught.value) and INTERNAL not in str(caught.value.as_dict())
+    assert "intranet.example" in str(caught.value.as_dict())
+
+
+def test_a_refused_check_target_does_not_name_the_address_it_resolved_to(monkeypatch):
+    from services import alert_routing, public_check
+
+    monkeypatch.setattr(alert_routing, "resolve_host", lambda host, port: [INTERNAL])
+    with pytest.raises(public_check.PublicCheckError) as caught:
+        public_check.resolve_public_address("intranet.example")
+    assert INTERNAL not in str(caught.value) and INTERNAL not in str(vars(caught.value))
+
+
+def test_a_refused_mail_host_does_not_name_the_address_it_resolved_to(monkeypatch):
+    from services import alert_routing, domain_check
+
+    monkeypatch.setattr(alert_routing, "resolve_host", lambda host, port: [INTERNAL])
+    address, why = domain_check.mx_address("mail.intranet.example")
+    assert address == "" and why and INTERNAL not in why

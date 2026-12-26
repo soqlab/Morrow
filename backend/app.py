@@ -3622,6 +3622,11 @@ async def request_logging(request: Request, call_next):
         raise
 
 
+def _api_key_matches(provided: str) -> bool:
+    """Constant-time comparison with MORROW_API_KEY (bytes, so any header value can be compared)."""
+    return bool(API_KEY) and hmac.compare_digest(str(provided or "").encode("utf-8"), API_KEY.encode("utf-8"))
+
+
 @app.middleware("http")
 async def require_api_key(request: Request, call_next):
     path = request.url.path
@@ -3634,8 +3639,7 @@ async def require_api_key(request: Request, call_next):
     if path in ("/docs", "/openapi.json", "/redoc"):
         if not API_KEY:
             return JSONResponse(status_code=404, content={"detail": "API documentation is disabled."})
-        provided = request.headers.get("x-api-key", "")
-        if provided != API_KEY:
+        if not _api_key_matches(request.headers.get("x-api-key", "")):
             return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
         return await call_next(request)
 
@@ -3643,8 +3647,7 @@ async def require_api_key(request: Request, call_next):
         return await call_next(request)
 
     if any(path == p or path.startswith(p + "/") for p in PROTECTED_PREFIXES):
-        provided = request.headers.get("x-api-key", "")
-        if provided != API_KEY:
+        if not _api_key_matches(request.headers.get("x-api-key", "")):
             return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
 
     return await call_next(request)

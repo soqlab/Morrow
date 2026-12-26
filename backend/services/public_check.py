@@ -708,8 +708,8 @@ def resolve_public_address(host: str) -> str:
     if blocked:
         raise PublicCheckError(
             403,
-            f"{host} resolves to an address that is not on the public internet "
-            f"({blocked[0]}). This checker only contacts public hosts: private, loopback, "
+            f"{host} resolves to an address that is not on the public internet. "
+            "This checker only contacts public hosts: private, loopback, "
             "link-local, carrier-grade NAT, reserved and IPv4-mapped addresses are refused.",
             "refused_private")
     return addresses[0]
