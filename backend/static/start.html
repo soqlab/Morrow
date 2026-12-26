@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Is your website safe from quantum computers? | Morrow</title>
+<meta name="description" content="Type a website. Morrow checks it live and answers: yes, or not yet. Below it, the well-known sites that are ready and the ones that are not yet.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/instrument.css?v=20261119">
+<link rel="stylesheet" href="/ui/feel.css?v=20261119-one">
+<link rel="stylesheet" href="/ui/simple.css?v=20261219">
+<link rel="stylesheet" href="/ui/start.css?v=20261226">
+<script src="/ui/feel.js?v=20261119-one"></script>
+<script src="/ui/simple.js?v=20261226" defer></script>
+<script src="/ui/start.js?v=20261226" defer></script>
+</head>
+<body class="ins sp st">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="sp-top">
+  <a class="i-mark" href="/">MORROW</a>
+  <button type="button" class="i-theme" data-theme-toggle hidden><span class="i-theme-ic" aria-hidden="true"></span><span class="i-theme-t">Theme</span></button>
+</header>
+<main class="st-page">
+  <div class="st-first">
+    <div class="sp-main" id="main" data-state="ask">
+      <form class="sp-ask" id="sp-ask" novalidate>
+        <h1 class="sp-q"><label for="sp-d">Is</label> <input id="sp-d" name="d" type="text" inputmode="url" placeholder="your website" aria-label="Website to check" aria-describedby="sp-note" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="300"> <span>safe from quantum computers?</span></h1>
+        <button type="submit" class="sp-go" id="sp-go">Check</button>
+        <p class="sp-note" id="sp-note" role="status">No account needed. Morrow connects to the site the way a browser does.</p>
+        <noscript><p class="sp-note">This page needs JavaScript. The <a href="/plain">plain version</a> works without it.</p></noscript>
+      </form>
+      <section class="sp-ans" id="sp-ans" aria-labelledby="sp-word" hidden>
+        <p class="sp-site" id="sp-site"></p>
+        <h2 class="sp-word" id="sp-word" tabindex="-1"></h2>
+        <p class="sp-why" id="sp-why"></p>
+        <p class="sp-also" id="sp-also" hidden></p>
+        <a class="sp-go" id="sp-act" href="/"></a>
+        <button type="button" class="sp-again" id="sp-again">Check another site</button>
+      </section>
+    </div>
+    <p class="st-peek"><a href="#board" id="st-down" hidden>Who is ready, and who is not yet <span class="st-arrow" aria-hidden="true">&darr;</span></a></p>
+  </div>
+  <section class="st-board" id="board" aria-labelledby="st-h" data-state="wait">
+    <h2 class="st-h" id="st-h" tabindex="-1">Well-known sites Morrow has checked</h2>
+    <p class="st-share" id="st-share" hidden><span id="st-num" aria-hidden="true"></span><span class="sr-only" id="st-num-sr"></span></p>
+    <p class="st-say" id="st-say" role="status"></p>
+    <noscript><p class="st-say">The board needs JavaScript.</p></noscript>
+    <div class="st-bar" id="st-bar" role="img" hidden><i class="st-bar-yes" id="st-bar-yes"></i><i class="st-bar-no"></i></div>
+    <div class="st-cols" id="st-cols" hidden>
+      <section class="st-col" data-tone="ready" aria-labelledby="st-ready-h">
+        <h3 class="st-col-h" id="st-ready-h">Ready <span class="st-col-n" id="st-ready-n"></span></h3>
+        <ol class="st-list" id="st-ready"></ol>
+      </section>
+      <section class="st-col" data-tone="not" aria-labelledby="st-not-h">
+        <h3 class="st-col-h" id="st-not-h">Not yet <span class="st-col-n" id="st-not-n"></span></h3>
+        <ol class="st-list" id="st-not"></ol>
+      </section>
+    </div>
+    <p class="st-method" id="st-method" hidden>Best-known first, never ranked by grade. Ready means Morrow's newest check graded the site A or B, which takes post-quantum encryption; not yet means it graded lower. Each name opens its dated record. Owners can <a href="/league#nr-correct">reply or ask for a correction</a>. <a href="/league">See all</a></p>
+  </section>
+  <p class="st-close"><a href="#main" id="st-up">Check your own site <span class="st-arrow" aria-hidden="true">&uarr;</span></a></p>
+</main>
+<footer class="sp-foot">
+  <a href="/trust">No third-party tracking: checked live</a>
+  <a href="/about-scanner">What connects to your server</a>
+  <a href="/abuse">Opt a domain out</a>
+  <a href="/legal">Legal &amp; trust</a>
+</footer>
+</body>
+</html>
