@@ -64,7 +64,7 @@ class TestIntegrationSecretsHardening(unittest.TestCase):
     def test_secret_not_returned_after_save_and_list(self):
         r = self.client.post("/integrations/webhooks", json={
             "name": "acme",
-            "url": "http://example.invalid/hook",
+            "url": "https://example.invalid/hook",
             "secret": "s1",
             "events": ["*"],
             "enabled": True
@@ -87,7 +87,7 @@ class TestIntegrationSecretsHardening(unittest.TestCase):
     def test_blank_secret_does_not_wipe_existing_credential_link(self):
         r = self.client.post("/integrations/webhooks", json={
             "name": "acme2",
-            "url": "http://example.invalid/hook",
+            "url": "https://example.invalid/hook",
             "secret": "s1",
             "events": ["*"],
             "enabled": True
@@ -101,7 +101,7 @@ class TestIntegrationSecretsHardening(unittest.TestCase):
         r2 = self.client.post("/integrations/webhooks", json={
             "id": wid,
             "name": "acme2",
-            "url": "http://example.invalid/hook2",
+            "url": "https://example.invalid/hook2",
             "secret": "",
             "events": ["*"],
             "enabled": True
@@ -113,7 +113,7 @@ class TestIntegrationSecretsHardening(unittest.TestCase):
     def test_rotate_secret_changes_vault_reference_and_does_not_return_secret(self):
         r = self.client.post("/integrations/webhooks", json={
             "name": "acme3",
-            "url": "http://example.invalid/hook",
+            "url": "https://example.invalid/hook",
             "secret": "s1",
             "events": ["*"],
             "enabled": True
