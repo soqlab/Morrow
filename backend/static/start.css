@@ -21,7 +21,9 @@
 .st .sp-main { display: block; flex: none; max-width: none; margin: 0; padding: 0; }
 .st .sp-ask { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 20px; }
 .st .sp-q { grid-column: 1 / -1; font-size: clamp(30px, 3.55vw, 52px); line-height: 1.18; text-wrap: wrap; }
-.ins.sp.st .sp-q input { width: min(calc(100% - 1.3em), 7.4em); }
+.ins.sp.st .sp-q input { width: min(calc(100% - 1.3em), 5.9em); }
+/* The box is as wide as what is in it, so the sentence reads as one line of words. */
+@supports (field-sizing: content) { .ins.sp.st .sp-q input { field-sizing: content; width: auto; min-width: 3.2em; max-width: calc(100% - 1.3em); } }
 .ins.sp.st .sp-go { position: relative; overflow: hidden; min-height: 52px; margin-top: 24px; padding: 0 34px; font-size: 17px; will-change: transform; transition: transform .16s var(--ease), opacity var(--t-fast), box-shadow .2s var(--ease); }
 .ins.sp.st .sp-go:hover { box-shadow: 0 0 0 6px var(--glow); }
 .st .sp-ask .sp-note { margin: 24px 0 0; min-height: 4.5em; max-width: 34ch; font-size: 14.5px; text-wrap: pretty; }
