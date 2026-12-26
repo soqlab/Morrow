@@ -21,6 +21,11 @@ os.environ.setdefault("MORROW_ADMIN_PASSWORD", "changeme123!")
 os.environ.setdefault("MORROW_VAULT_MASTER_KEY", "cHFjLXNjYW5uZXItdGVzdC1vbmx5LWtleS0zMmJ5dGU=")
 # The league tick downloads the Tranco list when it is stale; tests never reach the network for it.
 os.environ.setdefault("MORROW_LEAGUE_TRANCO_SIZE", "0")
+# On a running server the public lists and counts are rebuilt behind the reader, at most once every
+# 30 seconds (services/built_cache.py). A test stores a grade and reads the list on the next line, so
+# here a change is rebuilt inside the next read. test_secpass_batch_b_avail.py turns the interval
+# back on for the tests that are about it.
+os.environ.setdefault("MORROW_PUBLIC_LISTS_REBUILD_SECONDS", "0")
 
 
 def _isolate_test_database():
@@ -173,6 +178,11 @@ def _fresh_rate_limit_window():
                     client.delete(*keys)
             except Exception:
                 pass  # Redis gone: the limiter falls back to memory, cleared above.
+    # The journal writes a row for the first few refusals an address earns in an hour and counts the
+    # rest (services/security_journal.journal_refusal). Every test here comes from the same address.
+    journal = sys.modules.get("services.security_journal")
+    if journal is not None:
+        journal.reset_refusal_counts()
     yield
 
 

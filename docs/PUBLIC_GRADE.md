@@ -250,7 +250,7 @@ with the same `/etc/morrow-mail-relay.env`.
 
 **When the relay fails.** A relay that is down, slow (`MORROW_PUBLIC_MAIL_RELAY_TIMEOUT`, 26 s), rate limited, or that answers with anything unsigned, oversized, about another host or of the wrong shape counts as no measurement: the host's status is `relay_failed` and the mail row says "Not measured" and why. It never guesses and never presents an earlier answer as this one. The main service follows no redirects and uses no proxy to reach it. To change the secret, set the new value on both sides; until both have it, the mail row says "Not measured".
 
-Budgets: per client IP 10 a minute (`MORROW_PUBLIC_DOMAIN_IP_PER_MINUTE`), fresh re-checks as the grade's, 12 checks of one domain an hour, 600 an hour in all; answers are stored in `public_domain_checks` and reused for the grade's cache period.
+Budgets: per client IP 10 a minute (`MORROW_PUBLIC_DOMAIN_IP_PER_MINUTE`) and 60 new checks an hour (`MORROW_PUBLIC_DOMAIN_IP_PER_HOUR`), fresh re-checks as the grade's, 12 checks of one domain an hour, 600 an hour in all; answers are stored in `public_domain_checks` and reused for the grade's cache period.
 
 ## Fixes
 
@@ -348,6 +348,22 @@ The table is `public_grade_checks`:
 | `rubric_version` | |
 | `result_json` | |
 
+The stored checks have a size ceiling, `MORROW_PUBLIC_GRADE_MAX_MB` (256). The server looks every
+ten minutes (`public_grade.prune`, with the security journal's retention) and does nothing while the
+table is under it. Over it, in this order and only as far as needed:
+
+1. a check that a newer check of the same domain has replaced keeps its date, grade, key exchange,
+   TLS versions, certificate facts and certificate-chain result, and loses the generated text (the
+   explanations and fix instructions), oldest first. `/history/{domain}?detail=1` marks such an entry
+   `"detail": "reduced"`;
+2. a domain on no list (the Tranco names, the sector lists, the post-quantum ready list) is removed
+   whole, the one checked longest ago first. Asking for it again measures it again;
+3. replaced checks are removed, oldest first.
+
+The newest check of a listed domain is never removed or reduced. If those alone take more than the
+ceiling the server logs that the ceiling is too low and removes nothing more. On SQLite the file does
+not shrink when rows go; the space is reused.
+
 There is no organisation column. The table lives in the feature store and is created by
 `public_grade.init_tables()`, registered as the deferred schema `public_grade` next to
 `public_check`. That is the same mechanism as the `public_check_*` tables, so it works on SQLite and
@@ -379,10 +395,13 @@ python -m services.public_grade example.com --json   # one domain, JSON
 | `MORROW_PUBLIC_GRADE_ENABLED` | 1 | Master switch for the API |
 | `MORROW_PUBLIC_GRADE_CACHE_SECONDS` | 3600 | Per-domain cache |
 | `MORROW_PUBLIC_GRADE_IP_PER_MINUTE` | 10 | Requests per IP per minute |
+| `MORROW_PUBLIC_GRADE_IP_PER_HOUR` | 60 | New checks (not cached answers) one IP can start in an hour; never more than half of `MORROW_PUBLIC_GRADE_GLOBAL_PER_HOUR` |
 | `MORROW_PUBLIC_GRADE_FRESH_PER_MINUTE` | 3 | `fresh=1` requests per IP per minute |
 | `MORROW_PUBLIC_GRADE_DOMAIN_PER_HOUR` | 12 | Checks of one domain per hour |
-| `MORROW_PUBLIC_GRADE_GLOBAL_PER_HOUR` | 600 | Checks per hour, whole service |
+| `MORROW_PUBLIC_GRADE_GLOBAL_PER_HOUR` | 600 | Checks per hour, whole service. Spent last: a refused name, a cached answer and a client over its own limits never use it |
 | `MORROW_PUBLIC_GRADE_CONCURRENCY` | 4 | Checks running at once, per process |
+| `MORROW_PUBLIC_GRADE_MAX_MB` | 256 | The most the stored checks may take, in megabytes (see Storage); 16 at least, `0` for no ceiling |
+| `MORROW_PUBLIC_LISTS_REBUILD_SECONDS` | 30 | The public lists and counts are built once and kept in each server process. After a change they are rebuilt behind whoever is reading, at most this often, so a new grade reaches the lists within about this long. An opt-out is applied as a list is served, within 5 seconds. `0` rebuilds inside the next read |
 | `MORROW_PUBLIC_GRADE_TIMEOUT` | 5 | Per-connection timeout (s) |
 | `MORROW_PUBLIC_GRADE_DEADLINE` | 25 | Whole-check deadline (s) |
 | `MORROW_PUBLIC_GRADE_SELF_ADDRESSES` | "" | Extra addresses that count as this server's own |
@@ -404,7 +423,7 @@ Also under `/api/public`, also unauthenticated, GET only, same CORS policy. Test
 | `GET /deploys?limit=50` | The deploy transparency log, newest first: `{entries: [{seq, commit, first_seen, prev_hash, entry_hash}], head_hash, chain_ok, count, genesis_hash, hash_rule}`. `chain_ok` is computed over every row on each request. |
 | `GET /manifest` | The page file list (below). |
 | `GET /league` | Sector averages and their weekly trend; no site is named (below). |
-| `GET /history/{domain}?detail=1` | As `/history/{domain}`, each entry also carrying `rubric_version` and the full stored `result`. At most 100 entries. |
+| `GET /history/{domain}?detail=1` | As `/history/{domain}`, each entry also carrying `rubric_version` and the stored `result`: in full for the newest check, and for older ones until the stored checks reach their size ceiling (see Storage). At most 100 entries. |
 | `GET /history/{domain}.atom` | Atom feed (RFC 4287): one entry per grade change, newest first (the first check counts as a change). Entry ids are `urn:morrow:public-grade:<domain>:<scanned_at>`. An opted-out domain is refused with 403, as in the JSON form. |
 
 ### Deploy log

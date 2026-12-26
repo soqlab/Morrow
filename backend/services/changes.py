@@ -32,7 +32,6 @@ process for ``CACHE_SECONDS`` and rate limited per client IP (routers/public_gra
 
 from __future__ import annotations
 
-import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from xml.sax.saxutils import escape
@@ -42,17 +41,8 @@ CACHE_SECONDS = 300.0
 WINDOW_DAYS = 400
 MAX_EVENTS = 300
 
-_cache: Dict[str, Any] = {}
-
-
-def _identity() -> str:
-    import os
-
-    return f"{os.getenv('MORROW_FEATURE_STORE_BACKEND', '')}|{os.getenv('MORROW_SCANNER_DB', '')}|{os.getenv('DATABASE_URL', '')[:12]}"
-
-
 def clear_cache() -> None:
-    _cache.clear()
+    _feed_built.clear()
 
 
 def _week_start(iso_text: str) -> str:
@@ -98,7 +88,7 @@ def _sector_title(name: str, week: str, ready: int, dropped: int) -> str:
 
 
 def _build() -> Dict[str, Any]:
-    from services import league, not_ready, pq_ready, public_check, public_grade, tranco
+    from services import league, not_ready, pq_ready, public_grade, tranco
 
     spec = league.load_spec()
     classifier = league.Classifier(spec)
@@ -108,23 +98,26 @@ def _build() -> Dict[str, Any]:
     since = public_grade.iso(public_grade.now_utc() - timedelta(days=WINDOW_DAYS))
 
     def allowed(d: str) -> bool:
-        return not league._covered(d, optouts) and not public_check.opted_out(d)
+        # The opt-outs were read once, above: a name is covered when it or a parent of it is in the set.
+        return not league._covered(d, optouts)
 
     events: List[Dict[str, Any]] = []
     named_domains = [d for d in tranco.domains() if allowed(d)]
     named_set = set(named_domains)
     replies = not_ready._replies() if named_domains else {}
-    history = league._grade_rows(named_domains) if named_domains else {}
-    for d in named_domains:
-        sid = classifier.classify(d)
-        for e in crossings(history.get(d) or []):
-            if e["at"] < since:
+    # The history is read a few hundred sites at a time and let go, never the whole list at once.
+    for history in league.iter_grade_rows(named_domains):
+        for d, rows in history.items():
+            found = [e for e in crossings(rows) if e["at"] >= since]
+            if not found:
                 continue
-            item = dict(e, domain=d, sector=sid, sector_name=names.get(sid, sid), named=True, page="/" + d)
-            item["title"] = _named_title(d, item)
-            if d in replies:
-                item["reply"] = replies[d]
-            events.append(item)
+            sid = classifier.classify(d)
+            for e in found:
+                item = dict(e, domain=d, sector=sid, sector_name=names.get(sid, sid), named=True, page="/" + d)
+                item["title"] = _named_title(d, item)
+                if d in replies:
+                    item["reply"] = replies[d]
+                events.append(item)
     for entry in pq_ready.public_list("joined")["entries"]:
         d = entry["domain"]
         if not allowed(d) or not entry.get("joined_at") or entry["joined_at"] < since:
@@ -162,17 +155,17 @@ def _build() -> Dict[str, Any]:
 
 
 def feed(sector: str = "", kind: str = "", limit: int = 100) -> Dict[str, Any]:
-    from services import public_grade
+    from services import league, not_ready, public_grade
 
-    key = _identity()
-    hit = _cache.get(key)
-    if not hit or time.monotonic() - hit[0] > CACHE_SECONDS:
-        hit = (time.monotonic(), _build())
-        _cache[key] = hit
-    built = hit[1]
+    # Built by one thread at a time and kept for CACHE_SECONDS; readers get the copy in hand while
+    # the next one is made (services/built_cache.py). An opt-out is applied here, as the feed is
+    # served, so a site that opted out is gone within seconds and not at the next build.
+    built = _feed_built.get()
+    optouts = not_ready._optouts()
     sector = str(sector or "").strip().lower()[:40]
     kind = str(kind or "").strip().lower()
-    events = [e for e in built["events"] if (not sector or e["sector"] == sector) and (not kind or e["kind"] == kind)]
+    events = [e for e in built["events"] if (not sector or e["sector"] == sector) and (not kind or e["kind"] == kind)
+              and not (optouts and e.get("domain") and league._covered(e["domain"], optouts))]
     limit = max(1, min(MAX_EVENTS, int(limit)))
     counts = {k: sum(1 for e in events if e["kind"] == k) for k in ("ready", "not_ready", "listed", "sector")}
     return {
@@ -190,6 +183,11 @@ def feed(sector: str = "", kind: str = "", limit: int = 100) -> Dict[str, Any]:
             "measured": "From stored public grades only; nothing is checked to make this feed.",
         },
     }
+
+
+from services import built_cache as _built_cache  # noqa: E402  (after the function it is given)
+
+_feed_built = _built_cache.Built("changes-feed", _build, ttl=CACHE_SECONDS)
 
 
 def _entry_text(e: Dict[str, Any]) -> str:

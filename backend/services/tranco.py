@@ -48,6 +48,12 @@ SCHEMA = (
 )
 _ready = ""
 _lock = threading.Lock()
+_generation = [0]
+
+
+def version() -> int:
+    """How many times this process has replaced the stored list (the lists built from it notice at once)."""
+    return _generation[0]
 
 
 def size() -> int:
@@ -108,6 +114,7 @@ def store(domains: List[str], list_id: str) -> int:
             conn.execute("INSERT INTO public_tranco_domains (domain, rank, list_id, fetched_at) VALUES (?, ?, ?, ?)",
                          (domain, rank, str(list_id), stamp))
         conn.commit()
+    _generation[0] += 1
     return len(domains)
 
 

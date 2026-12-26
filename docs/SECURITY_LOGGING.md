@@ -33,8 +33,16 @@ The new `platform_auth_events` and `platform_request_events` tables use `MORROW_
 | `MORROW_TRAFFIC_PERSIST_TO_DB` | `1` | Boolean; explicitly disabled archives return an error, not a misleading empty history |
 | `MORROW_AUTH_LOG_RETENTION_DAYS` | `90` | 1-365 days |
 | `MORROW_TRAFFIC_RETENTION_DAYS` | `7` | 1-30 days |
+| `MORROW_JOURNAL_REFUSALS_PER_ADDRESS` | `5` | Rows written per hour for one address's 401 and 429 answers when nobody is signed in, per kind; the rest are counted |
+| `MORROW_JOURNAL_REFUSALS_PER_HOUR` | `120` | The same, for all addresses together, per kind and server process |
+| `MORROW_AUTH_LOG_MAX_UNIDENTIFIED_ROWS` | `100000` | Most authentication rows kept that carry no user and no organization; `0` for no ceiling |
+| `MORROW_TRAFFIC_MAX_UNIDENTIFIED_ROWS` | `300000` | Most request rows kept that carry no verified identity; `0` for no ceiling |
 
 All journal reads enforce expiry immediately. The lifespan task removes up to 5,000 expired rows per table every minute. If the service is stopped or deletion capacity is exceeded, physical cleanup lags; monitor storage growth. Clearing the recent traffic buffer does not erase the database archive. Backups, exported SIEM copies, historical `login_events`, and existing action-audit tables have their own retention policies; this task does not retroactively sanitize or delete them.
+
+A 401 or 429 answered to a caller with no verified identity is counted, and only a sample becomes a row: the first five from an address in an hour (an IPv6 /64 counts as one address), up to 120 an hour for all addresses, separately for rejected tokens, rate-limited sign-in routes and the request journal's 401 and 429 rows. The counts are under `unidentified_refusals` in `/platform/logging/health`, per hour and since the process started, and one log line an hour says how many were counted and not written. Sign-in outcomes (success, wrong password, refused passkey and the rest) and every request or refusal that belongs to a signed-in account, an API key or an organization are written every time, as before. The recent request buffer still holds every request.
+
+Rows that carry no verified identity also have a ceiling on their number in each table, because anybody can cause them. Past it the oldest are removed first, before their retention time. Rows tied to an account or an organization are removed by their retention time only.
 
 Traffic persistence is awaited off the event loop, without an unbounded delivery queue. It still adds database work and needs deployment-specific load testing, capacity planning and retention monitoring. It is not a high-volume immutable logging pipeline. A traffic write failure does not break customer requests; it increments health failure counters and emits a sanitized, rate-limited error. The gap is not silently presented as complete history.
 

@@ -40,6 +40,8 @@ Settings
 ``MORROW_EXPOSURE_DEADLINE``       30    whole-run deadline, seconds
 ``MORROW_EXPOSURE_CACHE_SECONDS``  3600  per-domain and per-host cache
 ``MORROW_EXPOSURE_IP_PER_MINUTE``  6     requests per client IP per minute
+``MORROW_EXPOSURE_IP_PER_HOUR``    20    uncached runs one client IP can start in an hour; never more
+                                         than half the whole-service budget
 ``MORROW_EXPOSURE_DOMAIN_PER_HOUR`` 6    uncached runs for one domain per hour
 ``MORROW_EXPOSURE_GLOBAL_PER_HOUR`` 120  uncached runs per hour, whole service
 """
@@ -220,6 +222,10 @@ def cache_seconds() -> int:
 
 def ip_per_minute() -> int:
     return int(_num("MORROW_EXPOSURE_IP_PER_MINUTE", 6, 1, 10_000))
+
+
+def ip_per_hour() -> int:
+    return _grade.hourly_share(int(_num("MORROW_EXPOSURE_IP_PER_HOUR", 20, 1, 100_000)), global_per_hour())
 
 
 def domain_per_hour() -> int:
@@ -779,9 +785,14 @@ def exposure(domain: Any, client_ip: str = "", fresh: bool = False) -> Dict[str,
                 return cached
         _grade._limit("public_exposure_domain", host, domain_per_hour(), 3600.0,
                       f"The outside services of {host} have been checked {domain_per_hour()} times this hour.")
+        _grade._limit("public_exposure_ip_hour", ip_hash, ip_per_hour(), 3600.0,
+                      f"More than {ip_per_hour()} new outside-service checks an hour from your address. "
+                      "Stored answers still open.")
+        # The domain's own grade comes first: it is where a name this service may not contact is
+        # refused. The budget everyone shares is spent after that, by a run that is about to go out.
+        own = _own_grade(host, client_ip)
         _grade._limit("public_exposure_global", "all", global_per_hour(), 3600.0,
                       "The outside-service check is at its hourly limit for everyone. Try again shortly.")
-        own = _own_grade(host, client_ip)
         started = time.monotonic()
         result = run(host, own)
         public_check.log_check(host, ip_hash, "exposure_ok",
