@@ -342,6 +342,29 @@ def test_headers_stay_the_identity_in_headers_mode(headers_app):
     assert (body["actor_id"], body["actor_role"], body["organization_id"]) == (user, "operator", org)
 
 
+def test_headers_mode_still_reads_the_organization_of_an_unsigned_token(headers_app, monkeypatch):
+    """Headers mode trusts its caller by design, and that includes a token with no signature at all.
+
+    The one-spelling rule for tokens belongs to verifying them; it must not change what headers mode
+    reads from a token it never verified.
+    """
+    import base64
+    import json
+
+    application, client = headers_app
+    monkeypatch.setattr(application, "AUTH_REQUIRED", False)
+
+    def segment(value):
+        return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).decode().rstrip("=")
+
+    org = str(uuid.uuid4())
+    unsigned = segment({"alg": "none", "typ": "JWT"}) + "." + segment({"org_id": org}) + "."
+    res = client.get("/auth/context", headers={"Authorization": f"Bearer {unsigned}", "x-user-role": "operator",
+                                               "x-user-id": _uid("user")})
+    assert res.status_code == 200, res.text
+    assert res.json()["organization_id"] == org and res.json()["actor_role"] == "operator"
+
+
 # ── 1c. The other path rules in the gate: API keys and support sessions ───────────────────────
 
 @pytest.mark.parametrize("path", [

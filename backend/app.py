@@ -2295,12 +2295,14 @@ def _jwt_segment_is_strict(segment: str) -> bool:
     return base64.urlsafe_b64encode(_b64url_decode(segment)).rstrip(b"=").decode("ascii") == segment
 
 
-def _jwt_parts(token: str) -> Dict[str, Any]:
+def _jwt_parts(token: str, *, strict: bool = True) -> Dict[str, Any]:
     raw = str(token or "").strip()
     parts = raw.split(".")
     if len(parts) != 3:
         raise ValueError("jwt must contain exactly 3 segments")
-    if not all(_jwt_segment_is_strict(part) for part in parts):
+    # The one-spelling rule belongs to verifying a token. The reader that never verifies one (headers
+    # mode, where the caller is trusted by design) passes strict=False and reads what it always read.
+    if strict and not all(_jwt_segment_is_strict(part) for part in parts):
         raise ValueError("jwt segments must be unpadded base64url")
     header_obj = json.loads(_b64url_decode(parts[0]).decode("utf-8", errors="replace") or "{}")
     payload_obj = json.loads(_b64url_decode(parts[1]).decode("utf-8", errors="replace") or "{}")
@@ -2326,7 +2328,7 @@ def _jwt_payload_from_auth_header(auth_header: str) -> Dict[str, Any]:
     if not token:
         return {}
     try:
-        parts = _jwt_parts(token)
+        parts = _jwt_parts(token, strict=False)
         return parts["payload"] if isinstance(parts["payload"], dict) else {}
     except Exception:
         return {}
