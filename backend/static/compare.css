@@ -13,6 +13,6 @@
 .cp-t { width: 100%; min-width: 880px; border-collapse: collapse; font: var(--fs-sm)/1.5 var(--sans); color: var(--muted); }
 .cp-t th, .cp-t td { padding: 12px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .cp-t thead th { position: sticky; top: 0; background: var(--bg-2); color: var(--text); font-weight: 600; white-space: normal; }
-.cp-t tbody th { color: var(--text); font-weight: 600; min-width: 11ch; }
+.cp-t tbody th { color: var(--text); font-weight: 600; min-width: 15ch; overflow-wrap: normal; word-break: normal; hyphens: none; }
 .cp-t tbody tr:last-child th, .cp-t tbody tr:last-child td { border-bottom: 0; }
 .cp-t code { font: 500 .92em var(--mono); }
