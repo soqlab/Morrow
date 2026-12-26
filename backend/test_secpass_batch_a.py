@@ -222,6 +222,24 @@ def test_a_platform_key_only_opens_paths_that_are_platform_paths_as_written(jwt_
         assert asset.encode() not in res["body"]
 
 
+@pytest.mark.parametrize("path", ["/openapi.json", "/v1/openapi.json", "/V1/openapi.json", "/v1/v1/openapi.json",
+                                  "/docs", "/v1/docs", "/v1/redoc"])
+def test_the_api_documentation_stays_off_without_an_api_key_under_every_version_prefix(jwt_app, monkeypatch, path):
+    monkeypatch.setattr(jwt_app, "API_KEY", "")
+    res = raw_request(jwt_app.app, "GET", path)
+    assert res["status"] == 404, (path, res["status"], res["body"][:120])
+    assert b"openapi" not in res["body"].lower() and b"swagger" not in res["body"].lower()
+
+
+@pytest.mark.parametrize("path", ["/scans", "/v1/scans", "/V1/scans", "/v1/v1/scans", "/v1/code-scan/x", "/v1/openapi.json"])
+def test_the_api_key_is_asked_for_under_every_version_prefix(headers_app, monkeypatch, path):
+    application, _ = headers_app
+    key = "k-" + uuid.uuid4().hex
+    monkeypatch.setattr(application, "API_KEY", key)
+    assert raw_request(application.app, "GET", path)["status"] == 401, path
+    assert raw_request(application.app, "GET", path, headers={"x-api-key": key})["status"] != 401, path
+
+
 def test_exact_form_is_what_the_router_matches_literally():
     for path in ("/", "/a", "/a/b", "/a/b/", "/v1/a", "/a.b/c-d_e~f", "/r/Example.COM", "/a b/c"):
         assert route_paths.is_exact(path), path

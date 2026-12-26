@@ -3629,7 +3629,9 @@ def _api_key_matches(provided: str) -> bool:
 
 @app.middleware("http")
 async def require_api_key(request: Request, call_next):
-    path = request.url.path
+    # The path the router will dispatch, so /v1/docs and /v1/scans are held to the rules of /docs and
+    # /scans. This middleware runs before the version prefix is stripped.
+    path = _dispatch_path(_routed_path(request))
 
     # health always open
     if path in ("/health", "/healthz"):
