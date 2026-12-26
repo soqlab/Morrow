@@ -1366,6 +1366,8 @@ def test_data_control_strips_every_tool_but_the_read_only_posture_summary(gated,
 def test_the_organizations_own_provider_is_what_dispatches(gated, org_store, wire, monkeypatch):
     monkeypatch.setenv("MORROW_LLM_PROVIDER", "anthropic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-deployment")
+    # An endpoint an organization supplies is looked up and must be a public address; no DNS here.
+    monkeypatch.setattr("services.alert_routing.resolve_host", lambda host, port: ["93.184.216.34"])
     org_store.set_override("org-a", {"provider": "openai-compatible", "model": "acme-7b",
                                      "base_url": "https://llm.acme.example/v1",
                                      "api_key": "org-own-key"})

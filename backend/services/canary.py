@@ -614,7 +614,10 @@ def fire_canary_slack_alert(canary: Dict[str, Any]) -> None:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        _ur.urlopen(req, timeout=8)  # nosec B310  # webhook URL scheme checked to http/https above
+        from services import alert_routing
+
+        with alert_routing.open_url(req, timeout=8) as _resp:  # a customer's URL: see alert_routing.open_url
+            _resp.read(1024)
         mark_slack_alerted(canary.get("beacon_token", ""))
     except Exception:
         pass

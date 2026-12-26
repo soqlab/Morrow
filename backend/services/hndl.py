@@ -199,7 +199,9 @@ def _gcp_storage_hndl_inventory(req: GcpStorageHndlInventoryRequest) -> Dict[str
         except Exception:
             data = {}
         if data.get("type") == "service_account":
-            credentials = service_account.Credentials.from_service_account_info(data)
+            from services import alert_routing
+
+            credentials = service_account.Credentials.from_service_account_info(alert_routing.google_key_file(data))
             project_id = project_id or data.get("project_id")
         elif secret:
             raise HTTPException(status_code=400, detail="GCP credential secret must be service account JSON")
@@ -313,11 +315,21 @@ def _azure_blob_hndl_inventory(req: AzureBlobHndlInventoryRequest) -> Dict[str, 
             if not account_url:
                 raise HTTPException(status_code=400, detail="account_url is required for live Azure inventory unless credential contains a connection_string")
             client = BlobServiceClient(account_url=account_url, credential=credential)
+        # The account address is the customer's to write, in the request or inside a connection
+        # string (BlobEndpoint=...). Whatever the client ended up pointing at is checked before the
+        # first request: https, and a host that resolves only to public addresses.
+        from services import alert_routing
+
+        try:
+            alert_routing.vet_destination(str(getattr(client, "url", "") or account_url))
+        except alert_routing.DestinationRefused as refused:
+            raise HTTPException(status_code=400, detail=f"Azure storage address refused: {refused.reason}.") from None
         containers = list(client.list_containers())[: max(1, min(int(req.max_containers or 50), 500))]
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"failed to list Azure Blob containers: {exc}")
+        # The class of the failure, not its text: a storage SDK error quotes the answer it got.
+        raise HTTPException(status_code=502, detail=f"failed to list Azure Blob containers ({exc.__class__.__name__})") from None
     patterns = [str(x or "").lower() for x in req.sensitive_name_patterns or []]
     errors: List[Dict[str, Any]] = []
     objects: List[HndlStorageObject] = []

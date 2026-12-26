@@ -153,6 +153,20 @@ def _restore_database_selection_between_modules():
     _reload("db", "events", "app")
 
 
+@pytest.fixture
+def allow_private_destinations(monkeypatch):
+    """Run this test as an installation inside a company network.
+
+    By default the server only connects to public internet addresses when the destination comes
+    from a customer or an integration setting (services/alert_routing.py). A test that stands a
+    fake server up on 127.0.0.1, or fakes the socket and never resolves a name, opts in through
+    the same documented switch such an installation sets: MORROW_ALLOW_PRIVATE_DESTINATIONS=1.
+    Use it per test, or for a whole module with
+    ``pytestmark = pytest.mark.usefixtures("allow_private_destinations")``.
+    """
+    monkeypatch.setenv("MORROW_ALLOW_PRIVATE_DESTINATIONS", "1")
+
+
 @pytest.fixture(autouse=True)
 def _fresh_rate_limit_window():
     """Start every test with an empty per-organization rate-limit window.

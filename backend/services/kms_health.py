@@ -102,29 +102,44 @@ def check_aws_kms(conn: sqlite3.Connection, org_id: str,
 
 # ── HashiCorp Vault ───────────────────────────────────────────────────────────
 
+#: A HashiCorp Vault listens on 8200 as often as on 443.
+VAULT_PORTS = frozenset({443, 8200})
+
 def check_hashicorp_vault(conn: sqlite3.Connection, org_id: str,
                           vault_addr: str, vault_token: str,
                           mount: str = "transit") -> Dict:
     try:
-        import requests as _req
+        import json as _json
+        from urllib.parse import quote as _quote
+
+        from services import alert_routing
+
+        # The vault address is the caller's to write: public addresses only, connected to as
+        # checked, no redirect followed, and a failure is a status or a fixed phrase
+        # (services/alert_routing.fetch).
         headers = {"X-Vault-Token": vault_token}
-        base = vault_addr.rstrip("/")
+        base = str(vault_addr or "").rstrip("/")
+        mount_path = _quote(str(mount or "transit").strip("/"), safe="/")
+
+        def _get(path: str) -> Dict:
+            return alert_routing.fetch("GET", f"{base}/v1/{mount_path}/{path}", headers=headers, timeout=10,
+                                       max_bytes=1_048_576, ports=VAULT_PORTS)
 
         # List keys in the transit engine
-        r = _req.get(f"{base}/v1/{mount}/keys", headers=headers,
-                     params={"list": "true"}, timeout=10)
-        if r.status_code == 404:
+        r = _get("keys?list=true")
+        if r["http_status"] == 404:
             return {"error": "Transit mount not found", "provider": "vault", "keys": []}
-        r.raise_for_status()
-        key_names = r.json().get("data", {}).get("keys", [])
+        if not r["ok"]:
+            return {"error": r["error"] or "Vault did not answer", "provider": "vault", "keys": [], "summary": {}}
+        key_names = (_json.loads(r["body"] or b"{}").get("data") or {}).get("keys", [])
 
         keys = []
         for name in key_names[:50]:
             try:
-                kr = _req.get(f"{base}/v1/{mount}/keys/{name}", headers=headers, timeout=10)
-                if kr.status_code != 200:
+                kr = _get("keys/" + _quote(str(name), safe=""))
+                if kr["http_status"] != 200:
                     continue
-                kd = kr.json().get("data", {})
+                kd = _json.loads(kr["body"] or b"{}").get("data", {})
                 key_type = kd.get("type", "unknown")
                 pq_safe = "ml-kem" in key_type or "kyber" in key_type or "dilithium" in key_type
                 legacy_weak = key_type in ("rsa-2048", "rsa-1024", "ecdsa-p256", "aes128-gcm96")
@@ -141,7 +156,7 @@ def check_hashicorp_vault(conn: sqlite3.Connection, org_id: str,
             except Exception:
                 pass
     except Exception as e:
-        return {"error": str(e), "provider": "vault", "keys": [], "summary": {}}
+        return {"error": f"Vault answer could not be read ({e.__class__.__name__})", "provider": "vault", "keys": [], "summary": {}}
 
     weak = [k for k in keys if k["legacy_weak"]]
     risk = "critical" if len(weak) > len(keys) * 0.5 else "high" if weak else "low"

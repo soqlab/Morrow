@@ -11215,6 +11215,21 @@ def _caller_can_act_for_org(request: Request, organization_id: str, actor: Dict[
     return target == _org(request)
 
 
+def _refuse_unreachable_destination(url: Any, what: str, ports: Any = (443,)) -> None:
+    """Refuse, when it is saved, a destination the server would refuse to connect to.
+
+    No name lookup here: the shape of the URL (https, the standard port, no credentials) and an
+    address written straight into it. The full check, with the lookup, runs each time something is
+    sent (services/alert_routing.open_url); this one is so the person saving finds out now.
+    """
+    from services import alert_routing as _ar
+
+    try:
+        _ar.vet_destination(url, ports=ports, resolve=False)
+    except _ar.DestinationRefused as refused:
+        raise HTTPException(status_code=400, detail=f"{what} refused: {refused.reason}.") from None
+
+
 def _require_role(
     request: Request,
     allowed_roles: List[str],
@@ -11601,6 +11616,8 @@ def api_slack_save(req: SlackSettingsRequest, request: Request):
                   action="integration.slack.write", resource_type="organization", resource_id="")
     # Only write what was actually sent; anything omitted keeps its value.
     if req.webhook_url is not None:
+        if req.webhook_url.strip():
+            _refuse_unreachable_destination(req.webhook_url.strip(), "Slack webhook URL")
         set_integration_setting("slack_webhook_url", req.webhook_url.strip())
     if req.min_severity is not None:
         set_integration_setting("slack_min_severity", req.min_severity)
@@ -13904,6 +13921,7 @@ def api_upsert_webhook(body: WebhookIn, request: Request):
     - We never store plaintext secrets in SQLite.
     """
     _require_role(request, allowed_roles=["admin"], action="integrations.webhook.upsert", resource_type="webhook", resource_id="")
+    _refuse_unreachable_destination(body.url, "Webhook URL")
     try:
         cred_id = int(body.credential_id) if body.credential_id else None
         if cred_id is None and body.id and not (body.secret or "").strip():
@@ -14236,6 +14254,10 @@ async def api_jira_create_issue(request: Request):
         raise HTTPException(status_code=400, detail="jira_url, project_key, email, and api_token are required")
     if urllib.parse.urlsplit(jira_url).scheme.lower() not in ("http", "https"):
         raise HTTPException(status_code=400, detail="jira_url must be an http:// or https:// URL")
+    # The address is the caller's to write. It is checked and connected to through the shared guard
+    # (services/alert_routing): https to a public address, no redirect followed. What comes back is
+    # the new issue's key, or a status: an answer from something that is not Jira is never repeated.
+    from services import alert_routing as _ar
 
     import base64 as _b64
     credentials = _b64.b64encode(f"{email}:{api_token}".encode()).decode()
@@ -14262,18 +14284,28 @@ async def api_jira_create_issue(request: Request):
             headers={"Content-Type": "application/json", "Authorization": f"Basic {credentials}"},
             method="POST",
         )
-        with _req.urlopen(req, timeout=15) as resp:  # nosec B310  # jira_url scheme is checked to be http/https above
+        with _ar.open_url(req, timeout=15) as resp:
             result = json.loads(resp.read(65536))
-        return {"ok": True, "issue_key": result.get("key"), "issue_id": result.get("id"), "url": f"{jira_url}/browse/{result.get('key', '')}"}
+        if not isinstance(result, dict) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,40}-\d{1,12}", str(result.get("key") or "")):
+            raise HTTPException(status_code=502, detail="Jira did not answer with an issue key.")
+        issue_id = str(result.get("id") or "")
+        return {"ok": True, "issue_key": result["key"], "issue_id": issue_id if issue_id.isdigit() else "",
+                "url": f"{jira_url}/browse/{result['key']}"}
+    except HTTPException:
+        raise
+    except _ar.DestinationRefused as refused:
+        raise HTTPException(status_code=400, detail=f"jira_url refused: {refused.reason}.") from None
     except _uerr.HTTPError as e:
-        body_txt = ""
+        code = int(getattr(e, "code", 0) or 0)
         try:
-            body_txt = e.read(2048).decode("utf-8", "ignore")
+            e.close()
         except Exception:
             pass
-        raise HTTPException(status_code=e.code, detail=f"Jira API error: {e.reason}. {body_txt}")
+        if 300 <= code < 400:
+            raise HTTPException(status_code=502, detail=f"Jira answered with a redirect (HTTP {code}); redirects are not followed.") from None
+        raise HTTPException(status_code=code if 400 <= code < 600 else 502, detail=f"Jira API error: HTTP {code}.") from None
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach Jira: {exc}")
+        raise HTTPException(status_code=502, detail="Could not reach Jira: " + _ar.transport_error(exc)) from None
 
 
 # -----------------------------
@@ -24100,6 +24132,7 @@ def api_webhook_events(request: Request):
 @app.post("/webhooks")
 def api_webhook_create(body: WebhookCreateRequest, request: Request):
     _require_role(request, ["admin", "owner"], action="webhooks.create", resource_type="webhook")
+    _refuse_unreachable_destination(body.url, "Webhook URL")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24120,6 +24153,8 @@ def api_webhook_list(request: Request):
 @app.put("/webhooks/{wh_id}")
 def api_webhook_update(wh_id: str, body: WebhookUpdateRequest, request: Request):
     _require_role(request, ["admin", "owner"], action="webhooks.update", resource_type="webhook")
+    if body.url is not None:
+        _refuse_unreachable_destination(body.url, "Webhook URL")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -25002,8 +25037,8 @@ async def api_push_upsert_wh(request: Request):
     channel = body.get("channel", "slack")
     url = body.get("url", "")
     if not url:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="url required")
+    _refuse_unreachable_destination(url, "Webhook URL")
     with _db() as db:
         _push_init(db)
         return _push_upsert_wh(db, org_id, channel, url)

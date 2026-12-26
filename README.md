@@ -292,7 +292,10 @@ organization; either way the person creates a passkey and never chooses a passwo
 free public sign-up with a passkey at `/signup` and `POST /api/trial-request` answers 410, while requests made before
 that stay readable in the admin portal under **Customers → Trial requests**. With
 `MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=1` each organization can scan only domains it has proved it
-controls with a DNS TXT record, and IP addresses are refused.
+controls with a DNS TXT record, and IP addresses are refused, as is a name that resolves to an
+address inside the server's own network. Addresses a customer types in (webhooks, ticket systems,
+mail, vaults, model endpoints) are reached on public addresses only; an installation inside a
+company network sets `MORROW_ALLOW_PRIVATE_DESTINATIONS=1` (deploy/internal/README.md).
 
 ### Free public readiness check
 

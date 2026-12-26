@@ -161,8 +161,14 @@ def _sign(secret: str, body: bytes) -> str:
 
 def deliver_event(conn: sqlite3.Connection, org_id: str, event_type: str, payload: Dict,
                   timeout: int = 10) -> List[Dict]:
-    """Deliver event to all matching webhooks. Returns delivery results."""
-    import requests as _req
+    """Deliver event to all matching webhooks. Returns delivery results.
+
+    Each URL is one a customer registered, so it goes through the shared destination guard
+    (services/alert_routing.fetch): a public address only, connected to as checked, no redirect
+    followed. The delivery record keeps the status and a fixed phrase for a failure; nothing the
+    receiver answered is stored or returned.
+    """
+    from services import alert_routing
 
     webhooks = conn.execute(
         "SELECT id, url, events, secret FROM morrow_webhooks WHERE organization_id=? AND enabled=1",
@@ -187,14 +193,10 @@ def deliver_event(conn: sqlite3.Connection, org_id: str, event_type: str, payloa
         if sig:
             headers["X-Morrow-Signature-256"] = sig
 
-        status_code, response_body, status = None, "", "failed"
-        try:
-            r = _req.post(url, data=body_bytes, headers=headers, timeout=timeout)
-            status_code = r.status_code
-            response_body = r.text[:500]
-            status = "delivered" if r.status_code < 300 else "failed"
-        except Exception as e:
-            response_body = str(e)[:200]
+        sent = alert_routing.fetch("POST", url, headers=headers, body=body_bytes, timeout=timeout, max_bytes=2048)
+        status_code = sent["http_status"]
+        status = "delivered" if sent["ok"] else "failed"
+        response_body = str(sent["error"] or "")[:300]
 
         delivered_at = datetime.now(timezone.utc).isoformat() if status == "delivered" else None
         try:

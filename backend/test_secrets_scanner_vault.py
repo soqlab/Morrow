@@ -16,10 +16,15 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from services.secrets_scanner import scan_vault
+
+# The fake server these tests talk to is on 127.0.0.1, which the server refuses as a destination by
+# default. They run as an installation inside a company network does: with the documented switch.
+pytestmark = pytest.mark.usefixtures("allow_private_destinations")
 
 TOKEN = "s.test-token"
 

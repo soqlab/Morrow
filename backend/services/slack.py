@@ -57,7 +57,9 @@ def _post(webhook_url: str, payload: Dict[str, Any]) -> bool:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310  # scheme checked to http/https above
+        from services import alert_routing
+
+        with alert_routing.open_url(req, timeout=10) as resp:  # a customer's URL: see alert_routing.open_url
             return resp.status == 200
     except Exception:
         return False

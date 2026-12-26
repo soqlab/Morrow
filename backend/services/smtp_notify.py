@@ -277,7 +277,7 @@ def send_email(
     msg.attach(MIMEText(body_html, "html", "utf-8"))
 
     try:
-        with smtplib.SMTP(smtp_host, int(smtp_port or 587), timeout=30) as server:
+        with _open_smtp(smtp_host, int(smtp_port or 587), timeout=30) as server:
             server.ehlo()
             server.starttls()
             server.ehlo()
@@ -288,19 +288,54 @@ def send_email(
         _log(conn, org_id, "email", event_type, subject, "sent")
         return {"status": "sent", "error": ""}
 
-    except smtplib.SMTPAuthenticationError as exc:
-        err = f"SMTP authentication failed: {exc}"
-    except smtplib.SMTPConnectError as exc:
-        err = f"SMTP connection error: {exc}"
-    except smtplib.SMTPRecipientsRefused as exc:
-        err = f"Recipients refused by server: {exc}"
+    # Fixed phrases: a mail server's own words are not repeated to the caller or kept in the log.
+    except smtplib.SMTPAuthenticationError:
+        err = "SMTP authentication failed"
+    except smtplib.SMTPConnectError:
+        err = "SMTP connection error"
+    except smtplib.SMTPRecipientsRefused:
+        err = "Recipients refused by server"
     except smtplib.SMTPException as exc:
-        err = f"SMTP error: {exc}"
+        err = f"SMTP error ({exc.__class__.__name__})"
     except OSError as exc:
-        err = f"Network error sending email: {exc}"
+        from services import alert_routing
+
+        err = "Network error sending email: " + alert_routing.transport_error(exc)
 
     _log(conn, org_id, "email", event_type, subject, "failed", err)
     return {"status": "failed", "error": err}
+
+
+#: Ports a customer's mail server may be on when it is reached over the public internet.
+SMTP_PORTS = frozenset({25, 465, 587, 2525})
+
+
+class _PinnedSMTP(smtplib.SMTP):
+    """smtplib.SMTP that connects to an address that was checked; STARTTLS still verifies the name."""
+
+    def __init__(self, host: str, port: int, address: str, timeout: float):
+        self._checked_address = address
+        super().__init__(host, port, timeout=timeout)
+
+    def _get_socket(self, host, port, timeout):  # noqa: D401 - smtplib hook
+        from services import alert_routing
+
+        return alert_routing.open_socket(self._checked_address, port, timeout)
+
+
+def _open_smtp(host: str, port: int, timeout: float = 30) -> smtplib.SMTP:
+    """Connect to a mail server a customer configured.
+
+    The host is resolved once and must resolve only to public addresses (services/alert_routing.vet_host);
+    the connection goes to that address. With MORROW_ALLOW_PRIVATE_DESTINATIONS=1 it connects by name.
+    A refusal is an OSError (alert_routing.DestinationRefused) raised before any connection.
+    """
+    from services import alert_routing
+
+    address = alert_routing.vet_host(host, port, ports=SMTP_PORTS)
+    if address is None:
+        return smtplib.SMTP(host, port, timeout=timeout)
+    return _PinnedSMTP(host, port, address, timeout)
 
 
 # ── Slack delivery ────────────────────────────────────────────────────────────
@@ -416,10 +451,12 @@ def send_slack(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310  # scheme checked to http/https above
-            body = resp.read().decode("utf-8", errors="ignore")
+        from services import alert_routing
+
+        with alert_routing.open_url(req, timeout=15) as resp:  # a customer's URL: see alert_routing.open_url
+            body = resp.read(4096).decode("utf-8", errors="ignore")
             if body.strip().lower() != "ok":
-                err = f"Unexpected Slack response: {body[:200]}"
+                err = "Unexpected Slack response"
                 _log(conn, org_id, "slack", event_type, subject, "failed", err)
                 return {"status": "failed", "error": err}
 
@@ -427,11 +464,11 @@ def send_slack(
         return {"status": "sent", "error": ""}
 
     except urllib.error.HTTPError as exc:
-        err = f"Slack HTTP {exc.code}: {exc.reason}"
-    except urllib.error.URLError as exc:
-        err = f"Slack URL error: {exc.reason}"
-    except OSError as exc:
-        err = f"Network error posting to Slack: {exc}"
+        err = f"Slack HTTP {exc.code}"
+    except (urllib.error.URLError, OSError) as exc:
+        from services import alert_routing
+
+        err = "Slack could not be reached: " + alert_routing.transport_error(exc)
 
     _log(conn, org_id, "slack", event_type, subject, "failed", err)
     return {"status": "failed", "error": err}

@@ -59,6 +59,29 @@ credentials, such as code-host tokens. Without it, a restored backup can't read 
 | AI assistant | Yes, with your own model on your network: Ollama, vLLM, LM Studio or any OpenAI-compatible server. See `MORROW_LLM_*` in `morrow.env`. |
 | Public certificate-transparency lookups, GitHub.com, cloud account discovery | Off. These are internet services. |
 
+## Connections to your own servers
+
+By default Morrow connects only to public internet addresses when the destination is one somebody
+typed in: a webhook, a Slack or Teams address, a ticket system, a mail server, a vault, a model
+server, a code host, a certificate source. That is what a service open to strangers needs. Inside
+your network it is the opposite of what you want, so `morrow.env` sets
+
+    MORROW_ALLOW_PRIVATE_DESTINATIONS=1
+
+With it, those destinations may be internal names and addresses, plain http and any port. It also
+covers the OCSP and CRL addresses inside certificates your own CA issued, which a scan checks for
+reachability. Redirects are still not followed, and what a destination answers is still not shown
+or stored beyond a status. If a webhook or a ticket system on your network answers "refused: the
+host resolves to an address that is not on the public internet", this line is missing.
+
+`MORROW_CODE_HOSTS_ALLOW_PRIVATE`, `MORROW_CERT_SOURCES_ALLOW_PRIVATE` and
+`MORROW_TICKET_SYNC_ALLOW_PRIVATE_HOSTS` are older names that do the same for one feature each;
+they still work.
+
+Scans of internal hosts do not depend on it here, because this installation does not limit scans
+to verified domains (`MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=0`). An installation that sets that
+limit and still scans internal addresses needs the line above as well.
+
 ## Updating
 
 Bring in the new bundle the same way, then:

@@ -47,7 +47,9 @@ def sync_gcp_assets(
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
-    creds = service_account.Credentials.from_service_account_info(info)
+    from services import alert_routing
+
+    creds = service_account.Credentials.from_service_account_info(alert_routing.google_key_file(info))
     client = asset_v1.AssetServiceClient(credentials=creds)
 
     scope = f"projects/{proj}"

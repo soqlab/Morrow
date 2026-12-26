@@ -333,15 +333,17 @@ def create_jira_issue(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310  # Jira URL scheme checked to http/https above
-            result = json.loads(resp.read())
+        from services import alert_routing
+
+        with alert_routing.open_url(req, timeout=15) as resp:  # a customer's URL: see alert_routing.open_url
+            result = json.loads(resp.read(262144))
         issue_key = result.get("key", "")
         return {
             "issue_key": issue_key,
             "issue_url": f"{jira_url.rstrip('/')}/browse/{issue_key}",
         }
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Jira API {e.code}: {e.read().decode()[:300]}")
+        raise RuntimeError(f"Jira API {e.code}") from None
 
 
 # ── Core autopilot functions ──────────────────────────────────────────────────
