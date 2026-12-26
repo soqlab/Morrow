@@ -1285,17 +1285,17 @@ const PCT = (v, d = 0) => (UNSET(v) ? "—" : Number(v).toFixed(d) + "%");
 const DATE = (v) => {
   if (!v) return "—";
   const d = new Date(v);
-  return isNaN(d) ? String(v).slice(0, 19) : d.toLocaleString(undefined, { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return isNaN(d) ? H(String(v).slice(0, 19)) : d.toLocaleString(undefined, { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 };
 const DAY = (v) => {
   if (!v) return "—";
   const d = new Date(v);
-  return isNaN(d) ? String(v).slice(0, 10) : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" });
+  return isNaN(d) ? H(String(v).slice(0, 10)) : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" });
 };
 const AGO = (v) => {
   if (!v) return "never";
   const t = new Date(v).getTime();
-  if (isNaN(t)) return String(v);
+  if (isNaN(t)) return H(String(v));
   const s = (Date.now() - t) / 1000;
   if (s < 0) return "in " + AGO(new Date(Date.now() * 2 - t));
   if (s < 60) return Math.floor(s) + "s ago";
@@ -2043,7 +2043,7 @@ function table(cols, list, { max = "", empty = "No records found", cls = "" } = 
   return `<div class="tw ${cls}" ${max ? `style="--tmax:${max}"` : ""}
     tabindex="0" role="region" aria-label="Scrollable table"><table>
     <thead><tr>${cols.map(c => `<th ${c.num ? 'class="num"' : ""} ${c.w ? `style="width:${c.w}"` : ""}>${H(c.h)}</th>`).join("")}</tr></thead>
-    <tbody>${list.map((r, i) => `<tr ${r.__attrs || ""}>${cols.map(c => `<td ${c.num ? 'class="num"' : ""}>${c.f(r, i) ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody>
+    <tbody>${list.map((r, i) => `<tr>${cols.map(c => `<td ${c.num ? 'class="num"' : ""}>${c.f(r, i) ?? "—"}</td>`).join("")}</tr>`).join("")}</tbody>
   </table></div>`;
 }
 function kvList(pairs) {
@@ -11016,7 +11016,7 @@ VIEWS.signing = async (host) => {
         ${!verified.length ? `<a class="btn pri" href="/ui/domains.html">Verify a domain</a>` : ""}
       </div></div></section>`;
 
-  const keyRows = keys.map(k => ({ ...k, __attrs: "" }));
+  const keyRows = keys.map(k => ({ ...k }));
   const keysCard = card("Keys", table([
     { h: "Domain", f: k => `<b>${H(k.domain)}</b>` },
     { h: "Key", f: k => `${H(k.label || "unnamed")}<div class="mono small">${H(k.key_id)}</div>
