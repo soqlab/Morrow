@@ -39,7 +39,6 @@ import os
 import re
 import sys
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -166,24 +165,38 @@ def _chunks(items: List[str], size: int = 400) -> Iterable[List[str]]:
         yield items[i:i + size]
 
 
-def _grade_rows(domains: List[str]) -> Dict[str, List[Dict[str, Any]]]:
-    """Stored grades under the current rubric for these domains, oldest first per domain."""
+def iter_grade_rows(domains: List[str], every_rubric: bool = False) -> Iterable[Dict[str, List[Dict[str, Any]]]]:
+    """Stored grades for these domains, oldest first per domain, a few hundred domains at a time.
+
+    A caller that only walks each domain's history (the feeds) reads one batch, uses it and lets it
+    go, so the whole history of a 10,000-name list is never held at once. Under the current rubric
+    unless ``every_rubric``.
+    """
     from db_feature_store import feature_conn
     from services import public_grade
 
     public_grade.init_tables()
-    out: Dict[str, List[Dict[str, Any]]] = {d: [] for d in domains}
-    with feature_conn() as conn:
-        for chunk in _chunks(domains):
-            marks = ",".join("?" for _ in chunk)
+    for chunk in _chunks(domains):
+        out: Dict[str, List[Dict[str, Any]]] = {d: [] for d in chunk}
+        marks = ",".join("?" for _ in chunk)
+        where = f"domain IN ({marks})" if every_rubric else f"rubric_version = ? AND domain IN ({marks})"
+        params = tuple(chunk) if every_rubric else (public_grade.RUBRIC_VERSION, *chunk)
+        with feature_conn() as conn:
             rows = conn.execute(
                 "SELECT domain, scanned_at, grade, key_exchange_group, post_quantum FROM public_grade_checks "  # nosec B608  # placeholders only
-                f"WHERE rubric_version = ? AND domain IN ({marks}) ORDER BY scanned_at ASC, id ASC",
-                (public_grade.RUBRIC_VERSION, *chunk)).fetchall()
-            for r in rows:
-                out.setdefault(str(r["domain"]), []).append({
-                    "scanned_at": str(r["scanned_at"]), "grade": str(r["grade"]),
-                    "group": str(r["key_exchange_group"] or ""), "post_quantum": bool(r["post_quantum"])})
+                f"WHERE {where} ORDER BY scanned_at ASC, id ASC", params).fetchall()
+        for r in rows:
+            out.setdefault(str(r["domain"]), []).append({
+                "scanned_at": str(r["scanned_at"]), "grade": str(r["grade"]),
+                "group": str(r["key_exchange_group"] or ""), "post_quantum": bool(r["post_quantum"])})
+        yield out
+
+
+def _grade_rows(domains: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+    """Stored grades under the current rubric for these domains, oldest first per domain."""
+    out: Dict[str, List[Dict[str, Any]]] = {d: [] for d in domains}
+    for chunk in iter_grade_rows(domains):
+        out.update(chunk)
     return out
 
 
@@ -357,7 +370,6 @@ def tick(max_domains: int = DEFAULT_TICK, threads: int = MAX_THREADS, timeout: f
 
 # ── the table ────────────────────────────────────────────────────────────────
 
-_table_cache: Dict[str, Any] = {}
 _TABLE_TTL = 60.0
 
 
@@ -416,13 +428,8 @@ def _build() -> Dict[str, Any]:
 
 
 def _cached_build() -> Dict[str, Any]:
-    key = _db_identity()
-    hit = _table_cache.get(key)
-    if hit and time.monotonic() - hit[0] < _TABLE_TTL:
-        return hit[1]
-    built = _build()
-    _table_cache[key] = (time.monotonic(), built)
-    return built
+    """The table, built by one thread at a time and kept for _TABLE_TTL (services/built_cache.py)."""
+    return _table_built.get()
 
 
 def table(sector: str = "", q: str = "", sort: str = "grade", direction: str = "asc",
@@ -512,12 +519,12 @@ def sector_averages() -> Dict[str, Any]:
     Naming and ranking organisations in public invites disputes that a readiness check does not
     need to start; a single domain can still be checked by anyone, on demand, at /<domain>.
     """
+    return _averages_built.get()
+
+
+def _build_averages() -> Dict[str, Any]:
     from services import public_grade
 
-    key = "averages|" + _db_identity()
-    hit = _table_cache.get(key)
-    if hit and time.monotonic() - hit[0] < _TABLE_TTL:
-        return hit[1]
     built = _cached_build()
     spec = load_spec()
     classifier = Classifier(spec)
@@ -535,8 +542,22 @@ def sector_averages() -> Dict[str, Any]:
         "names_published": False,
         "spread": spread(sectors),
     }
-    _table_cache[key] = (time.monotonic(), body)
     return body
+
+
+class _TableCache:
+    """The league's two kept answers. ``clear()`` forgets both (the tick does, and so do tests)."""
+
+    def clear(self) -> None:
+        _table_built.clear()
+        _averages_built.clear()
+
+
+from services import built_cache as _built_cache  # noqa: E402  (after the functions it is given)
+
+_table_built = _built_cache.Built("league-table", _build, ttl=_TABLE_TTL)
+_averages_built = _built_cache.Built("league-averages", _build_averages, ttl=_TABLE_TTL)
+_table_cache = _TableCache()
 
 
 def spread(sectors: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

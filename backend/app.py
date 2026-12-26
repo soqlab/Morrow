@@ -747,6 +747,9 @@ from services import analytics_snapshots as _analytics_snapshots
 from services import audit_queue as _audit_queue
 from services import usage_rollups as _usage_rollups
 from services import visits as _visits
+from services import body_limits as _body_limits
+from services import built_cache as _built_cache
+from services import not_ready as _not_ready_lists
 from services import org_rate_limits as _org_rate_limits
 
 # Backward-compatible aliases used by existing tests and extension points.
@@ -1525,6 +1528,16 @@ async def _lifespan(_app: FastAPI):
         # retention was configured, and a retention change or an older restore took most of a day
         # to drain (docs/LOAD_TEST_REPORT.md section 6). prune() now drains inside a time budget
         # and says whether anything expired is still there; while it is, come straight back.
+        # The public lists are built once here, so the first visitor after a restart does not wait for
+        # the pass over every listed site (services/not_ready.warm). Not in the test suite's mode.
+        if _built_cache.rebuild_seconds() > 0:
+            try:
+                await run_in_threadpool(_not_ready_lists.warm)
+            except Exception:
+                logging.warning("public lists: not built at start; the first reader builds them")
+        # The stored public grade checks are kept inside their size ceiling here too, every ten
+        # minutes, or a minute after a pass that ran out of time (services/public_grade.prune).
+        grade_checks_due = 0.0
         while True:
             backlog = False
             try:
@@ -1532,6 +1545,13 @@ async def _lifespan(_app: FastAPI):
                 backlog = bool((result or {}).get("backlog"))
             except Exception:
                 _security_journal.mark_failure("retention")
+            if time.monotonic() >= grade_checks_due:
+                try:
+                    kept = await run_in_threadpool(_public_grade.prune)
+                    grade_checks_due = time.monotonic() + (60 if (kept or {}).get("backlog") else 600)
+                except Exception:
+                    grade_checks_due = time.monotonic() + 600
+                    logging.warning("public grade checks: size maintenance unavailable; retrying in ten minutes")
             await asyncio.sleep(1 if backlog else 60)
 
     async def maintain_ai_receipts():
@@ -2838,6 +2858,24 @@ def _auth_journal(request: Request, event_type: str, *, user=None, method="passw
         return None
 
 
+async def _journal_unidentified_refusal(request: Request, event_type: str, *, method: str = "password", status_code: int = 401) -> None:
+    """A 401 or 429 answered to a caller with no verified identity. Every one is counted; a sample
+    becomes a row (services/security_journal.journal_refusal), so the number of rows no longer follows
+    the number of requests somebody chooses to send. Sign-in outcomes and anything tied to an account
+    go through _auth_journal and are written every time."""
+    if _security_journal.journal_refusal(event_type, _client_ip_for_monitoring(request)):
+        await run_in_threadpool(_auth_journal, request, event_type, method=method, status_code=status_code, required=False)
+
+
+def _traffic_row_wanted(event: Dict[str, Any]) -> bool:
+    """Whether a request becomes a row in the stored journal as well as an entry in the recent buffer.
+    Refusals (401, 429) of a caller with no verified identity are counted and sampled; all else is written."""
+    status = int(event.get("status_code") or 0)
+    if status not in (401, 429) or event.get("authenticated") or event.get("organization_id"):
+        return True
+    return _security_journal.journal_refusal(f"traffic.{status}", event.get("source_ip"))
+
+
 def _trim_top_counts(counts: Dict[str, int], max_items: int = 50) -> Dict[str, int]:
     if len(counts) <= max_items:
         return counts
@@ -3375,7 +3413,7 @@ async def set_request_auth_context(request: Request, call_next):
             _api_keys.claims_for_request, bearer, request.method, routed_path
         )
         if not key_claims:
-            await run_in_threadpool(_auth_journal, request, "token.rejected", method="api_key", status_code=key_status, required=False)
+            await _journal_unidentified_refusal(request, "token.rejected", method="api_key", status_code=key_status)
             return JSONResponse(status_code=key_status, content={"detail": key_error})
         request.state.auth_claims = key_claims
         request.state.authenticated = True
@@ -3401,7 +3439,7 @@ async def set_request_auth_context(request: Request, call_next):
             # Any path a route could answer, in any spelling, still gets the 401 below.
             if not _known_routes.exists(app, routed_path, ignore=_instrument.is_domain_catch_all):
                 return _apply_security_headers(request, _not_found_response(request))
-            await run_in_threadpool(_auth_journal, request, "token.rejected", method="jwt", status_code=401, required=False)
+            await _journal_unidentified_refusal(request, "token.rejected", method="jwt", status_code=401)
             return JSONResponse(status_code=401, content={"detail": str(request.state.auth_error or "Authentication required")})
     # Validated API requests are activity, not new sign-ins. Never manufacture login events here.
     return await call_next(request)
@@ -3671,12 +3709,12 @@ async def traffic_monitoring(request: Request, call_next):
         if request.url.path.startswith(("/auth/", "/v1/auth/")):
             response.headers["Cache-Control"] = "no-store"
             if response.status_code == 429 and not getattr(request.state, "auth_event_recorded", False):
-                await run_in_threadpool(_auth_journal, request, "auth.rate_limited", status_code=429, required=False)
+                await _journal_unidentified_refusal(request, "auth.rate_limited", status_code=429)
         elif request.url.path.startswith(("/platform/", "/v1/platform/")):
             response.headers["Cache-Control"] = "no-store"
         if not bool(getattr(request.state, "skip_traffic_record", False)):
             event = _record_traffic_event(request, int(response.status_code), (time.time() - started) * 1000)
-            if event:
+            if event and _traffic_row_wanted(event):
                 _persist_traffic_event(event)  # in-memory enqueue only; no I/O on the event loop
         return response
     except Exception as exc:
@@ -3760,6 +3798,9 @@ class _LivenessFastPath:
 app.add_middleware(_LivenessFastPath)
 # Anonymous daily counts of page views and clicks (services/visits.py): no cookie, no address stored.
 app.add_middleware(_visits.VisitCounter, address=lambda scope: _client_ip_for_monitoring(Request(scope)))
+# A ceiling on every request body (services/body_limits.py), outside authentication and outside every
+# middleware above that reads one: refused with 413 by Content-Length, or as the bytes are counted.
+app.add_middleware(_body_limits.BodyLimit, route_of=_dispatch_path)
 
 
 #: Cache for the RLS posture probe. _security_warnings() is called on the /health path, which load

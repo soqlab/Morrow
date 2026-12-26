@@ -52,9 +52,12 @@ stricter ``refusal_reason`` here -- private, loopback, link-local, CGNAT, multic
 unspecified, IPv4-mapped/6to4/NAT64-wrapped non-public, and this server's own addresses are all
 refused. Every connection then goes to that one pinned address with SNI set to the hostname, so a
 second DNS answer cannot redirect anything inward. The public-check opt-out list is honoured.
-Rate limits: per client IP (10/min, fresh 3/min), per target domain, and a global hourly budget,
-through services/org_rate_limits.py (Redis-backed when configured); a process-wide concurrency
-cap; and a one-hour per-domain cache.
+Rate limits: per client IP (10/min, fresh 3/min, 60 new checks an hour), per target domain, and a
+global hourly budget, through services/org_rate_limits.py (Redis-backed when configured); a
+process-wide concurrency cap; and a one-hour per-domain cache. The global budget is spent last, by
+a check that has passed every other limit and the address guard: a name that is refused, an answer
+served from the cache and a client over its own allowance never spend it, so one address cannot
+use up the service for everyone.
 
 Command line (no database, for batch jobs such as a league table of top sites)
 -----------------------------------------------------------------------------
@@ -78,10 +81,13 @@ Settings
 ``MORROW_PUBLIC_GRADE_ENABLED``              1     master switch for the API
 ``MORROW_PUBLIC_GRADE_CACHE_SECONDS``        3600  per-domain cache
 ``MORROW_PUBLIC_GRADE_IP_PER_MINUTE``        10    grade requests per client IP per minute
+``MORROW_PUBLIC_GRADE_IP_PER_HOUR``          60    new checks (not cached answers) one client IP can start
+                                                   in an hour; never more than half the whole-service budget
 ``MORROW_PUBLIC_GRADE_FRESH_PER_MINUTE``     3     ?fresh=1 requests per client IP per minute
 ``MORROW_PUBLIC_GRADE_DOMAIN_PER_HOUR``      12    checks of one domain per hour, whoever asks
 ``MORROW_PUBLIC_GRADE_GLOBAL_PER_HOUR``      600   checks per hour, whole service
 ``MORROW_PUBLIC_GRADE_CONCURRENCY``          4     checks running at once in this process
+``MORROW_PUBLIC_GRADE_MAX_MB``               256   the most the stored checks may take, megabytes (prune())
 ``MORROW_PUBLIC_GRADE_TIMEOUT``              5     per-connection timeout, seconds
 ``MORROW_PUBLIC_GRADE_DEADLINE``             25    whole-check deadline, seconds
 ``MORROW_PUBLIC_GRADE_SELF_ADDRESSES``       ""    extra addresses that count as this server's own
@@ -193,6 +199,16 @@ def ip_per_minute() -> int:
 
 def fresh_per_minute() -> int:
     return int(_num("MORROW_PUBLIC_GRADE_FRESH_PER_MINUTE", 3, 1, 1_000))
+
+
+def hourly_share(configured: int, whole_service: int) -> int:
+    """One client address's hourly allowance of a budget the whole service shares: what is
+    configured, and never more than half of the shared budget."""
+    return max(1, min(int(configured), max(1, int(whole_service) // 2)))
+
+
+def ip_per_hour() -> int:
+    return hourly_share(int(_num("MORROW_PUBLIC_GRADE_IP_PER_HOUR", 60, 1, 100_000)), global_per_hour())
 
 
 def domain_per_hour() -> int:
@@ -1295,6 +1311,36 @@ def store(result: Dict[str, Any]) -> None:
     from services import safe_badge
 
     safe_badge.forget(str(result.get("domain") or ""))  # a live badge reads this new answer, not a cached one
+    note_change()
+
+
+# ── What the public lists and counts are built from, and when it last changed ──
+
+_generation = [0]
+
+
+def note_change() -> None:
+    """A grade was stored or removed in this process: the lists and counts built from the stored grades
+    (services/built_cache.py) are rebuilt at their next chance. Never rebuilds anything itself."""
+    _generation[0] += 1
+    _stats_built.mark_dirty()
+    try:
+        from services import not_ready
+
+        not_ready.note_change()
+    except Exception:  # the lists are a reader of this table, never a reason a grade is not stored
+        logger.warning("public grade: could not tell the public lists that a grade was stored")
+
+
+def store_version() -> Tuple[Any, ...]:
+    """Changes whenever a check is stored or removed, in this process or another: two numbers read
+    from the primary key, plus this process's own count of stores (which needs no query to notice)."""
+    from db_feature_store import feature_conn
+
+    init_tables()
+    with feature_conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n, MAX(id) AS m FROM public_grade_checks").fetchone()
+    return (_db_identity(), int(row["n"] or 0), int(row["m"] or 0), _generation[0])
 
 
 def latest(domain: str, max_age_seconds: Optional[int] = None) -> Optional[Dict[str, Any]]:
@@ -1371,6 +1417,210 @@ def history_all(domain: str, limit: int = 1000) -> List[Dict[str, Any]]:
              "post_quantum": bool(r["post_quantum"]), "rubric_version": r["rubric_version"]} for r in rows]
 
 
+# â”€â”€ Keeping the stored checks inside a size â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+#
+# Every check adds a row of a few kilobytes and nothing used to remove one, so the table grew with
+# every name anybody asked about. prune() keeps what is stored under a ceiling. Nothing is touched
+# while the table is under it. Over it, in this order and only as far as needed:
+#   1. checks that a newer check of the same domain has replaced keep their date, grade and
+#      measurements and lose the generated text (explanations, fix instructions), oldest first;
+#   2. domains on no list (the Tranco names, the sector lists, the post-quantum ready list) are
+#      removed whole, the one checked longest ago first -- asking for it again measures it again;
+#   3. replaced checks are removed, oldest first.
+# The newest check of a listed domain is never removed or reduced.
+
+PRUNE_BUDGET_SECONDS = 5.0
+ROW_OVERHEAD_BYTES = 200  # the other columns and the two indexes, per row
+_PRUNE_ROWS = 200
+_PRUNE_DOMAINS = 5000
+_REDUCE_ABOVE = 900  # characters of stored detail; a reduced row is shorter than this
+_EXACT_BELOW = 5000  # rows; a larger table is measured from a sample
+_SAMPLE_ROWS = 1000
+_KEPT_DETAIL = ("domain", "scanned_at", "grade", "rubric_version", "summary", "forward_secrecy", "platform")
+
+
+def max_stored_mb() -> int:
+    """MORROW_PUBLIC_GRADE_MAX_MB: the most the stored checks may take, in megabytes (0 = no ceiling)."""
+    value = int(_num("MORROW_PUBLIC_GRADE_MAX_MB", 256, 0, 1000000))
+    return max(16, value) if value else 0
+
+
+def max_stored_bytes() -> int:
+    return max_stored_mb() * 1024 * 1024
+
+
+def stored_bytes(conn: Any = None) -> int:
+    """About how much the table holds: the stored detail of every row plus a fixed amount per row."""
+    from db_feature_store import feature_conn
+
+    init_tables()
+    if conn is None:
+        with feature_conn() as own:
+            return stored_bytes(own)
+    row = conn.execute("SELECT COUNT(*) AS n, MIN(id) AS low, MAX(id) AS high FROM public_grade_checks").fetchone()
+    count, low, high = int(row["n"] or 0), int(row["low"] or 0), int(row["high"] or 0)
+    if count > _EXACT_BELOW:
+        # A large table is not read whole every time: the detail of rows spread evenly over it, scaled up.
+        ids = sorted({low + (high - low) * i // (_SAMPLE_ROWS - 1) for i in range(_SAMPLE_ROWS)})
+        marks = ",".join("?" for _ in ids)
+        seen = conn.execute("SELECT COUNT(*) AS n, SUM(LENGTH(result_json)) AS b FROM public_grade_checks "
+                            f"WHERE id IN ({marks})", tuple(ids)).fetchone()  # nosec B608  # placeholders only
+        if int(seen["n"] or 0) >= _SAMPLE_ROWS // 4:
+            return int(int(seen["b"] or 0) / int(seen["n"]) * count) + ROW_OVERHEAD_BYTES * count
+    row = conn.execute("SELECT SUM(LENGTH(result_json)) AS b FROM public_grade_checks").fetchone()
+    return int(row["b"] or 0) + ROW_OVERHEAD_BYTES * count
+
+
+def reduced(result: Dict[str, Any]) -> Dict[str, Any]:
+    """A replaced check with the generated text taken out. What is left is what was measured and
+    what the history, the feeds and the vendor evidence read from an older check."""
+    out: Dict[str, Any] = {key: result[key] for key in _KEPT_DETAIL if key in result}
+    kx = result.get("key_exchange") or {}
+    out["key_exchange"] = {key: kx.get(key) for key in ("group", "post_quantum", "hybrid") if key in kx}
+    tls = result.get("tls") or {}
+    out["tls"] = {key: tls.get(key) for key in ("negotiated", "versions", "untested") if key in tls}
+    cert = result.get("certificate") or {}
+    out["certificate"] = {key: cert.get(key) for key in ("verified", "not_after", "key_type", "key_bits") if key in cert}
+    out["reasons"] = [str(r)[:200] for r in (result.get("reasons") or [])[:4]]
+    chain = (result.get("ca_p256") or {}).get("chain") or {}
+    if chain.get("checked"):
+        root = chain.get("root") or {}
+        out["ca_p256"] = {"chain": {
+            "checked": True, "state": chain.get("state"), "p256_cas": list(chain.get("p256_cas") or [])[:10],
+            "root": {"subject": root.get("subject"), "key": root.get("key")}, "leaf_key": chain.get("leaf_key"),
+            "chrome_blocks": chain.get("chrome_blocks"), "windows_root_p256": chain.get("windows_root_p256")}}
+    out["detail"] = "reduced"
+    return out
+
+
+def _listed_names() -> set:
+    """Every domain a list names. Raises when a list cannot be read: nothing is removed on a guess."""
+    from services import league, pq_ready, tranco
+
+    names = set(tranco.domains())
+    names.update(league.league_list())
+    names.update(pq_ready.listed_domains())
+    return names
+
+
+_REPLACED = "c.scanned_at < (SELECT MAX(n.scanned_at) FROM public_grade_checks n WHERE n.domain = c.domain)"
+
+
+def _reduce_replaced(conn: Any, after: Tuple[str, int]) -> Tuple[int, int, Optional[Tuple[str, int]]]:
+    rows = conn.execute(
+        "SELECT c.id AS id, c.scanned_at AS scanned_at, c.result_json AS result_json FROM public_grade_checks c "
+        f"WHERE {_REPLACED} AND LENGTH(c.result_json) > ? "  # nosec B608  # fixed condition
+        "AND (c.scanned_at > ? OR (c.scanned_at = ? AND c.id > ?)) ORDER BY c.scanned_at, c.id LIMIT ?",
+        (_REDUCE_ABOVE, after[0], after[0], after[1], _PRUNE_ROWS)).fetchall()
+    freed = changed = 0
+    for r in rows:
+        try:
+            result = json.loads(r["result_json"])
+        except (TypeError, ValueError):
+            result = {}
+        if not isinstance(result, dict) or result.get("detail") == "reduced":
+            continue
+        smaller = json.dumps(reduced(result), separators=(",", ":"), sort_keys=True)
+        if len(smaller) >= len(r["result_json"]):
+            continue
+        conn.execute("UPDATE public_grade_checks SET result_json = ? WHERE id = ?", (smaller, int(r["id"])))
+        freed += len(r["result_json"]) - len(smaller)
+        changed += 1
+    conn.commit()
+    return freed, changed, ((str(rows[-1]["scanned_at"]), int(rows[-1]["id"])) if len(rows) == _PRUNE_ROWS else None)
+
+
+def _remove_unlisted(conn: Any, listed: set, after: Tuple[str, str], want: int) -> Tuple[int, int, Optional[Tuple[str, str]]]:
+    rows = conn.execute(
+        "SELECT domain, MAX(scanned_at) AS last, COUNT(*) AS n, SUM(LENGTH(result_json)) AS b "
+        "FROM public_grade_checks GROUP BY domain "
+        "HAVING MAX(scanned_at) > ? OR (MAX(scanned_at) = ? AND domain > ?) ORDER BY last, domain LIMIT ?",
+        (after[0], after[0], after[1], _PRUNE_DOMAINS)).fetchall()
+    freed = removed = 0
+    names: List[str] = []
+    for r in rows:
+        if freed >= want:
+            break
+        if str(r["domain"]) in listed:
+            continue
+        names.append(str(r["domain"]))
+        freed += int(r["b"] or 0) + ROW_OVERHEAD_BYTES * int(r["n"] or 0)
+        removed += int(r["n"] or 0)
+    for start in range(0, len(names), _PRUNE_ROWS):
+        chunk = names[start:start + _PRUNE_ROWS]
+        marks = ",".join("?" for _ in chunk)
+        conn.execute(f"DELETE FROM public_grade_checks WHERE domain IN ({marks})", tuple(chunk))  # nosec B608  # placeholders only
+    conn.commit()
+    more = len(rows) == _PRUNE_DOMAINS and freed < want
+    return freed, removed, ((str(rows[-1]["last"]), str(rows[-1]["domain"])) if more else None)
+
+
+def _remove_replaced(conn: Any) -> Tuple[int, int]:
+    rows = conn.execute(
+        "SELECT c.id AS id, LENGTH(c.result_json) AS b FROM public_grade_checks c "
+        f"WHERE {_REPLACED} ORDER BY c.scanned_at, c.id LIMIT ?", (_PRUNE_ROWS,)).fetchall()  # nosec B608  # fixed condition
+    if rows:
+        marks = ",".join("?" for _ in rows)
+        conn.execute(f"DELETE FROM public_grade_checks WHERE id IN ({marks})", tuple(int(r["id"]) for r in rows))  # nosec B608  # placeholders only
+        conn.commit()
+    return sum(int(r["b"] or 0) + ROW_OVERHEAD_BYTES for r in rows), len(rows)
+
+
+def prune(budget_seconds: Optional[float] = None) -> Dict[str, Any]:
+    """Bring the stored checks back under MORROW_PUBLIC_GRADE_MAX_MB, in the order described above.
+
+    Called from the server's maintenance loop (app.py, with the security journal's retention). Works
+    inside a time budget and says so in ``backlog`` when it ran out; the loop then comes back sooner.
+    Stops a little under the ceiling so the next stored check does not start it again.
+    """
+    from db_feature_store import feature_conn
+
+    init_tables()
+    ceiling = max_stored_bytes()
+    started = time.monotonic()
+    budget = float(PRUNE_BUDGET_SECONDS if budget_seconds is None else budget_seconds)
+    out: Dict[str, Any] = {"ceiling_bytes": ceiling, "reduced": 0, "removed_unlisted": 0, "removed_replaced": 0,
+                           "backlog": False, "over": False}
+    with feature_conn() as conn:
+        size = out["bytes_before"] = stored_bytes(conn)
+        if not ceiling or size <= ceiling:
+            out["bytes"] = size
+            return out
+        target = ceiling - ceiling // 10
+
+        def spent() -> bool:
+            return time.monotonic() - started >= budget
+
+        mark: Optional[Tuple[str, int]] = ("", 0)
+        while size > target and mark is not None and not spent():
+            freed, changed, mark = _reduce_replaced(conn, mark)
+            size -= freed
+            out["reduced"] += changed
+        if size > target and mark is None and not spent():
+            listed = _listed_names()
+            last: Optional[Tuple[str, str]] = ("", "")
+            while size > target and last is not None and not spent():
+                freed, removed, last = _remove_unlisted(conn, listed, last, size - target)
+                size -= freed
+                out["removed_unlisted"] += removed
+            while size > target and last is None and not spent():
+                freed, removed = _remove_replaced(conn)
+                if not removed:
+                    break
+                size -= freed
+                out["removed_replaced"] += removed
+        size = out["bytes"] = stored_bytes(conn)
+    out["backlog"] = size > target and spent()
+    out["over"] = size > ceiling and not out["backlog"]
+    out["seconds"] = round(time.monotonic() - started, 3)
+    if out["removed_unlisted"] or out["removed_replaced"]:
+        note_change()
+    if out["over"]:
+        logger.warning("public grade checks: the newest check of every listed domain takes more than "
+                       "MORROW_PUBLIC_GRADE_MAX_MB (%d MB); raise it", max_stored_mb())
+    return out
+
+
 def _xml(text: Any) -> str:
     return (str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             .replace('"', "&quot;"))
@@ -1410,8 +1660,21 @@ def render_atom(domain: str, changes: List[Dict[str, Any]], self_url: str, page_
     return "\n".join(parts) + "\n"
 
 
+#: The counts are kept for this long at most; a stored grade rebuilds them sooner (built_cache).
+STATS_SECONDS = 60.0
+
+
 def stats() -> Dict[str, Any]:
-    """Aggregate counts only. Nothing here names a domain, a requester or an organisation."""
+    """Aggregate counts only. Nothing here names a domain, a requester or an organisation.
+
+    Every open front page asks for these every few seconds, so they are counted once and kept
+    (services/built_cache.py): one count at a time, and readers are answered from the last one
+    while the next is made."""
+    value = _stats_built.get()
+    return dict(value, grades_7d=dict(value["grades_7d"]))
+
+
+def _count_stats() -> Dict[str, Any]:
     from db_feature_store import feature_conn
 
     init_tables()
@@ -1445,6 +1708,11 @@ def stats() -> Dict[str, Any]:
         "rubric_version": RUBRIC_VERSION,
         "generated_at": iso(now_utc()),
     }
+
+
+from services import built_cache as _built_cache  # noqa: E402  (after the functions it is given)
+
+_stats_built = _built_cache.Built("public-grade-stats", _count_stats, ttl=STATS_SECONDS, version=store_version)
 
 
 # ── The guarded check, as the API runs it ────────────────────────────────────
@@ -1523,8 +1791,12 @@ def check(domain: Any, client_ip: str = "", fresh: bool = False, charge: bool = 
                    f"{host} has been re-checked too often this hour. The cached result is the same answer.")
         _limit("public_grade_domain", host, domain_per_hour(), 3600.0,
                f"{host} has been checked {domain_per_hour()} times this hour; try again later.")
-        _limit("public_grade_global", "all", global_per_hour(), 3600.0,
-               "The public grade is at its hourly limit for everyone. Try again shortly.")
+        if charge:
+            # New checks one address can start in an hour, well under the budget everyone shares. A caller
+            # that charged its own budgets (charge=False: the vendor check, the whole-domain check, the
+            # outside-services check) has its own hourly allowance per address instead.
+            _limit("public_grade_ip_hour", ip_hash, ip_per_hour(), 3600.0,
+                   f"More than {ip_per_hour()} new checks an hour from your address. Stored answers still open.")
         sem = _semaphore()
         if not sem.acquire(timeout=3.0):
             raise GradeError(429, "busy", "Too many checks are running right now. Try again in a moment.",
@@ -1536,6 +1808,10 @@ def check(domain: Any, client_ip: str = "", fresh: bool = False, charge: bool = 
             except GradeError as exc:
                 public_check.log_check(host, ip_hash, "grade_" + exc.error, exc.detail)
                 raise
+            # The budget everyone shares is spent last, by a check that is about to go out: after the
+            # name resolved to an address this service may contact, and after this address's own limits.
+            _limit("public_grade_global", "all", global_per_hour(), 3600.0,
+                   "The public grade is at its hourly limit for everyone. Try again shortly.")
             facts = probe(host, address)
         finally:
             sem.release()

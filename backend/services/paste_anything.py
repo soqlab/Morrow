@@ -95,19 +95,36 @@ def _mb(n: int) -> str:
 
 # ── Rate limits: the public grade's per-IP budget ────────────────────────────
 
+def ip_per_hour() -> int:
+    """Pastes one client address can send in an hour (``MORROW_PUBLIC_PASTE_IP_PER_HOUR``, 60): never
+    more than half of the hourly ceiling the whole service shares."""
+    import os
+
+    from services import public_grade
+
+    try:
+        configured = int(float(os.getenv("MORROW_PUBLIC_PASTE_IP_PER_HOUR", "") or 60))
+    except ValueError:
+        configured = 60
+    return public_grade.hourly_share(max(1, configured), public_grade.global_per_hour())
+
+
 def charge(client_ip: str, capture: bool = False) -> None:
-    """Spend the anonymous budget: the public grade's per-IP limit, a tighter one for captures, and
-    a global hourly ceiling. Raises PasteError(429)."""
+    """Spend the anonymous budget: the public grade's per-IP limit, an hourly one per address, a
+    tighter one for captures, and last the hourly ceiling the whole service shares, which a client
+    over any of its own limits never touches. Raises PasteError(429)."""
     from services import org_rate_limits, public_check, public_grade
 
     ip_hash = public_check.hash_ip(client_ip)
     checks = [("paste_ip", ip_hash, public_grade.ip_per_minute(), 60.0,
                f"More than {public_grade.ip_per_minute()} pastes a minute from your address. Wait a moment."),
-              ("paste_global", "all", public_grade.global_per_hour(), 3600.0,
-               "This server has read as many pastes as it will this hour. Try again later.")]
+              ("paste_ip_hour", ip_hash, ip_per_hour(), 3600.0,
+               f"More than {ip_per_hour()} pastes an hour from your address. Try again later.")]
     if capture:
         checks.append(("paste_capture_ip", ip_hash, public_grade.fresh_per_minute(), 60.0,
                        f"More than {public_grade.fresh_per_minute()} captures a minute from your address. Wait a moment."))
+    checks.append(("paste_global", "all", public_grade.global_per_hour(), 3600.0,
+                   "This server has read as many pastes as it will this hour. Try again later."))
     for kind, key, limit, window, detail in checks:
         hit = org_rate_limits.hit(kind, key, limit, window)
         if not hit.get("allowed"):

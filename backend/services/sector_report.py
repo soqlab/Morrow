@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import csv
 import io
-import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -48,9 +47,6 @@ NOT_MEASURED = (
     "The lists are hand-made from public sources and are not a random sample of the sector.",
 )
 
-_cache: Dict[str, Any] = {}
-
-
 class ReportError(Exception):
     def __init__(self, status_code: int, detail: str):
         super().__init__(detail)
@@ -58,14 +54,8 @@ class ReportError(Exception):
         self.detail = detail
 
 
-def _identity() -> str:
-    import os
-
-    return f"{os.getenv('MORROW_FEATURE_STORE_BACKEND', '')}|{os.getenv('MORROW_SCANNER_DB', '')}|{os.getenv('DATABASE_URL', '')[:12]}"
-
-
 def clear_cache() -> None:
-    _cache.clear()
+    _reports_built.clear()
 
 
 def _week_start(iso_text: str) -> str:
@@ -142,11 +132,11 @@ def _build() -> Dict[str, Any]:
 
     spec = league.load_spec()
     classifier = league.Classifier(spec)
+    # The opt-outs are read once: a name is covered when it or a parent of it is in the set.
     optouts = league._optout_entries()
-    from services import public_check
-
     every = league.league_list(spec)
-    kept = [d for d in every if not league._covered(d, optouts) and not public_check.opted_out(d)]
+    kept = [d for d in every if not league._covered(d, optouts)]
+    kept_set = set(kept)
     rows = league._grade_rows(kept)
     misses = league._latest_misses(kept)
     measured = not_ready.methodology(None)["measured"]
@@ -154,7 +144,7 @@ def _build() -> Dict[str, Any]:
     for s in spec["sectors"]:
         sid = s["id"]
         mine = [d for d in kept if classifier.classify(d) == sid]
-        left_out = sum(1 for d in every if classifier.classify(d) == sid and d not in set(kept))
+        left_out = sum(1 for d in every if d not in kept_set and classifier.classify(d) == sid)
         sector_rows = {d: rows.get(d) or [] for d in mine}
         latest = {d: hs[-1] for d, hs in sector_rows.items() if hs}
         counts = {g: 0 for g in GRADES}
@@ -197,12 +187,14 @@ def _build() -> Dict[str, Any]:
 
 
 def _built() -> Dict[str, Any]:
-    key = _identity()
-    hit = _cache.get(key)
-    if not hit or time.monotonic() - hit[0] > CACHE_SECONDS:
-        hit = (time.monotonic(), _build())
-        _cache[key] = hit
-    return hit[1]
+    """Every sector's report, built by one thread at a time and kept for CACHE_SECONDS; readers get
+    the copy in hand while the next one is made (services/built_cache.py)."""
+    return _reports_built.get()
+
+
+from services import built_cache as _built_cache  # noqa: E402  (after the function it is given)
+
+_reports_built = _built_cache.Built("sector-reports", _build, ttl=CACHE_SECONDS)
 
 
 def report(sector: str) -> Dict[str, Any]:

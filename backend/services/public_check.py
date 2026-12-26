@@ -555,6 +555,45 @@ def _optout_set() -> set:
     return out
 
 
+_optout_cache: Dict[str, Any] = {}
+
+
+def optout_entries(max_age: float = 0.0) -> frozenset:
+    """The opted-out names, for code that serves a stored list rather than starting a check.
+
+    The stored opt-outs are read again when the last read is older than ``max_age`` seconds, and at
+    once after an opt-out is added or removed in this process; the configured list is read on every
+    call. A check is never decided from this copy: :func:`opted_out` reads storage every time.
+    If storage cannot be read, the names read last time still apply.
+    """
+    env = str(os.getenv("MORROW_PUBLIC_CHECK_OPTOUT_DOMAINS", "") or "")
+    identity = _db_identity()
+    hit = _optout_cache.get("hit")
+    now = time.monotonic()
+    if hit is None or hit["identity"] != identity or now - hit["at"] >= max_age:
+        stored = hit["stored"] if hit is not None and hit["identity"] == identity else frozenset()
+        try:
+            init_tables()
+            with feature_conn() as conn:
+                stored = frozenset(str(row["domain"] or "").strip().lower()
+                                   for row in conn.execute("SELECT domain FROM public_check_optouts").fetchall()) - {""}
+        except Exception:
+            logger.warning("public check: could not read the opt-out table; keeping the names read last time")
+        if hit is None or hit["identity"] != identity or hit["stored"] != stored:
+            hit = {"identity": identity, "stored": stored, "env": None, "all": frozenset()}
+        hit["at"] = now
+        _optout_cache["hit"] = hit
+    if hit["env"] != env:
+        configured = {item.strip().lower().rstrip(".") for item in re.split(r"[,;\s]+", env)} - {""}
+        hit["env"], hit["all"] = env, frozenset(hit["stored"] | configured)
+    return hit["all"]
+
+
+def forget_optouts() -> None:
+    """The next optout_entries() reads storage, whatever its max_age."""
+    _optout_cache.clear()
+
+
 def opted_out(domain: str) -> str:
     """The opt-out entry that covers this domain (itself or any parent), or ""."""
     host = str(domain or "").strip().lower().rstrip(".")
@@ -582,6 +621,7 @@ def add_optout(domain: str, reason: str = "", created_by: str = "") -> Dict[str,
         )
         conn.execute("DELETE FROM public_check_results WHERE domain = ? OR domain LIKE ?", (host, "%." + host))
         conn.commit()
+    forget_optouts()
     # The cached result is deleted; the permanent record is hidden rather than deleted. What we
     # observed is the evidence that makes an abuse complaint answerable, and it becomes
     # unreachable through every public route the moment this runs.
@@ -595,6 +635,7 @@ def remove_optout(domain: str) -> Dict[str, Any]:
     with feature_conn() as conn:
         conn.execute("DELETE FROM public_check_optouts WHERE domain = ?", (host,))
         conn.commit()
+    forget_optouts()
     # Hiding is instant and automatic; restoring is an operator action, which is the right way
     # round for a promise made to someone who asked to be left alone.
     restored = set_registry_hidden(host, False)

@@ -273,9 +273,10 @@ def create_public_grade_router(deps: Any) -> APIRouter:
         if q or order or limit or _truthy(hide_infra):
             body = await run_in_threadpool(not_ready.page, sector[:40], q[:80], order[:20], limit, "not_ready", 0,
                                            _truthy(hide_infra))
-        else:
-            body = await run_in_threadpool(not_ready.entries, sector[:40])
-        return JSONResponse(body, headers={"Cache-Control": "public, max-age=300"})
+            return JSONResponse(body, headers={"Cache-Control": "public, max-age=300"})
+        # The whole list: encoded once and kept (services/not_ready.entries_json), not once per request.
+        encoded = await run_in_threadpool(not_ready.entries_json, sector[:40])
+        return Response(encoded, media_type="application/json", headers={"Cache-Control": "public, max-age=300"})
 
     # The front page's other column: well-known (Tranco) sites whose newest check is A or B, from the
     # same pass and the same rules (opt-outs never shown; by name, newest check or best-known first).
