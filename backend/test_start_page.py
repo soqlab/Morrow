@@ -1,10 +1,11 @@
 """/start: a second proposed front page, between the front page and /simple (static/start.*).
 
 The first screen is /simple's question and answer (the same elements, driven by simple.js); under it
-one board names well-known sites that are ready and not yet, from the two public lists the front page
-reads. It names companies, so it keeps those lists' rules: best-known first and never ranked by
-grade, each name dated and one click from its record, opted-out domains never shown, and no name at
-all unless the API gave it. No network.
+well-known sites are woven into one fabric, a filled stitch for each that is ready and an outlined one
+for each that is not yet, from the two public lists the front page reads. It names companies, so it
+keeps those lists' rules: best-known first and never ranked by grade, each name dated and one click
+from its record, opted-out domains never shown, and no name at all unless the API gave it. The rows
+drift and nothing else keeps moving: no invented activity, no polling, one request a list. No network.
 """
 
 import os
@@ -24,8 +25,8 @@ from services import public_check as _check
 from services import public_grade as _grade
 
 STATIC = pathlib.Path(__file__).parent / "static"
-READY_URL = "/api/public/checked-safe?order=popular&hide_infra=1&limit=8"
-NOT_YET_URL = "/api/public/not-ready?order=popular&hide_infra=1&limit=8"
+READY_URL = "/api/public/checked-safe?order=popular&hide_infra=1&limit=300"
+NOT_YET_URL = "/api/public/not-ready?order=popular&hide_infra=1&limit=300"
 
 
 def _read(name: str) -> str:
@@ -135,8 +136,9 @@ def test_one_box_one_button_and_the_question_is_the_one_on_simple():
 
 def test_no_name_is_written_into_the_page_and_no_answer_is_read_as_markup():
     html, js = _read("start.html"), _read("start.js")
-    # Both lists are empty in the file; the script fills them from the API, or says there is nothing.
-    assert '<ol class="st-list" id="st-ready"></ol>' in html and '<ol class="st-list" id="st-not"></ol>' in html
+    # The fabric is empty in the file; the script fills it from the API, or says there is nothing.
+    assert '<div class="st-cloth" id="st-cloth" role="list" aria-label="Well-known sites, best-known first"></div>' in html
+    assert html.count("<option") == 1 and '<option value="">All sectors</option>' in html
     assert not re.search(r"\b[a-z0-9-]+\.(com|org|net|gov|io)\b", re.sub(r"<head>.*?</head>", "", html, flags=re.S))
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js and "document.write" not in js
     assert READY_URL.split("?")[0] in js and NOT_YET_URL.split("?")[0] in js
@@ -153,12 +155,71 @@ def test_no_name_is_written_into_the_page_and_no_answer_is_read_as_markup():
         assert not re.search(r"https?://|//[a-z]", re.sub(r"/\*.*?\*/", "", _read(name), flags=re.S)), name
 
 
-def test_nothing_loops_and_reduced_motion_shows_everything_at_once():
+def test_each_list_is_asked_for_once_and_kept_for_the_tab():
+    js = re.sub(r"/\*.*?\*/", "", _read("start.js"), flags=re.S)
+    # One request a list when the page loads, at a size the API serves from its one cached pass.
+    limit = int(re.search(r"\bLIMIT = (\d+)", js).group(1))
+    assert f"limit={limit}" in READY_URL and 100 <= limit <= not_ready.PAGE_MAX
+    assert js.count("fetch(") == 1 and js.count('read("/api/public/') == 2 and js.count('&limit=" + LIMIT') == 2
+    assert "sessionStorage.setItem(STORE" in js and "sessionStorage.getItem(STORE" in js
+    # A filter or a sector is answered from what is already here: the sector is never sent to the server.
+    assert "sector=" not in js and "&q=" not in js
+    # Nothing asks again on a timer, and nothing listens for the server.
+    for word in ("setInterval", "EventSource", "WebSocket", "XMLHttpRequest", "sendBeacon"):
+        assert word not in js, word
+
+
+def test_the_only_thing_that_keeps_moving_is_the_drift_and_it_can_be_stopped():
     css, js = _read("start.css"), _read("start.js")
-    rules = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    assert not re.search(r"\binfinite\b", rules) and "setInterval" not in js
+    rules, code = re.sub(r"/\*.*?\*/", "", css, flags=re.S), re.sub(r"/\*.*?\*/", "", js, flags=re.S)
+    # One endless animation, a row's drift, made by the script; the stylesheet loops nothing.
+    assert not re.search(r"\binfinite\b", rules) and code.count("iterations: Infinity") == 1
+    # Nothing is invented: no random flicker, and the only dates are the ones the lists carry.
+    assert "Math.random" not in code and "checked_at" in code
+    # It stops off the screen, in a hidden tab, under the pointer, a finger or the keyboard, and on request.
+    for part in ("IntersectionObserver", "visibilitychange", "document.hidden", "pointerenter", "focusin", "holds.touch", "holds.user"):
+        assert part in code, part
+    assert 'id="st-hold"' in _read("start.html")
+    # Reduced motion: no drift is started at all, and the stylesheet stills the rest.
+    assert "prefers-reduced-motion: reduce" in js and "drift = moves() &&" in code
     reduced = css[css.index("@media (prefers-reduced-motion: reduce)"):]
     for part in ("animation: none", "transition: none", "transform: none"):
         assert part in reduced, part
-    assert "prefers-reduced-motion: reduce" in js
+    # Motion is transform and opacity: no animated layout property.
+    for block in re.findall(r"@keyframes[^{]+\{((?:[^{}]*\{[^{}]*\})+)", rules):
+        assert set(re.findall(r"([a-z-]+)\s*:", block)) <= {"transform", "opacity"}, block
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", rules), "start.css has a fixed colour: it must read the tokens"
+
+
+def test_the_state_of_a_name_is_never_colour_alone():
+    html, css, js = _read("start.html"), _read("start.css"), _read("start.js")
+    # In shape (filled or outlined), named by the two parts of the hem, and in the words of every name's label.
+    assert '.fb-st[data-tone="ready"] { background: var(--safe); color: var(--safe-ink); }' in css
+    assert "box-shadow: inset 0 0 0 1.5px var(--warn)" in css
+    assert 'data-tone="ready" data-show="ready" aria-pressed="false"' in html and "<b>Ready</b>" in html
+    assert 'data-tone="not" data-show="not" aria-pressed="false"' in html and "<b>Not yet</b>" in html
+    assert 'tone === "ready" ? "Ready" : "Not yet"' in js and 'el("span", "sr-only", ". " + label' in js
+    assert "Checked in the last 24 hours" in html
+    # The second copy of a row is hidden from assistive technology and out of the tab order.
+    assert 'twin.setAttribute("aria-hidden", "true")' in js and 'setAttribute("tabindex", "-1")' in js
+    # Your own stitch comes from the answer on the page, and "can't tell" adds none.
+    assert '(a === "yes" || a === "no") && d ?' in js
+
+
+def test_the_page_is_the_question_and_the_fabric_and_little_else():
+    html = _read("start.html")
+    body = re.sub(r"<noscript>.*?</noscript>", "", html[html.index("<body"):], flags=re.S)
+    # No stacked sections, lists, tables or headings of its own: one hidden heading names the fabric.
+    for tag in ("<table", "<ul", "<ol", "<dl", "<h3", "<h4", "<aside", "<details", "<img", "<svg"):
+        assert tag not in body, tag
+    assert body.count("<section") == 2 and body.count("<h1") == 1 and body.count("<h2") == 2
+    assert '<h2 class="sr-only" id="st-h">' in body
+    # What is printed, apart from names and numbers the lists supply, fits in a few lines.
+    board = body[body.index('<section class="st-board"'):body.index("<footer")]
+    board = re.sub(r'<(\w+) class="sr-only".*?</\1>', " ", board, flags=re.S)
+    words = re.sub(r"<[^>]+>", " ", board).split()
+    assert len(words) <= 70, len(words)
+    assert board.count("<p") == 5 and board.count("<button") == 3 and board.count("<select") == 1
+    # A name carries its name; grade, sector and date are in its label, shown when it is asked for.
+    js = _read("start.js")
+    assert 'a.setAttribute("data-tip", label)' in js and 'a.appendChild(el("span", "fb-n", e.domain))' in js

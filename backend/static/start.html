@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Is your website safe from quantum computers? | Morrow</title>
-<meta name="description" content="Type a website. Morrow checks it live and answers: yes, or not yet. Below it, the well-known sites that are ready and the ones that are not yet.">
+<meta name="description" content="Type a website. Morrow checks it live and answers: yes, or not yet. Below it, the well-known sites that are ready and the ones that are not yet, woven into one fabric.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/ui/instrument.css?v=20261119">
 <link rel="stylesheet" href="/ui/feel.css?v=20261119-one">
 <link rel="stylesheet" href="/ui/simple.css?v=20261219">
-<link rel="stylesheet" href="/ui/start.css?v=20261226">
+<link rel="stylesheet" href="/ui/start.css?v=20261226-fabric2">
 <script src="/ui/feel.js?v=20261119-one"></script>
 <script src="/ui/simple.js?v=20261226" defer></script>
-<script src="/ui/start.js?v=20261226" defer></script>
+<script src="/ui/start.js?v=20261226-fabric" defer></script>
 </head>
 <body class="ins sp st">
 <a class="skip" href="#main">Skip to the content</a>
@@ -39,25 +39,29 @@
         <button type="button" class="sp-again" id="sp-again">Check another site</button>
       </section>
     </div>
-    <p class="st-peek"><a href="#board" id="st-down" hidden>Who is ready, and who is not yet <span class="st-arrow" aria-hidden="true">&darr;</span></a></p>
+    <p class="st-you" id="st-you" hidden><button type="button" class="st-find" id="st-find"><i class="st-find-mark" aria-hidden="true"></i><span id="st-find-t"></span><span class="st-arrow" aria-hidden="true">&darr;</span></button></p>
   </div>
   <section class="st-board" id="board" aria-labelledby="st-h" data-state="wait">
-    <h2 class="st-h" id="st-h" tabindex="-1">Well-known sites Morrow has checked</h2>
-    <p class="st-share" id="st-share" hidden><span id="st-num" aria-hidden="true"></span><span class="sr-only" id="st-num-sr"></span></p>
+    <h2 class="sr-only" id="st-h">Well-known sites Morrow has checked</h2>
     <p class="st-say" id="st-say" role="status"></p>
-    <noscript><p class="st-say">The board needs JavaScript.</p></noscript>
-    <div class="st-bar" id="st-bar" role="img" hidden><i class="st-bar-yes" id="st-bar-yes"></i><i class="st-bar-no"></i></div>
-    <div class="st-cols" id="st-cols" hidden>
-      <section class="st-col" data-tone="ready" aria-labelledby="st-ready-h">
-        <h3 class="st-col-h" id="st-ready-h">Ready <span class="st-col-n" id="st-ready-n"></span></h3>
-        <ol class="st-list" id="st-ready"></ol>
-      </section>
-      <section class="st-col" data-tone="not" aria-labelledby="st-not-h">
-        <h3 class="st-col-h" id="st-not-h">Not yet <span class="st-col-n" id="st-not-n"></span></h3>
-        <ol class="st-list" id="st-not"></ol>
-      </section>
+    <noscript><p class="st-say">The fabric needs JavaScript.</p></noscript>
+    <div class="st-hem" id="st-hem" role="group" aria-label="Show only" data-show="all" hidden>
+      <button type="button" class="st-part" id="st-part-ready" data-tone="ready" data-show="ready" aria-pressed="false"><span class="st-part-n" id="st-num" aria-hidden="true"></span><span class="st-part-t" aria-hidden="true"><b>Ready</b><span id="st-ready-n"></span></span><span class="sr-only" id="st-num-sr"></span></button>
+      <button type="button" class="st-part" id="st-part-not" data-tone="not" data-show="not" aria-pressed="false"><span class="st-part-t" aria-hidden="true"><b>Not yet</b><span id="st-not-n"></span></span><span class="sr-only" id="st-num-not-sr"></span></button>
     </div>
-    <p class="st-method" id="st-method" hidden>Best-known first, never ranked by grade. Ready means Morrow's newest check graded the site A or B, which takes post-quantum encryption; not yet means it graded lower. Each name opens its dated record. Owners can <a href="/league#nr-correct">reply or ask for a correction</a>. <a href="/league">See all</a></p>
+    <div class="st-weave" id="st-weave" hidden>
+      <div class="st-cloth" id="st-cloth" role="list" aria-label="Well-known sites, best-known first"></div>
+      <p class="st-tip" id="st-tip" aria-hidden="true" hidden></p>
+    </div>
+    <div class="st-in">
+      <div class="st-foot" id="st-foot" hidden>
+        <label class="st-pick" id="st-pick" hidden><span class="sr-only">Sector</span><select id="st-sector"><option value="">All sectors</option></select></label>
+        <button type="button" class="st-hold" id="st-hold" aria-pressed="false" hidden><i class="st-hold-ic" aria-hidden="true"></i>Hold still</button>
+        <p class="st-new"><i class="st-dot" aria-hidden="true"></i>Checked in the last 24 hours<span id="st-new"></span></p>
+      </div>
+      <p class="sr-only" id="st-now" role="status"></p>
+      <p class="st-method" id="st-method" hidden>Well-known sites, best-known first, never ranked by grade. Ready means Morrow's newest check graded the site A or B, which takes post-quantum encryption; each name opens its dated record. Owners can <a href="/league#nr-correct">reply or ask for a correction</a>. <a href="/league">See all</a></p>
+    </div>
   </section>
   <p class="st-close"><a href="#main" id="st-up">Check your own site <span class="st-arrow" aria-hidden="true">&uarr;</span></a></p>
 </main>

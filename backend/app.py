@@ -12833,7 +12833,9 @@ def _normalize_synthetic_scan_results(results: List[Dict[str, Any]]) -> List[Dic
         if not isinstance(findings, list):
             raise HTTPException(status_code=400, detail=f"results[{idx}] findings must be a list")
 
-        row = dict(item)
+        # Only plain result fields are stored. A key that starts with an underscore is not a result
+        # field (the console and reports keep such names for their own use), so it is dropped.
+        row = {k: v for k, v in item.items() if isinstance(k, str) and not k.startswith("_")}
         row["host"] = host
         row["port"] = port
         row["findings"] = findings
