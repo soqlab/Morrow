@@ -756,3 +756,67 @@ def test_ordinary_tokens_still_verify_short_or_long(jwt_app):
     with TestClient(jwt_app.app, raise_server_exceptions=False) as client:
         res = client.get("/auth/context", headers={"Authorization": f"Bearer {long}"})
         assert res.status_code == 200 and res.json()["organization_id"] == org
+
+
+# ── 16. An unexpected failure in the Done flow says nothing about the request ─────────────────
+
+@pytest.mark.parametrize("action, service_call", [("preview", "preview"), ("apply", "apply"), ("undo", "undo")])
+def test_an_unexpected_done_failure_is_a_plain_500_and_is_not_reported_with_its_request(headers_app, monkeypatch,
+                                                                                         action, service_call):
+    from services import make_safe_done, org_rate_limits
+
+    application, client = headers_app
+    secret = "cf-token-" + uuid.uuid4().hex
+    marker = "marker-" + uuid.uuid4().hex
+    domain = f"{_uid('done')}.example"
+    reported = []
+
+    def boom(*args, **kwargs):
+        raise RuntimeError(f"unexpected failure holding {secret}")
+
+    monkeypatch.setenv("MORROW_MAKE_SAFE_DONE_ENABLED", "1")
+    monkeypatch.setattr(make_safe_done, service_call, boom)
+    monkeypatch.setattr(org_rate_limits, "hit", lambda *a, **k: {"allowed": True})
+    monkeypatch.setattr(application, "capture_exception", lambda exc, context=None: reported.append(exc))
+    res = client.post(f"/api/public/make-safe/{domain}/done/{action}",
+                      json={"token": secret, "preview_id": marker, "change_id": marker, "provider": "cloudflare"})
+    assert res.status_code == 500, res.text
+    body = res.json()
+    assert body.get("error") == "internal_error"
+    for piece in (secret, marker, domain, "RuntimeError", "unexpected failure"):
+        assert piece not in res.text, piece
+    assert res.headers.get("cache-control") == "no-store"
+    assert reported == []
+
+
+def test_done_refusals_keep_their_own_answers(headers_app, monkeypatch):
+    from services import make_safe_done, org_rate_limits
+
+    application, client = headers_app
+    monkeypatch.setenv("MORROW_MAKE_SAFE_DONE_ENABLED", "1")
+    monkeypatch.setattr(org_rate_limits, "hit", lambda *a, **k: {"allowed": True})
+
+    def refuse(*args, **kwargs):
+        raise make_safe_done.DoneError(403, "token_refused", "Cloudflare did not accept that token.", "Create a new one.")
+
+    monkeypatch.setattr(make_safe_done, "preview", refuse)
+    res = client.post(f"/api/public/make-safe/{_uid('done')}.example/done/preview", json={"token": "x" * 40})
+    assert res.status_code == 403 and res.json()["error"] == "token_refused"
+
+
+def test_error_reports_carry_no_local_variables_and_no_request_body(monkeypatch):
+    import sys
+    import types
+
+    import observability
+
+    seen = {}
+    fake = types.ModuleType("sentry_sdk")
+    fake.init = lambda **kwargs: seen.update(kwargs)
+    monkeypatch.setitem(sys.modules, "sentry_sdk", fake)
+    monkeypatch.setenv("SENTRY_DSN", "https://key@reports.invalid/1")
+    monkeypatch.setattr(observability, "_SENTRY_READY", False)
+    assert observability._ensure_sentry() is True
+    assert seen.get("include_local_variables") is False
+    assert seen.get("max_request_body_size") == "never"
+    assert seen.get("send_default_pii") is False

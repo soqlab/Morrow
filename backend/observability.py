@@ -23,6 +23,12 @@ def _ensure_sentry() -> bool:
             dsn=dsn,
             environment=str(os.getenv("MORROW_ENVIRONMENT") or os.getenv("ENVIRONMENT") or "").strip() or None,
             traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0") or 0),
+            # A report is the exception and its stack, never the data that was in flight: no values of
+            # local variables (a handler's locals can hold a customer's token), no request bodies, and
+            # no cookies, headers or addresses of the person who made the request.
+            include_local_variables=False,
+            max_request_body_size="never",
+            send_default_pii=False,
         )
         _SENTRY_READY = True
         return True
