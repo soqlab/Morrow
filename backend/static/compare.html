@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free post-quantum checkers compared | Morrow</title>
+<meta name="description" content="What each free post-quantum TLS checker does, where another tool is the better choice, and what Morrow adds. Facts read from each tool's own pages, with sources and dates.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/instrument.css?v=20261119-one">
+<link rel="stylesheet" href="/ui/feel.css?v=20261119-one">
+<script src="/ui/feel.js?v=20261119-one"></script>
+<link rel="stylesheet" href="/ui/march-2027.css?v=20261226">
+<link rel="stylesheet" href="/ui/compare.css?v=20261226">
+</head>
+<body class="ins mr cp" data-ch="grade">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="i-top">
+  <div class="i-top-in">
+    <a class="i-mark" href="/">MORROW</a>
+    <div class="i-top-right">
+      <a class="i-cmd-btn i-cmd-link" href="/"><span aria-hidden="true">&rsaquo;</span><span class="t">Check a domain</span></a>
+      <button type="button" class="i-theme" data-theme-toggle hidden><span class="i-theme-ic" aria-hidden="true"></span><span class="i-theme-t">Theme</span></button>
+    </div>
+  </div>
+</header>
+<main class="mr-main" id="main">
+  <section class="cp-hero">
+    <h1>Free post-quantum checkers compared</h1>
+    <p>Several good free tools can tell you whether a website uses post-quantum key exchange. This page says what each one does, where another tool is the better choice, and what Morrow adds.</p>
+    <p class="cp-fine">Facts about other tools were read from their own sites, documentation and repositories between <time datetime="2026-12-22">22</time> and <time datetime="2026-12-26">26 December 2026</time>. &ldquo;Not stated&rdquo; and &ldquo;not verified&rdquo; mean what they say: we could not confirm it from the tool's own pages. Tools change; if a line is wrong or out of date, write to <a href="mailto:contact@soqlab.com">contact@soqlab.com</a> and we will correct it.</p>
+  </section>
+  <section class="mr-sec" aria-labelledby="cp-h0">
+    <h2 id="cp-h0">Short version</h2>
+    <div>
+      <ul>
+      <li><strong>You only want to know if a site negotiates post-quantum key exchange:</strong> any tool in the first table answers that.</li>
+      <li><strong>You want the deepest look at classical TLS problems:</strong> use Qualys SSL Labs or testssl.sh. Morrow does not try to match them.</li>
+      <li><strong>You want web, mail and DNS in one report:</strong> Hardenize and Internet.nl both do this, and both measure mail servers directly. Morrow's hosted service reads mail and DNS records but cannot yet measure mail-server encryption, because its host blocks the mail port.</li>
+      <li><strong>You want the fix for your own platform, a check that the change is safe to switch on, and proof afterwards:</strong> this is what Morrow is built for.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="cp-h1">
+    <h2 id="cp-h1">Hosted checkers</h2>
+    <div>
+      <div class="cp-scroll" tabindex="0" role="region" aria-label="Comparison table"><table class="cp-t"><thead><tr><th scope="col">Tool</th><th scope="col">Account needed</th><th scope="col">Names the key exchange</th><th scope="col">Verdict</th><th scope="col">Flags the March 2027 P-256 CA deadline</th><th scope="col">Mail and DNS</th><th scope="col">Fix instructions</th></tr></thead><tbody>
+      <tr><th scope="row"><strong>Morrow</strong></th><td>No</td><td>Yes</td><td>Grade A to F</td><td>Yes</td><td>Records read; mail encryption not measured on the hosted service</td><td>Per platform</td></tr>
+      <tr><th scope="row">Cloudflare Radar</th><td>Not stated: Cloudflare describes the web tool as checking "any publicly accessible website" and names no account; the API needs a token or an API key</td><td>Yes</td><td>Post-quantum or not (green or red tag)</td><td>Not documented</td><td>No</td><td>None documented for the tool; Cloudflare's blog gives tips for sites behind Cloudflare</td></tr>
+      <tr><th scope="row">Corgea Quantum Check</th><td>No</td><td>Yes, five groups</td><td>Post-quantum, not, or inconclusive</td><td>Yes</td><td>No</td><td>No</td></tr>
+      <tr><th scope="row">GetPageSpeed SSL Test</th><td>No</td><td>Yes</td><td>Letter grade plus a "Future-Proof Score"</td><td>Partial: lists "Chrome's P-256 CA distrust" as a certificate check; the page gives no date</td><td>No</td><td>NGINX only</td></tr>
+      <tr><th scope="row">Hardenize</th><td>No, for a public report</td><td>Yes</td><td>Pass, warning or fail per section; no overall grade in the report read</td><td>None found: absent from the two reports read and from Hardenize's own pages</td><td>Yes: DNSSEC, CAA, mail TLS, DANE, MTA-STS</td><td>General: a short recommendation with some findings</td></tr>
+      <tr><th scope="row">Internet.nl</th><td>No</td><td>Yes, three hybrid groups, for web and mail servers (added 1 December 2026; does not affect the score yet)</td><td>Score</td><td>No check for it found in its public source code (commit 98a3fb7, 16 December 2026)</td><td>Yes: DNSSEC, DANE, mail</td><td>General</td></tr>
+      <tr><th scope="row">ImmuniWeb</th><td>No, for 10 tests a month (20 with a free account)</td><td>Partly: the report says whether "hybrid ML-KEM key exchange groups" are supported; the individual groups are behind a details link we did not open</td><td>Grade A+ to F; the published scoring table has no post-quantum item</td><td>Not present in the one report read, nor on its tool or scoring pages</td><td>Mail servers</td><td>None in the summary of the report read</td></tr>
+      <tr><th scope="row">Qualys SSL Labs</th><td>No</td><td>Yes: the report has "PQC Key Exchange" and "Supported PQC Groups" lines and states whether the server supports post-quantum key exchange; this does not change the grade guide (version 2009r, 16 May 2025)</td><td>Grade A+ to F for classical TLS</td><td>Not present in the one report read</td><td>No</td><td>General</td></tr>
+      </tbody></table></div>
+      <p>DigiCert, Encryption Consulting, UpGuard, Wiz and Axiad also offer simple checkers. We could verify less about them, so they are not in the table. What their own pages say: Encryption Consulting's is free, gives an overall pass or fail, names the key exchange and shows an NGINX example. Axiad's is free with no sign-up. UpGuard's needs no login, gives "post-quantum ready", "not ready" or "unable to scan", and emails a remediation guide. Wiz's page describes the test (post-quantum key exchange such as X25519MLKEM768) and offers it with no sign-in step shown; what the result looks like is not verified. DigiCert links a "PQC Readiness Checker" from its Quantum Central page; the checker page refuses automated reading and DigiCert's other pages do not describe it, so we state nothing about it.</p>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="cp-h2">
+    <h2 id="cp-h2">Tools you run yourself</h2>
+    <div>
+      <div class="cp-scroll" tabindex="0" role="region" aria-label="Comparison table"><table class="cp-t"><thead><tr><th scope="col">Tool</th><th scope="col">Licence</th><th scope="col">Post-quantum support</th><th scope="col">Best for</th></tr></thead><tbody>
+      <tr><th scope="row">testssl.sh</th><td>GPL-2.0</td><td>From version 3.2, lists the key-exchange groups a server offers and checks for six ML-KEM-based groups</td><td>Deep vulnerability and cipher analysis with no third party involved</td></tr>
+      <tr><th scope="row">SSLyze</th><td>AGPL-3.0</td><td>From version 7.0.0, tests hybrid groups such as X25519MLKEM768</td><td>Scripting and CI; many protocols besides HTTPS</td></tr>
+      <tr><th scope="row">sslscan</th><td>GPL-3.0</td><td>Recognises ML-KEM groups</td><td>A quick command-line scan</td></tr>
+      <tr><th scope="row">pqcscan</th><td>BSD-2-Clause</td><td>Queries TLS and SSH servers for post-quantum support</td><td>SSH as well as TLS</td></tr>
+      <tr><th scope="row">Morrow</th><td>AGPL-3.0</td><td>The same check as the hosted service</td><td>Running the whole service inside your own network</td></tr>
+      </tbody></table></div>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="cp-h3">
+    <h2 id="cp-h3">What Morrow adds</h2>
+    <div>
+      <p>We found these in no other free tool we checked. That is not proof that none exists; tell us if we missed one.</p>
+      <ol>
+      <li><strong>The fix for your platform.</strong> Morrow works out where the site runs (for example Cloudflare, Vercel, Netlify, Fly.io, Render, AWS or your own server) and gives the change for that platform, with the vendor's own documentation as the source. The other tools gave general advice or NGINX settings only.</li>
+      <li><strong>A pre-flight test before you switch.</strong> A post-quantum handshake is larger and arrives in two parts, which some firewalls and load balancers mishandle. Morrow sends a classical and a post-quantum handshake side by side and tells you whether the path copes. Cloudflare Radar reports related handshake bugs; it is the closest equivalent.</li>
+      <li><strong>Signed proof.</strong> After a fix, Morrow re-checks from outside and issues a proof signed with both a classical and a post-quantum signature, which anyone can verify without trusting Morrow's website. We found no other tool with signed or verifiable results.</li>
+      <li><strong>A permanent record and a live badge.</strong> Each checked domain has a public record with its history, and an owner can show a badge that reflects the current check.</li>
+      <li><strong>How long your data must stay private.</strong> Morrow ties the result to the kind of data you handle, using the open Shelf-Life catalogue, so the risk is stated as a deadline.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="cp-h4">
+    <h2 id="cp-h4">Where Morrow is weaker</h2>
+    <div>
+      <ul>
+      <li><strong>Classical TLS depth.</strong> SSL Labs and testssl.sh check far more about ciphers, protocol flaws and client compatibility.</li>
+      <li><strong>Mail.</strong> The hosted service does not measure mail-server encryption yet. Hardenize and Internet.nl do.</li>
+      <li><strong>Track record.</strong> SSL Labs has been the reference grade for over a decade, and Internet.nl is backed by the Dutch government and internet community. Morrow is new and run by a small company.</li>
+      <li><strong>No independent security test yet.</strong> One is planned.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="cp-h5">
+    <h2 id="cp-h5">Sources</h2>
+    <div>
+      <ul>
+      <li>Cloudflare Radar: <a href="https://developers.cloudflare.com/api/radar/post-quantum/tls/methods/support/" rel="noopener">developers.cloudflare.com/api/radar/post-quantum/tls/methods/support</a> (re-read 2026-12-24), <a href="https://blog.cloudflare.com/radar-origin-pq-key-transparency-aspa/" rel="noopener">blog.cloudflare.com/radar-origin-pq-key-transparency-aspa</a> and <a href="https://developers.cloudflare.com/changelog/post/2026-02-27-radar-pq-key-transparency/" rel="noopener">developers.cloudflare.com/changelog/post/2026-02-27-radar-pq-key-transparency</a> (read 2026-12-24). The tool page <a href="https://radar.cloudflare.com/post-quantum" rel="noopener">radar.cloudflare.com/post-quantum</a> refused an automated read on 2026-12-24.</li>
+      <li>Corgea: <a href="https://corgea.com/quantum-check" rel="noopener">corgea.com/quantum-check</a></li>
+      <li>GetPageSpeed: <a href="https://www.getpagespeed.com/ssl-test" rel="noopener">getpagespeed.com/ssl-test</a></li>
+      <li>Hardenize: <a href="https://www.hardenize.com/report/example.com" rel="noopener">hardenize.com/report/example.com</a> (re-read in full 2026-12-24)</li>
+      <li>Internet.nl: <a href="https://en.internet.nl/news/" rel="noopener">en.internet.nl/news</a>, <a href="https://en.internet.nl/article/release-1.12" rel="noopener">en.internet.nl/article/release-1.12</a> and <a href="https://en.internet.nl/about/" rel="noopener">en.internet.nl/about</a> (read 2026-12-24)</li>
+      <li>ImmuniWeb: <a href="https://www.immuniweb.com/ssl/" rel="noopener">immuniweb.com/ssl</a> and <a href="https://www.immuniweb.com/ssl/limits/" rel="noopener">immuniweb.com/ssl/limits</a> (re-read 2026-12-24); <a href="https://www.immuniweb.com/ssl/scoring/" rel="noopener">immuniweb.com/ssl/scoring</a> (read 2026-12-24)</li>
+      <li>Qualys SSL Labs: <a href="https://www.ssllabs.com/ssltest/" rel="noopener">ssllabs.com/ssltest</a> and <a href="https://github.com/ssllabs/research/wiki/SSL-Server-Rating-Guide" rel="noopener">github.com/ssllabs/research/wiki/SSL-Server-Rating-Guide</a></li>
+      <li>testssl.sh: <a href="https://raw.githubusercontent.com/testssl/testssl.sh/3.2/CHANGELOG.md" rel="noopener">raw.githubusercontent.com/testssl/testssl.sh/3.2/CHANGELOG.md</a></li>
+      <li>SSLyze: <a href="https://github.com/nabla-c0d3/sslyze/releases" rel="noopener">github.com/nabla-c0d3/sslyze/releases</a></li>
+      <li>SSLyze licence: <a href="https://github.com/nabla-c0d3/sslyze" rel="noopener">github.com/nabla-c0d3/sslyze</a> (read 2026-12-24)</li>
+      <li>testssl.sh licence: <a href="https://github.com/testssl/testssl.sh" rel="noopener">github.com/testssl/testssl.sh</a> (read 2026-12-24)</li>
+      <li>sslscan: <a href="https://github.com/rbsec/sslscan" rel="noopener">github.com/rbsec/sslscan</a></li>
+      <li>pqcscan: <a href="https://github.com/anvilsecure/pqcscan" rel="noopener">github.com/anvilsecure/pqcscan</a></li>
+      <li>Qualys SSL Labs report for its own site, read in a browser: <a href="https://www.ssllabs.com/ssltest/analyze.html?d=www.ssllabs.com" rel="noopener">ssllabs.com/ssltest/analyze.html?d=www.ssllabs.com</a> (read 2026-12-24)</li>
+      <li>ImmuniWeb report for its own site, read in a browser: <a href="https://www.immuniweb.com/ssl/immuniweb.com/" rel="noopener">immuniweb.com/ssl/immuniweb.com</a> (read 2026-12-24)</li>
+      <li>Internet.nl source code: <a href="https://github.com/internetstandards/Internet.nl" rel="noopener">github.com/internetstandards/Internet.nl</a> (commit 98a3fb7, read 2026-12-24)</li>
+      <li>Cloudflare blog: <a href="https://blog.cloudflare.com/post-quantum-visibility/" rel="noopener">blog.cloudflare.com/post-quantum-visibility</a> (read 2026-12-24)</li>
+      <li>Hardenize report for its own site: <a href="https://www.hardenize.com/report/hardenize.com" rel="noopener">hardenize.com/report/hardenize.com</a> (read 2026-12-24)</li>
+      <li>DigiCert Quantum Central: <a href="https://www.digicert.com/quantum-central" rel="noopener">digicert.com/quantum-central</a> (read 2026-12-24)</li>
+      <li>Encryption Consulting: <a href="https://www.encryptionconsulting.com/post-quantum-cryptography-checker/" rel="noopener">encryptionconsulting.com/post-quantum-cryptography-checker</a> (read 2026-12-24)</li>
+      <li>UpGuard: <a href="https://www.upguard.com/tools/pqc-check" rel="noopener">upguard.com/tools/pqc-check</a> (read 2026-12-24)</li>
+      <li>Wiz: <a href="https://www.wiz.io/pqc-tester" rel="noopener">wiz.io/pqc-tester</a> (read 2026-12-24)</li>
+      <li>Axiad: <a href="https://quantum.axiad.io/" rel="noopener">quantum.axiad.io</a> (read 2026-12-24)</li>
+      </ul>
+      <p>Every source above without its own date was re-read on 24 December 2026; the quoted facts were read again directly from the pages on 26 December 2026.</p>
+    </div>
+  </section>
+</main>
+<footer class="i-foot">
+  <div class="i-foot-in">
+    <span id="i-build" data-build><a href="/trust">Which commit this server runs</a></span>
+    <a href="/plain">Plain version</a>
+    <a href="/trust">No third-party tracking: checked live</a>
+    <a href="/legal">Legal &amp; trust</a>
+    <a href="/abuse">Opt a domain out</a>
+    <a href="/about-scanner">What connects to your server</a>
+    <a href="/watching">Watching</a>
+    <a href="/support">Support</a>
+    <a href="/ui/">Sign in</a>
+  </div>
+</footer>
+</body>
+</html>

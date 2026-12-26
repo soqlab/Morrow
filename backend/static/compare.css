@@ -1,0 +1,18 @@
+/* /compare: the checker comparison. Builds on march-2027.css (.mr-main, .mr-sec). */
+.cp-hero { padding: clamp(40px, 7vw, 88px) 0 clamp(24px, 4vw, 44px); }
+.cp-hero h1 { margin: 0 0 18px; max-width: 18ch; font: 700 clamp(34px, 5.6vw, 64px)/1.04 var(--sans); letter-spacing: -.035em; text-wrap: balance; }
+.cp-hero p { max-width: 62ch; margin: 0 0 14px; font: var(--fs-md)/1.62 var(--sans); color: var(--muted); }
+.cp-hero p.cp-fine { font-size: var(--fs-sm); color: var(--dim); }
+.cp-hero a { color: var(--text); text-underline-offset: 3px; }
+@media (min-width: 860px) { .cp .mr-sec { grid-template-columns: minmax(0, 1fr); } }
+.cp .mr-sec ol { counter-reset: cp; }
+.cp .mr-sec ol > li { counter-increment: cp; padding-left: 2.2em; position: relative; }
+.cp .mr-sec ol > li::before { content: counter(cp); position: absolute; left: 0; font: 600 var(--fs-sm)/1.9 var(--mono); color: var(--dim); }
+.cp-scroll { overflow-x: auto; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 10px; -webkit-overflow-scrolling: touch; }
+.cp-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.cp-t { width: 100%; min-width: 880px; border-collapse: collapse; font: var(--fs-sm)/1.5 var(--sans); color: var(--muted); }
+.cp-t th, .cp-t td { padding: 12px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.cp-t thead th { position: sticky; top: 0; background: var(--bg-2); color: var(--text); font-weight: 600; white-space: normal; }
+.cp-t tbody th { color: var(--text); font-weight: 600; min-width: 11ch; }
+.cp-t tbody tr:last-child th, .cp-t tbody tr:last-child td { border-bottom: 0; }
+.cp-t code { font: 500 .92em var(--mono); }

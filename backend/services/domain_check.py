@@ -13,13 +13,17 @@ the other two places a domain's cryptography lives, without sign-in, under the s
         From DNS and one HTTPS fetch, whether or not port 25 works: who runs the mail, MTA-STS
         (the TXT record, and the policy at https://mta-sts.<domain>/.well-known/mta-sts.txt when
         the record says there is one), TLS-RPT and DANE (TLSA at _25._tcp.<mx>).
+        Where this server cannot reach port 25, the two SMTP connections can be made by a mail
+        probe relay instead (services/mail_relay.py, mail_relay_server.py): a second small server
+        on a network with port 25 open that runs the same measure_mx and returns its answer.
   DNS   DNSSEC (DS at the parent, DNSKEY in the zone, and their algorithm numbers) and CAA (which
         certificate authorities may issue for the name).
 
 Honesty rules, the same as everywhere else in the public check:
   * Port 25: many hosts block outbound port 25 (Render, where morrow.soqlab.com runs, blocks it on
     every plan: https://render.com/docs/outbound-connections). Then the mail row says the mail
-    servers' encryption was not measured from this server and why; it never guesses.
+    servers' encryption was not measured from this server and why; it never guesses. A relay that
+    is down, slow or answers with something unusable is the same "not measured", with that reason.
   * DNSSEC: every standardised DNSSEC algorithm (RSA, ECDSA, EdDSA, DSA, GOST) is breakable by a
     large quantum computer. No post-quantum DNSSEC algorithm is standardised: as of December 2026
     the IETF has individual Internet-Drafts only (ML-DSA, and ML-DSA/SLH-DSA in Merkle Tree Ladder
@@ -43,6 +47,10 @@ Settings
 ``MORROW_PUBLIC_MAIL_TIMEOUT``          6     per-connection timeout on port 25, seconds
 ``MORROW_PUBLIC_MAIL_EHLO_NAME``        ""    the EHLO name (default: the public base URL's host)
 ``MORROW_PUBLIC_MAIL_EGRESS_TARGET``    gmail-smtp-in.l.google.com   the port-25 egress probe's host
+``MORROW_PUBLIC_MAIL_RELAY_URL``        ""    https address of a mail probe relay; with the secret, the
+                                              SMTP connections are made there instead of from here
+``MORROW_PUBLIC_MAIL_RELAY_SECRET``     ""    the secret shared with that relay, 32 characters or more
+``MORROW_PUBLIC_MAIL_RELAY_TIMEOUT``    26    seconds to wait for the relay's answer about one MX host
 ``MORROW_PUBLIC_DOMAIN_IP_PER_MINUTE``  10    whole-domain checks per client IP per minute
 ``MORROW_PUBLIC_DOMAIN_PER_HOUR``       12    checks of one domain per hour, whoever asks
 ``MORROW_PUBLIC_DOMAIN_GLOBAL_PER_HOUR`` 600  checks per hour, whole service
@@ -62,6 +70,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from services import mail_relay as _relay
 from services import public_grade as _grade
 
 logger = logging.getLogger(__name__)
@@ -91,6 +100,10 @@ PQ_DNSSEC_SOURCES = (
     "https://datatracker.ietf.org/doc/draft-kaizer-dnsop-ml-dsa-mtl-dnssec/",
     "https://www.iana.org/assignments/dns-sec-alg-numbers/",
 )
+
+#: The mail row's "Measured from" fact when the SMTP connections were made by the mail probe relay.
+RELAY_FACT = "a separate Morrow server with port 25 open (the mail probe relay), not the one that serves this page"
+RELAY_FAILED_FACT = "not measured: Morrow's mail probe relay did not give a usable answer"
 
 _TABLES_LOCK = threading.Lock()
 _TABLES_READY: set = set()
@@ -669,24 +682,15 @@ def mx_address(host: str) -> Tuple[str, str]:
     return str((ipv4 or list(addresses))[0]), ""
 
 
-def probe_mx(host: str, timeout: Optional[float] = None, helo: str = "",
-             connect: Callable[[str, float], Any] = _connect,
-             resolve: Callable[[str], Tuple[str, str]] = mx_address) -> Dict[str, Any]:
-    """Both SMTP connections to one MX host, behind the SSRF guard. Never raises."""
-    from services import public_check
+def measure_mx(host: str, address: str, timeout: float, helo: str,
+               connect: Callable[[str, float], Any] = _connect) -> Dict[str, Any]:
+    """Both SMTP connections to one MX host, at an address the caller has already vetted.
 
-    t = float(timeout if timeout is not None else mail_timeout())
-    out: Dict[str, Any] = {"host": host, "address": "", "status": "unknown", "connections": 0}
-    if public_check.opted_out(host):
-        out.update(status="skipped", reason="this mail host has asked not to be checked")
-        return out
-    address, refused = resolve(host)
-    if refused:
-        out.update(status="refused", reason=refused)
-        return out
-    out["address"] = address
-    helo = helo or ehlo_name()
-    kx = smtp_key_exchange(address, host, t, helo, connect)
+    The one measuring function: probe_mx calls it in this process, and the mail probe relay
+    (mail_relay_server.py) calls it on a host where port 25 is open.
+    """
+    out: Dict[str, Any] = {"host": host, "address": address, "status": "unknown", "connections": 0}
+    kx = smtp_key_exchange(address, host, timeout, helo, connect)
     out["connections"] += 1
     out.update({k: kx[k] for k in ("starttls", "extensions", "banner", "key_exchange", "key_exchange_family",
                                    "post_quantum", "key_exchange_observed")})
@@ -701,12 +705,48 @@ def probe_mx(host: str, timeout: Optional[float] = None, helo: str = "",
     else:
         out["reason"] = kx["reason"]
     if kx["starttls"]:
-        cert = smtp_certificate(address, host, t, helo, connect)
+        cert = smtp_certificate(address, host, timeout, helo, connect)
         out["connections"] += 1
         out.update(tls_version=cert["tls_version"], cipher=cert["cipher"], chain=cert["chain"])
         if cert["reason"]:
             out["certificate_reason"] = cert["reason"]
     return out
+
+
+def probe_mx(host: str, timeout: Optional[float] = None, helo: str = "",
+             connect: Callable[[str, float], Any] = _connect,
+             resolve: Callable[[str], Tuple[str, str]] = mx_address,
+             relay: Optional[Callable[[str, str, str], Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Both SMTP connections to one MX host, behind the SSRF guard. Never raises.
+
+    With a mail probe relay configured (services/mail_relay.py) the connections are made there, to
+    the address resolved and vetted here; the relay vets it again. A relay that fails is reported
+    as ``relay_failed``: never a guess, and never an older answer passed off as this one.
+    """
+    from services import public_check
+
+    t = float(timeout if timeout is not None else mail_timeout())
+    out: Dict[str, Any] = {"host": host, "address": "", "status": "unknown", "connections": 0}
+    if public_check.opted_out(host):
+        out.update(status="skipped", reason="this mail host has asked not to be checked")
+        return out
+    address, refused = resolve(host)
+    if refused:
+        out.update(status="refused", reason=refused)
+        return out
+    out["address"] = address
+    helo = helo or ehlo_name()
+    if relay is None and _relay.usable():
+        relay = _relay.measure
+    if relay is not None:
+        try:
+            got = relay(host, address, helo)
+        except _relay.RelayError as exc:
+            out.update(status="relay_failed", via="relay", reason=str(exc))
+            return out
+        got["via"] = "relay"
+        return got
+    return measure_mx(host, address, t, helo, connect)
 
 
 # ── Port 25 egress ───────────────────────────────────────────────────────────
@@ -759,8 +799,14 @@ def _egress_view() -> Dict[str, Any]:
 
 def health() -> Dict[str, Any]:
     """For GET /api/public/domain-health: whether the mail check is on and whether port 25 works."""
-    return {"mail_check_enabled": mail_check_enabled(), "port_25": port25_egress(),
-            "max_mx": max_mx(), "ehlo_name": ehlo_name()}
+    out = {"mail_check_enabled": mail_check_enabled(), "port_25": port25_egress(),
+           "max_mx": max_mx(), "ehlo_name": ehlo_name()}
+    relay = _relay.status()
+    if relay:
+        # Only when a relay is configured (or half configured): which host it is, whether the
+        # settings are usable, and how the last call went. Never the secret.
+        out["mail_relay"] = relay
+    return out
 
 
 # ── The three parts ──────────────────────────────────────────────────────────
@@ -865,7 +911,7 @@ def mail_part(host: str, zone: str = "", resolver: Optional[Dns] = None, deadlin
         if parsed:
             out["dane"].append({"host": mx_host, "records": parsed[:8]})
     if smtp is None:
-        smtp = mail_check_enabled()
+        smtp = mail_check_enabled() or _relay.usable()
     if not smtp:
         port = egress()
         out["smtp"] = {"measured": False, "why": "switched_off", "port_25": port}
@@ -880,8 +926,14 @@ def mail_part(host: str, zone: str = "", resolver: Optional[Dns] = None, deadlin
                 results.append({"host": "", "status": "unknown", "reason": type(exc).__name__})
     if results and all(h.get("status") == "unreachable" for h in results):
         out["smtp"] = {"measured": False, "why": "unreachable", "hosts": results}
+    elif results and any(h.get("status") == "relay_failed" for h in results) and all(
+            h.get("status") in ("relay_failed", "unreachable", "skipped", "refused") for h in results):
+        # The relay did not answer for at least one host and nothing was measured on the others.
+        out["smtp"] = {"measured": False, "why": "relay_unavailable", "hosts": results}
     else:
         out["smtp"] = {"measured": True, "hosts": results}
+    if any(h.get("via") == "relay" for h in results):
+        out["smtp"]["via"] = "relay"
     return out
 
 
@@ -977,13 +1029,16 @@ def mail_verdict(mail: Dict[str, Any]) -> Dict[str, str]:
         port = smtp.get("port_25") or {}
         if smtp.get("why") == "unreachable":
             why = "none of its mail servers accepted a connection on port 25 from Morrow."
+        elif smtp.get("why") == "relay_unavailable":
+            why = "the separate server Morrow measures mail servers from did not give a usable answer."
         elif port.get("state") == "blocked":
             why = "this server's host blocks outbound port 25, so Morrow cannot reach any mail server from here."
         else:
             why = "the mail-server check is switched off on this server."
         return _row("unknown", "Not measured", f"{run_by}Their encryption was not measured: {why}",
                     sts_todo or "Nothing to add on the DNS side: MTA-STS is in enforce mode.")
-    hosts = [h for h in smtp.get("hosts") or [] if h.get("status") not in ("skipped", "refused", "unreachable")]
+    hosts = [h for h in smtp.get("hosts") or []
+             if h.get("status") not in ("skipped", "refused", "unreachable", "relay_failed")]
     if any(h.get("status") == "no_starttls" for h in hosts):
         bad = next(h for h in hosts if h.get("status") == "no_starttls")
         return _row("bad", "Unencrypted", f"{run_by}{bad['host']} does not offer STARTTLS: mail to it travels in the clear.",
@@ -1082,6 +1137,8 @@ def mail_facts(mail: Dict[str, Any]) -> List[List[str]]:
     dane = mail.get("dane") or []
     out.append(["DANE (TLSA)", f"on {len(dane)} of the MX hosts checked" if dane else "none"])
     smtp = mail.get("smtp") or {}
+    if smtp.get("via") == "relay":
+        out.append(["Measured from", RELAY_FAILED_FACT if smtp.get("why") == "relay_unavailable" else RELAY_FACT])
     if smtp.get("hosts") is not None and smtp.get("measured", True):
         for h in smtp.get("hosts") or []:
             out.append([str(h.get("host") or "MX host"), _host_line(h)])
@@ -1089,10 +1146,11 @@ def mail_facts(mail: Dict[str, Any]) -> List[List[str]]:
             if p256.get("headline"):
                 out.append(["March 2027 CA rule", str(p256["headline"])])
     else:
-        port = smtp.get("port_25") or {}
-        state = {"open": "open", "blocked": "blocked", "untested": "not tested"}.get(str(port.get("state")), "not tested")
-        out.append(["Port 25 from Morrow", state + (f": {port['detail']}" if port.get("detail") else "")])
-        if smtp.get("why") == "unreachable":
+        if smtp.get("via") != "relay":
+            port = smtp.get("port_25") or {}
+            state = {"open": "open", "blocked": "blocked", "untested": "not tested"}.get(str(port.get("state")), "not tested")
+            out.append(["Port 25 from Morrow", state + (f": {port['detail']}" if port.get("detail") else "")])
+        if smtp.get("why") in ("unreachable", "relay_unavailable"):
             for h in smtp.get("hosts") or []:
                 out.append([str(h.get("host") or "MX host"), _host_line(h)])
     return out

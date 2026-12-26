@@ -485,6 +485,16 @@ def create_public_check_router(deps: Any) -> APIRouter:
     return router
 
 
+def _mail_connections_lead() -> str:
+    """Where the port-25 connections come from: this server, or the mail probe relay it asks."""
+    from services import mail_relay
+
+    if mail_relay.usable():
+        return ("This server cannot reach port 25, so a separate Morrow server that can (the mail probe "
+                "relay) ")
+    return "When this server can reach port 25 and the mail check is switched on, "
+
+
 def acceptable_use() -> Dict[str, Any]:
     """The acceptable-use statement, served to the page so it cannot drift from the code.
 
@@ -521,7 +531,7 @@ def acceptable_use() -> Dict[str, Any]:
             "domain's DNS servers; no other machine of the domain is contacted for them.",
             "When the domain publishes an MTA-STS record, reads its policy once: one HTTPS request to "
             "mta-sts.<domain>, at most 64 KB.",
-            "When this server can reach port 25 and the mail check is switched on, opens at most two "
+            _mail_connections_lead() + "opens at most two "
             "connections to each of the domain's first two mail servers: it reads the greeting, says "
             "EHLO, asks for STARTTLS, reads the TLS handshake and says QUIT. It never sends mail: no "
             "MAIL FROM, no RCPT, no message. Mail servers on private or internal addresses are refused.",

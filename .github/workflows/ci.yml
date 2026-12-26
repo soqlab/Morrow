@@ -217,6 +217,18 @@ jobs:
         timeout-minutes: 5
         run: bash scripts/ci-annotate.sh simple-smoke.js node scripts/simple-smoke.js
 
+      - name: Verify the March 2027 deadline page
+        env:
+          MORROW_E2E_BASE_URL: http://127.0.0.1:8001
+        timeout-minutes: 5
+        run: bash scripts/ci-annotate.sh march-2027-smoke.js node scripts/march-2027-smoke.js
+
+      - name: Verify the start page
+        env:
+          MORROW_E2E_BASE_URL: http://127.0.0.1:8001
+        timeout-minutes: 5
+        run: bash scripts/ci-annotate.sh start-smoke.js node scripts/start-smoke.js
+
       - name: Verify sign-up, joining and recovery without email
         env:
           MORROW_E2E_BASE_URL: http://127.0.0.1:8001

@@ -392,7 +392,8 @@ def chain_banner(domain: str, chain: Optional[Dict[str, Any]]) -> str:
         f'<details><summary>The chain Morrow read</summary><ul class="cd-chain">{cas}</ul></details>' if cas else "",
         f'<p class="cd-fine">{esc(v.get("leaf_note"))} Read by the live grade on {esc(_day(chain.get("scanned_at")))}; '
         f'<a href="/{d}#march-2027">re-check</a>. Sources, checked {esc(_day(v.get("checked")))}: {sources}. '
-        f'<a href="{esc(v.get("board_url") or "/threat")}">Every dated change on the threat board</a>.</p>',
+        f'<a href="{esc(v.get("board_url") or "/threat")}">Every dated change on the threat board</a>. '
+        '<a href="/march-2027">The deadline in plain words</a>.</p>',
         "</section>",
     ])
 

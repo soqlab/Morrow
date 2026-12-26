@@ -1,0 +1,79 @@
+/* /start: the question of /simple on the first screen, then one board: the share of well-known sites
+ * that are ready, and who is and is not yet. Loaded after simple.css, whose question and answer it
+ * reuses unchanged; tokens come from instrument.css, the theme switch from feel.css. Motion plays
+ * once and answers something the visitor did: the number counts, the bar fills and the names arrive
+ * when the board scrolls into view. Under prefers-reduced-motion everything is simply there. */
+.st-page { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.st-first { display: flex; flex-direction: column; min-height: calc(100vh - 64px); min-height: calc(100dvh - 64px); }
+.st-peek, .st-board, .st-close { width: 100%; max-width: 1080px; margin: 0 auto; padding-left: var(--gutter); padding-right: var(--gutter); }
+/* The way down is offered once there are names to go to; its place is kept, so nothing shifts. */
+.st-peek { min-height: 64px; padding-bottom: 20px; font: var(--fs-md)/1.4 var(--sans); }
+.st-peek a, .st-close a { display: inline-flex; align-items: center; gap: .45em; min-height: 44px; text-decoration: none; }
+.st-peek a { color: var(--muted); transition: color var(--t-fast) var(--ease); }
+.st-peek a:hover { color: var(--text); }
+.st-arrow { display: inline-block; transition: transform var(--t-fast) var(--ease); }
+.st-peek a:hover .st-arrow, .st-peek a:active .st-arrow { transform: translateY(4px); }
+.st-close a:hover .st-arrow, .st-close a:active .st-arrow { transform: translateY(-6px); }
+
+.st-board { padding-top: clamp(56px, 9vw, 112px); scroll-margin-top: 8px; }
+.st-h { margin: 0; max-width: 100%; font: 500 clamp(19px, 2.4vw, 28px)/1.3 var(--sans); color: var(--muted); text-wrap: balance; outline: 0; }
+/* Focus moves here from the link above so a screen reader lands on the board; it is not a control. */
+.ins.sp .st-h:focus, .ins.sp .st-h:focus-visible { outline: 0; }
+.st-share { margin: .06em 0 .16em; font: 700 clamp(84px, 19vw, 232px)/.94 var(--sans); letter-spacing: -.055em; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st-share small { margin-left: .04em; font-size: .46em; font-weight: 650; letter-spacing: -.02em; color: var(--muted); }
+.st-say { margin: 0; max-width: 34em; font: clamp(20px, 2.1vw, 26px)/1.42 var(--sans); color: var(--text); text-wrap: balance; }
+/* Without the number (reading, nothing checked, not readable) the one line stands under the heading. */
+.st-board:not([data-state="ready"]) .st-say { margin-top: 14px; }
+.st-board[data-state="wait"] .st-say { color: var(--muted); }
+.st-say:empty { display: none; }
+/* One bar, two parts: ready, then not yet. The first part takes its measured width once. */
+.st-bar { display: flex; gap: 4px; height: 12px; margin-top: clamp(28px, 4vw, 44px); }
+.st-bar i { display: block; height: 100%; min-width: 0; border-radius: var(--r-pill); }
+.st-bar-yes { flex: none; width: 0; background: var(--safe); transition: width 1.1s var(--ease); }
+.st-bar-no { flex: 1; background: var(--warn); }
+
+.st-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 6vw, 88px); margin-top: clamp(36px, 5vw, 60px); }
+.st-col { min-width: 0; }
+.st-col-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px; font: 650 clamp(28px, 3.2vw, 42px)/1.15 var(--sans); letter-spacing: -.025em; }
+.st-col[data-tone="ready"] .st-col-h { color: var(--safe); }
+.st-col[data-tone="not"] .st-col-h { color: var(--warn); }
+.st-col-n { font: 500 var(--fs-md)/1.2 var(--sans); letter-spacing: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.st-list { list-style: none; margin: 0; padding: 0; }
+.st-row { border-top: 1px solid var(--line); }
+.st-row a { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; min-height: 58px; margin: 0 -12px; padding: 15px 12px; border-radius: var(--r-md); text-decoration: none; transition: background-color var(--t-fast) var(--ease), transform 90ms ease-out; }
+.st-row a:hover { background: var(--bg-2); }
+.st-row a:active { background: var(--bg-3); transform: scale(.985); }
+.ins.sp .st-row a:focus-visible { outline-offset: -2px; }
+.st-name { min-width: 0; font: 600 clamp(19px, 1.9vw, 23px)/1.3 var(--sans); letter-spacing: -.01em; color: var(--text); overflow-wrap: anywhere; }
+.st-when { flex: none; font: var(--fs-sm)/1.3 var(--sans); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.st-reply { margin: -4px 0 14px; font: var(--fs-sm)/1.5 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
+.st-none { margin: 0; padding: 15px 0; border-top: 1px solid var(--line); font: var(--fs-md)/1.5 var(--sans); color: var(--muted); }
+.st-method { margin: clamp(28px, 4vw, 44px) 0 0; max-width: 62em; font: var(--fs-sm)/1.6 var(--sans); color: var(--muted); text-wrap: pretty; }
+.st-method a { color: var(--text); text-underline-offset: 3px; }
+
+.st-close { padding-top: clamp(64px, 10vw, 128px); padding-bottom: clamp(40px, 7vw, 88px); margin-top: 0; margin-bottom: 0; }
+.st-close a { font: 650 clamp(30px, 5vw, 64px)/1.12 var(--sans); letter-spacing: -.035em; color: var(--text); border-bottom: 3px solid var(--line-2); padding-bottom: .08em; transition: border-color var(--t-fast) var(--ease); }
+.st-close a:hover { border-bottom-color: var(--safe); }
+
+/* Each list's names arriving: once, when the list is scrolled to (start.js marks it st-wait, then st-in). */
+.st-col.st-wait .st-row, .st-col.st-wait .st-none { opacity: 0; }
+.st-col.st-in .st-row, .st-col.st-in .st-none { animation: st-in .55s var(--ease) backwards; }
+.st-col.st-in .st-row:nth-child(2) { animation-delay: .04s; }
+.st-col.st-in .st-row:nth-child(3) { animation-delay: .08s; }
+.st-col.st-in .st-row:nth-child(4) { animation-delay: .12s; }
+.st-col.st-in .st-row:nth-child(5) { animation-delay: .16s; }
+.st-col.st-in .st-row:nth-child(6) { animation-delay: .2s; }
+.st-col.st-in .st-row:nth-child(7) { animation-delay: .24s; }
+.st-col.st-in .st-row:nth-child(n+8) { animation-delay: .28s; }
+@keyframes st-in { from { opacity: 0; transform: translateY(12px); } }
+
+@media (max-width: 720px) {
+  .st-cols { grid-template-columns: minmax(0, 1fr); }
+  .st-row:nth-child(n+7) { display: none; }
+}
+@media print { .st-col.st-wait .st-row, .st-col.st-wait .st-none { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .st-col.st-in .st-row, .st-col.st-in .st-none { animation: none; }
+  .st-bar-yes, .st-arrow, .st-row a, .st-peek a, .st-close a { transition: none; }
+  .st-peek a:hover .st-arrow, .st-peek a:active .st-arrow, .st-close a:hover .st-arrow, .st-close a:active .st-arrow, .st-row a:active { transform: none; }
+}

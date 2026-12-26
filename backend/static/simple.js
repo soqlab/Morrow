@@ -1,11 +1,13 @@
 /* /simple: one box, one answer, one button. Reads GET /api/public/grade/<domain>, the same check as
  * the rest of Morrow, and turns it into yes, not yet, or can't tell. The address keeps the domain
- * (?d=), so an answer can be shared and Back works. Same origin only; text is set, never HTML. */
+ * (?d=), so an answer can be shared and Back works. Same origin only; text is set, never HTML.
+ * /start (start.html) has the same elements and loads this file too, so the address it keeps is
+ * the page it is on. */
 (function () {
   "use strict";
   function $(id) { return document.getElementById(id); }
   var main = $("main"), ask = $("sp-ask"), input = $("sp-d"), go = $("sp-go"), note = $("sp-note"), ans = $("sp-ans");
-  var QUIET = note.textContent, run = 0;
+  var QUIET = note.textContent, run = 0, HERE = location.pathname;
 
   /* "https://www.Example.com/shop?x" -> "www.example.com"; "" when it is not a website name. */
   function domainOf(text) {
@@ -63,7 +65,7 @@
     var d = domainOf(text), mine = ++run;
     if (!d) { state("ask", "Type a website address, like example.com.", true); input.focus(); return; }
     input.value = d;
-    if (push) history.pushState(null, "", "/simple?d=" + encodeURIComponent(d));
+    if (push) history.pushState(null, "", HERE + "?d=" + encodeURIComponent(d));
     state("busy", "Checking " + d + ". This usually takes a few seconds.");
     var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 60000), status = 0;
     fetch("/api/public/grade/" + encodeURIComponent(d), { signal: stop.signal, headers: { Accept: "application/json" } })
@@ -82,7 +84,7 @@
     run++; input.value = ""; document.title = "Is your website safe from quantum computers? | Morrow"; state("ask");
   }
   ask.addEventListener("submit", function (e) { e.preventDefault(); if (!go.disabled) check(input.value, true); });
-  $("sp-again").addEventListener("click", function () { history.pushState(null, "", "/simple"); fromAddress(); input.focus(); });
+  $("sp-again").addEventListener("click", function () { history.pushState(null, "", HERE); fromAddress(); input.focus(); });
   window.addEventListener("popstate", fromAddress);
   fromAddress();
 })();

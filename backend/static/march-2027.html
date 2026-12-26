@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chrome's 15 March 2027 certificate deadline (P-256 CAs): is your site affected? | Morrow</title>
+<meta name="description" content="From 15 March 2027 Chrome, Edge and Apple block certificate chains that include an ECDSA P-256 certificate authority. Type your site: Morrow reads its chain and says if it is affected, and what to do.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/ui/instrument.css?v=20261119-one">
+<link rel="stylesheet" href="/ui/feel.css?v=20261119-one">
+<script src="/ui/feel.js?v=20261119-one"></script>
+<link rel="stylesheet" href="/ui/chain-deadline.css?v=20261218">
+<link rel="stylesheet" href="/ui/march-2027.css?v=20261226">
+<script src="/ui/chain-deadline.js?v=20261226" defer></script>
+<script src="/ui/march-2027.js?v=20261226" defer></script>
+</head>
+<body class="ins mr" data-ch="grade">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="i-top">
+  <div class="i-top-in">
+    <a class="i-mark" href="/">MORROW</a>
+    <div class="i-top-right">
+      <a class="i-cmd-btn i-cmd-link" href="/"><span aria-hidden="true">&rsaquo;</span><span class="t">Check a domain</span></a>
+      <button type="button" class="i-theme" data-theme-toggle hidden><span class="i-theme-ic" aria-hidden="true"></span><span class="i-theme-t">Theme</span></button>
+    </div>
+  </div>
+</header>
+<main class="mr-main" id="main" data-state="ask">
+  <section class="mr-hero" aria-labelledby="mr-q">
+    <p class="mr-count" id="mr-count"><span class="mr-until" id="mr-until">The deadline: 00:00 UTC on <time datetime="2027-03-15T00:00:00Z">15 March 2027</time></span></p>
+    <form class="mr-ask" id="mr-ask" novalidate>
+      <h1 class="mr-q" id="mr-q"><label for="mr-d">Is</label> <input id="mr-d" name="d" type="text" inputmode="url" placeholder="your site" aria-label="Your site's address" aria-describedby="mr-note" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="300"> <span>affected by Chrome's 15&nbsp;March&nbsp;2027 certificate deadline?</span></h1>
+      <button type="submit" class="mr-go" id="mr-go">Check</button>
+      <p class="mr-note" id="mr-note" role="status">Free, no account. Morrow connects to the site once, the way a browser does, and reads the certificates it sends.</p>
+      <noscript><p class="mr-note">The check and the countdown need JavaScript. Without it, open <code>/api/public/grade/your-site.com.txt</code> on this server: its line &ldquo;P-256 CA check&rdquo; is the same answer.</p></noscript>
+    </form>
+    <section class="mr-ans" id="mr-ans" aria-labelledby="mr-word" hidden>
+      <p class="mr-site" id="mr-site"></p>
+      <h2 class="mr-word" id="mr-word" tabindex="-1"></h2>
+      <p class="mr-why" id="mr-why" hidden></p>
+      <div class="mr-chain" id="mr-chain"></div>
+      <p class="mr-when" id="mr-when"></p>
+      <p class="mr-acts"><a class="mr-go" id="mr-act" href="/"></a> <button type="button" class="mr-link" id="mr-fresh">Re-check now</button> <button type="button" class="mr-link" id="mr-again">Check another site</button></p>
+    </section>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="mr-h-what">
+    <h2 id="mr-h-what">What changes on the date</h2>
+    <div>
+      <p><strong>From 00:00 UTC on 15 March 2027, Chrome 164 and later reject a website's certificate if the chain behind it includes a certificate authority key on ECDSA P-256.</strong> That covers roots, intermediates and cross-certificates. There is no grandfathering: it applies however old the certificate is.</p>
+      <p>Chrome is not alone. Microsoft Edge says that by 15 March 2027 it stops trusting any site certificate that chains to a certificate authority with a P-256 key, the root included, and that this applies to apps built on WebView2 too. Apple says that on 15 March 2027 it blocks every certificate authority certificate in its root program that has a P-256 key. Windows goes first: Microsoft removes trust in P-256 root certificates on 23 February 2027.</p>
+      <p class="mr-plain"><b>In plain words.</b> A website proves who it is with a certificate. That certificate is signed by a certificate authority, whose own certificate is signed by another, up to a root that browsers already trust. That list is the chain. P-256 is one kind of key a certificate authority can sign with. When a browser rejects the chain, it no longer treats the site as trusted.</p>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="mr-h-who">
+    <h2 id="mr-h-who">Who is affected</h2>
+    <div>
+      <p><strong>Any public website whose certificate chain includes a P-256 certificate authority.</strong> It depends on the keys of the authorities above your certificate, not on your certificate's age.</p>
+      <ul>
+        <li><strong>Your site's own key is not the issue.</strong> Chrome says subscriber keys are not affected: a site certificate with a P-256 key is fine when the certificate authorities above it use P-384 or RSA keys.</li>
+        <li><strong>Let's Encrypt chains are not affected.</strong> All its ECDSA roots and intermediates are P-384.</li>
+        <li><strong>Sites behind Cloudflare.</strong> Cloudflare says it moves the certificates it manages onto P-384-only chains by 15 January 2027. A certificate you uploaded to Cloudflare yourself, you must replace before 23 February 2027.</li>
+        <li><strong>Private certificate authorities.</strong> Chrome does not block P-256 authorities in a private PKI that is trusted locally.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="mr-h-tell">
+    <h2 id="mr-h-tell">How to tell</h2>
+    <div>
+      <p><strong>Type your site at the top of this page.</strong> Morrow makes one connection, reads the certificates your server sends, and looks at the key of every certificate authority among them, up to the root. Servers rarely send the root itself, so Morrow finds it in Mozilla's public root list, which stands in for Chrome's own.</p>
+      <ul>
+        <li><strong>Affected.</strong> A P-256 certificate authority is in the chain. Morrow names it and lists the dates that apply.</li>
+        <li><strong>Not affected.</strong> No certificate authority in the chain, up to its root, has a P-256 key. Or the chain ends at a root that is not in the public root list, so Chrome's rule does not apply to it.</li>
+        <li><strong>Couldn't tell.</strong> The server sent no intermediate certificate, or the chain could not be read. Morrow reads only what the server sends and fetches nothing else, so it says so instead of guessing.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="mr-h-do">
+    <h2 id="mr-h-do">What to do</h2>
+    <div>
+      <p><strong>If your site is affected, ask your certificate provider for a certificate whose whole chain, every intermediate and the root, uses ECDSA P-384 or RSA (3072-bit or more) certificate authority keys.</strong> Then install it with the new intermediates. Your site's own key does not have to change for this.</p>
+      <p>If a hosting platform or CDN serves your site, the certificate is often theirs to replace. After a check, Morrow shows the step for the platform it sees in front of your site, and re-checking reads the chain again once you have changed it.</p>
+      <p>If your site is not affected, there is nothing to do for this deadline.</p>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="mr-h-dates">
+    <h2 id="mr-h-dates">The dates</h2>
+    <div>
+      <ol class="mr-dates">
+        <li><time class="mr-date" datetime="2027-01-15">15 Jan 2027</time><span>Cloudflare's date for moving the certificates it manages onto P-384-only chains. <a href="https://blog.cloudflare.com/pq-your-domain/" rel="noopener">source</a></span></li>
+        <li><time class="mr-date" datetime="2027-02-23">23 Feb 2027</time><span>Windows removes trust in ECDSA P-256 root certificates. Certificates uploaded to Cloudflare must be replaced before this day. <a href="https://github.com/TrustedRootProgram/Program-Requirements/blob/main/Announcements.md" rel="noopener">source</a></span></li>
+        <li><time class="mr-date" datetime="2027-03-15T00:00:00Z">15 Mar 2027</time><span>From 00:00 UTC, Chrome 164 and later reject chains with a P-256 certificate authority. Edge stops trusting them by this day, and Apple blocks the P-256 certificate authorities in its root program. <a href="https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o" rel="noopener">source</a></span></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="mr-h-not">
+    <h2 id="mr-h-not">What this page does not claim</h2>
+    <div>
+      <ul>
+        <li><strong>Firefox is not named.</strong> Reports about it disagree, and no primary source from Mozilla was found.</li>
+        <li><strong>Windows: roots only.</strong> Microsoft names root certificates. It has not said that Windows will refuse P-256 intermediates, so Morrow does not claim it.</li>
+        <li><strong>The sources are the authority, not this page.</strong> Every statement here was checked against the sources below on <time datetime="2026-12-18">18 December 2026</time>. If a browser changes its plan, its own announcement is what counts.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="mr-sec" aria-labelledby="mr-h-src">
+    <h2 id="mr-h-src">Sources</h2>
+    <div>
+      <ul class="mr-src">
+        <li><a href="https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o" rel="noopener">Chrome</a> <time datetime="2026-12-04">4 Dec 2026</time><span>From 00:00 UTC on 15 March 2027 (Chrome 164+), a chain to a Chrome Root Store root that includes any P-256 CA key (root, subordinate or cross-certificate) is rejected. Subscriber keys are not affected. No grandfathering.</span></li>
+        <li><a href="https://blog.google/security/keeping-https-connections-safe-in-chrome/" rel="noopener">Chrome (blog)</a> <time datetime="2026-12-03">3 Dec 2026</time><span>Locally trusted private PKIs are not blocked (update of 11 Dec 2026).</span></li>
+        <li><a href="https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/" rel="noopener">Microsoft Edge</a> <time datetime="2026-12-04">4 Dec 2026</time><span>By 15 March 2027 Edge stops trusting any site certificate that chains to a CA with an ECDSA P-256 key, including the root. Applies to WebView2 apps too.</span></li>
+        <li><a href="https://github.com/TrustedRootProgram/Program-Requirements/blob/main/Announcements.md" rel="noopener">Windows</a> <time datetime="2026-12-04">4 Dec 2026</time><span>Microsoft removes trust in ECDSA P-256 root certificates: Windows on 23 February 2027. Roots only are named.</span></li>
+        <li><a href="https://github.com/apple/apple-root-program/blob/main/policy.md" rel="noopener">Apple</a> <time datetime="2026-12-10">10 Dec 2026</time><span>Policy 2.1, section 1.7.1: on 15 March 2027 Apple blocks all CA certificates in its root program that have an ECDSA P-256 key.</span></li>
+        <li><a href="https://blog.cloudflare.com/pq-your-domain/" rel="noopener">Cloudflare</a> <time datetime="2026-12-11">11 Dec 2026</time><span>Managed certificates move to P-384-only chains by 15 January 2027; uploaded certificates must be replaced by the customer before 23 February 2027.</span></li>
+        <li><a href="https://letsencrypt.org/certificates/" rel="noopener">Let's Encrypt</a> <time datetime="2026-11-11">11 Nov 2026</time><span>All Let's Encrypt ECDSA roots and intermediates are P-384.</span></li>
+      </ul>
+      <p class="mr-fine">Each line is Morrow's summary of the linked source, with the day it was published. Checked 18 December 2026. A mistake here? Write to <a href="mailto:contact@soqlab.com">contact@soqlab.com</a>.</p>
+    </div>
+  </section>
+</main>
+<footer class="i-foot">
+  <div class="i-foot-in">
+    <span id="i-build" data-build><a href="/trust">Which commit this server runs</a></span>
+    <a href="/plain">Plain version</a>
+    <a href="/trust">No third-party tracking: checked live</a>
+    <a href="/legal">Legal &amp; trust</a>
+    <a href="/abuse">Opt a domain out</a>
+    <a href="/about-scanner">What connects to your server</a>
+    <a href="/watching">Watching</a>
+    <a href="/support">Support</a>
+    <a href="/ui/">Sign in</a>
+  </div>
+</footer>
+</body>
+</html>

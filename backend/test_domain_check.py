@@ -30,6 +30,8 @@ def isolated_store(tmp_path, monkeypatch):
     monkeypatch.setenv("MORROW_PUBLIC_CHECK_OPTOUT_DOMAINS", "")
     monkeypatch.setenv("MORROW_PUBLIC_GRADE_ENABLED", "1")
     monkeypatch.delenv("MORROW_PUBLIC_MAIL_CHECK", raising=False)
+    monkeypatch.delenv("MORROW_PUBLIC_MAIL_RELAY_URL", raising=False)
+    monkeypatch.delenv("MORROW_PUBLIC_MAIL_RELAY_SECRET", raising=False)
     monkeypatch.delenv("REDIS_URL", raising=False)
     monkeypatch.delenv("CELERY_BROKER_URL", raising=False)
     monkeypatch.setattr(_grade, "own_addresses", lambda: frozenset({"203.0.113.250"}))

@@ -1,0 +1,92 @@
+/* /march-2027: the 15 March 2027 certificate deadline in plain words, and one box that checks a
+ * site against it. Tokens come from instrument.css, the theme switch from feel.css, the answer's
+ * banner from chain-deadline.css. The question is a sentence and the input is the gap in it, as on
+ * /simple. Motion plays once, on an event: the line under the gap while a check runs, and the
+ * answer arriving. The countdown is text that changes once a minute; nothing animates. */
+.mr [hidden] { display: none !important; }
+.mr-main { width: 100%; max-width: 1080px; margin: 0 auto; padding: 0 var(--gutter); box-sizing: border-box; }
+.mr-hero { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: clamp(36px, 7vw, 88px) 0 clamp(40px, 6vw, 72px); }
+.mr-ask, .mr-ans { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-width: 0; }
+
+/* The countdown: three numbers and what they count to (or from). */
+.mr-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; margin: 0 0 clamp(22px, 3.4vw, 36px); font: 500 13px/1.6 var(--mono); letter-spacing: .04em; color: var(--muted); }
+.mr-u { white-space: nowrap; }
+.mr-u b { font: 650 clamp(26px, 3.4vw, 40px)/1 var(--sans); letter-spacing: -.03em; color: var(--warn); font-variant-numeric: tabular-nums; }
+.mr-count[data-past="1"] .mr-u b { color: var(--bad); }
+.mr-until { flex: 1 1 100%; color: var(--dim); }
+
+/* The question. */
+.mr-q { margin: 0; width: 100%; font: 650 clamp(31px, 5.4vw, 66px)/1.12 var(--sans); letter-spacing: -.032em; color: var(--text); text-wrap: balance; }
+.mr-q label { cursor: text; }
+.ins.mr .mr-q input { font: inherit; letter-spacing: inherit; color: var(--safe); background: linear-gradient(var(--safe), var(--safe)) 0 100% / 0 3px no-repeat, transparent; border: 0; border-bottom: 3px solid var(--line-2); border-radius: 0; padding: 0 0 .1em; margin: 0; width: min(100%, 7.4em); line-height: 1.25; min-width: 0; height: auto; box-shadow: none; outline: 0; transition: border-color var(--t-fast) var(--ease); }
+.ins.mr .mr-q input::placeholder { color: var(--dim); opacity: 1; }
+.ins.mr .mr-q input:focus, .ins.mr .mr-q input:focus-visible { outline: 0; border-bottom-color: var(--safe); }
+.mr-main[data-state="busy"] .mr-q input { background-size: 92% 3px; transition: background-size 14s cubic-bezier(.1, .7, .3, 1); }
+.mr-main[data-bad="1"] .mr-q input { border-bottom-color: var(--bad) !important; }
+.ins.mr .mr-go { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 56px; margin-top: clamp(26px, 4vw, 40px); padding: 0 34px; border: 0; border-radius: var(--r-pill); background: var(--safe); color: var(--safe-ink); font: 650 18px var(--sans); text-decoration: none; text-align: center; cursor: pointer; transition: transform 90ms ease-out, opacity var(--t-fast); }
+.ins.mr .mr-go:active { transform: scale(.975); }
+.ins.mr .mr-go:disabled { opacity: .55; cursor: default; }
+.mr a:focus-visible, .mr button:focus-visible, .mr summary:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
+.mr-note { margin: 18px 0 0; max-width: 60ch; text-wrap: pretty; font: var(--fs-md)/1.5 var(--sans); color: var(--muted); }
+.mr-main[data-bad="1"] .mr-note[role="status"] { color: var(--bad); }
+.mr-main[data-off="1"] .mr-note[role="status"] { color: var(--text); }
+.mr code { font: .9em var(--mono); background: var(--bg-2); border: 1px solid var(--line); padding: 0 4px; overflow-wrap: anywhere; }
+
+/* The answer, under the question. */
+.mr-ans { margin-top: clamp(32px, 5vw, 56px); padding-top: clamp(24px, 4vw, 40px); border-top: 1px solid var(--line); scroll-margin-top: 104px; }
+.mr-site { margin: 0; max-width: 100%; font: 500 clamp(17px, 2vw, 22px)/1.35 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
+.mr-word { margin: .06em 0 .22em; max-width: 100%; font: 700 clamp(50px, 10.5vw, 128px)/.98 var(--sans); letter-spacing: -.05em; outline: 0; overflow-wrap: anywhere; }
+/* Focus moves here so a screen reader hears the answer; it is not a control, so no ring. */
+.ins.mr .mr-word:focus, .ins.mr .mr-word:focus-visible { outline: 0; }
+.mr-ans[data-a="affected"] .mr-word { color: var(--warn); }
+.mr-ans[data-a="affected"][data-broken="1"] .mr-word { color: var(--bad); }
+.mr-ans[data-a="clear"] .mr-word { color: var(--safe); }
+.mr-ans[data-a="unsure"] .mr-word { color: var(--text); }
+.mr-why { margin: 0 0 18px; max-width: 34em; font: clamp(18px, 1.9vw, 22px)/1.45 var(--sans); color: var(--text); text-wrap: pretty; }
+.mr-chain { width: 100%; min-width: 0; }
+.mr-chain .cd { margin: 6px 0 0; box-sizing: border-box; }
+.mr-chain .cd-h { font-size: 17px; }
+.mr-chain .cd p.cd-t, .mr-chain .cd-dates li { font-size: 15px; }
+.mr-when { margin: 14px 0 0; max-width: 72ch; font: var(--fs-sm)/1.55 var(--sans); color: var(--dim); }
+.mr-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; margin: 0; width: 100%; }
+.ins.mr .mr-acts .mr-go { margin-top: 24px; }
+.ins.mr .mr-link { margin: 24px 0 0; min-height: 44px; padding: 0; border: 0; background: none; color: var(--muted); font: var(--fs-md) var(--sans); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.ins.mr .mr-link:hover { color: var(--text); }
+.ins.mr .mr-link:disabled { opacity: .55; cursor: default; }
+.mr-ans.mr-in > * { animation: mr-in .6s var(--ease) both; }
+.mr-ans.mr-in > .mr-chain, .mr-ans.mr-in > .mr-why { animation-delay: .1s; }
+.mr-ans.mr-in > .mr-when, .mr-ans.mr-in > .mr-acts { animation-delay: .2s; }
+@keyframes mr-in { from { opacity: 0; transform: translateY(14px); } }
+
+/* The explanation: a heading in the left column, plain prose in the right. */
+.mr-sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 48px; padding: clamp(28px, 4.4vw, 48px) 0; border-top: 1px solid var(--line); }
+@media (min-width: 860px) { .mr-sec { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); } }
+.mr-sec > div { min-width: 0; }
+.mr-sec h2 { margin: 0; font: 650 clamp(22px, 2.3vw, 28px)/1.18 var(--sans); letter-spacing: -.022em; text-wrap: balance; }
+.mr-sec p, .mr-sec li { max-width: 66ch; font: var(--fs-md)/1.62 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
+.mr-sec p { margin: 0 0 14px; }
+.mr-sec p:last-child, .mr-sec ul:last-child, .mr-sec ol:last-child { margin-bottom: 0; }
+.mr-sec strong, .mr-sec b { color: var(--text); font-weight: 600; }
+.mr-sec ul, .mr-sec ol { margin: 0 0 14px; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.mr-sec li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.mr-sec a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.mr-sec a:hover { text-decoration-color: var(--text); }
+.mr-sec p.mr-plain { padding: 14px 16px; border-left: 3px solid var(--line-2); background: var(--bg-2); color: var(--muted); }
+.mr-dates li, .mr-src li { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.mr-dates li > span, .mr-src li > span { flex: 1 1 30ch; min-width: 0; }
+.mr-date { min-width: 12ch; font: 500 13px/2 var(--mono); color: var(--warn); font-variant-numeric: tabular-nums; }
+.mr-src li > a { min-width: 13ch; font-weight: 600; }
+.mr-src li > time { min-width: 11ch; font: 500 12.5px/2.1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums; }
+.mr-src li > span { flex-basis: 100%; }
+.mr-sec p.mr-fine { margin-top: 14px; font-size: var(--fs-sm); color: var(--dim); }
+.mr .i-foot { margin-top: clamp(24px, 4vw, 48px); }
+
+@media (max-width: 560px) {
+  .ins.mr .mr-go { width: 100%; }
+  .ins.mr .mr-q input { width: 100%; }
+  .mr-acts { gap: 0 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mr-ans.mr-in > * { animation: none; }
+  .ins.mr .mr-go, .ins.mr .mr-q input, .mr-main[data-state="busy"] .mr-q input { transition: none; }
+}

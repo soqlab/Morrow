@@ -2,6 +2,8 @@
  * GET /api/public/grade/<domain>). window.MorrowChain.html(result, {compact, domain}) returns the
  * banner markup (chain-deadline.css), or "" when the grade carries no chain check (an older stored
  * grade: re-checking adds it). The words and dates come from the server; nothing is computed here.
+ * The full banner ends with a link to /march-2027, the deadline in plain words; {guide: false}
+ * leaves it out (that page itself).
  */
 (function () {
   "use strict";
@@ -41,7 +43,8 @@
       (c.fix ? '<p class="cd-t"><b>What to do:</b> ' + esc(c.fix) + "</p>" : "") +
       (chain ? '<details><summary>The chain Morrow read</summary><ul class="cd-chain">' + chain + "</ul></details>" : "") +
       '<p class="cd-fine">' + esc(c.leaf_note || "") + (sources ? " Sources, checked " + esc(day(c.checked)) + ": " + sources + "." : "") +
-      (c.board_url ? ' <a href="' + esc(c.board_url) + '">Every dated change on the threat board</a>.' : "") + "</p>" +
+      (c.board_url ? ' <a href="' + esc(c.board_url) + '">Every dated change on the threat board</a>.' : "") +
+      (opts.guide === false ? "" : ' <a href="/march-2027">The deadline in plain words</a>.') + "</p>" +
       "</section>";
   }
   window.MorrowChain = { html: html };
