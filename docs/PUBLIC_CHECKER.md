@@ -400,6 +400,14 @@ Turn off the outbound CT lookup (the handshake still runs):
 MORROW_PUBLIC_CHECK_CT_ENABLED=0
 ```
 
+### Mail servers and port 25
+
+This checker contacts port 443 only. Mail servers are measured by the Web, mail and DNS check
+(backend/services/domain_check.py), which needs outbound port 25. Where the host blocks it, a
+small second server can make those connections instead; set `MORROW_PUBLIC_MAIL_RELAY_URL` and
+`MORROW_PUBLIC_MAIL_RELAY_SECRET` here once it runs. See "Running the mail probe relay" in
+[PUBLIC_GRADE.md](PUBLIC_GRADE.md).
+
 ### From the command line
 
 The same check, through the same code, so the capability is not locked behind

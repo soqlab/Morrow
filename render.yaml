@@ -114,6 +114,14 @@ services:
       # /api/public/domain-health shows the live port-25 state, and the mail row says it was not measured.
       - key: MORROW_PUBLIC_MAIL_CHECK
         value: "0"
+      # The mail probe relay (backend/mail_relay_server.py, docs/PUBLIC_GRADE.md "Running the mail probe
+      # relay"): a second small server on a network where port 25 is open makes the SMTP connections
+      # this one cannot. Both set in the dashboard: the relay's https address, and the secret shared
+      # with it (32 characters or more). Unset, the mail row says "not measured", as it does today.
+      - key: MORROW_PUBLIC_MAIL_RELAY_URL
+        sync: false
+      - key: MORROW_PUBLIC_MAIL_RELAY_SECRET
+        sync: false
       # Email (invitations, account recovery, team sign-in links, new trial request notices) through Resend's SMTP
       # relay; soqlab.com is already verified there. MORROW_SMTP_PASSWORD is a Resend API key.
       # Plain address only: the sender is also the SMTP envelope sender.
