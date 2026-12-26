@@ -116,7 +116,8 @@ def test_a_vendor_on_a_private_address_is_refused_and_never_probed(monkeypatch):
     monkeypatch.setattr(_grade, "probe", lambda *a, **k: pytest.fail("probed an internal address"))
     entry = vendor_check.grade_vendor("intranet.example")
     assert entry["status"] == "refused" and entry["grade"] is None
-    assert "10.0.0.7" in entry["detail"] and "public internet" in entry["detail"]
+    # The kind of address is named, the address itself is not.
+    assert "10.0.0.7" not in entry["detail"] and "public internet" in entry["detail"]
 
 
 def test_an_opted_out_vendor_is_not_checked(monkeypatch):

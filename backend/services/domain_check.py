@@ -663,8 +663,8 @@ def mx_address(host: str) -> Tuple[str, str]:
     for address in addresses:
         reason = _grade.refusal_reason(address, own)
         if reason:
-            return "", (f"{host} resolves to an address this check does not contact ({reason}); "
-                        "it only contacts public addresses")
+            return "", (f"{host} resolves to an address that is not on the public internet ({reason}); "
+                        "this check only contacts public addresses")
     ipv4 = [a for a in addresses if ":" not in str(a)]
     return str((ipv4 or list(addresses))[0]), ""
 

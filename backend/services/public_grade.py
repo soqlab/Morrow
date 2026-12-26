@@ -362,8 +362,8 @@ def resolve_pinned(host: str) -> str:
             # network is not something to tell an anonymous caller.
             raise GradeError(
                 403, "refused_target",
-                f"{host} resolves to an address this check does not contact ({reason}). "
-                "It only contacts public internet addresses.")
+                f"{host} resolves to an address that is not on the public internet ({reason}). "
+                "This check only contacts public internet addresses.")
     ipv4 = [a for a in addresses if ":" not in str(a)]
     return str((ipv4 or list(addresses))[0])
 
