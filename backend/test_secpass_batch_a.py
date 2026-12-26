@@ -341,3 +341,178 @@ def test_a_support_view_is_only_let_onto_allow_listed_paths_as_written():
         assert support_sessions.route_decision("GET", spelled, org)[0] is False, spelled
     spelled_end = "/assets/x%2f..%2f.." + support_sessions.END_PATH.replace("/", "%2f")
     assert support_sessions.route_decision("POST", spelled_end, org)[0] is False
+
+
+# ── 2. Request limits: by client address until a credential has been checked ─────────────────
+
+class _FakeRedis:
+    """Counts like the limiter's Redis does, in a dict, so the Redis path runs without a server."""
+
+    def __init__(self):
+        self.counts = {}
+
+    def pipeline(self, transaction=True):
+        outer = self
+
+        class _Pipe:
+            def __init__(self):
+                self.results = []
+
+            def incr(self, key):
+                outer.counts[key] = outer.counts.get(key, 0) + 1
+                self.results.append(outer.counts[key])
+
+            def expire(self, key, seconds):
+                self.results.append(True)
+
+            def execute(self):
+                return self.results
+
+        return _Pipe()
+
+    def scan_iter(self, match="*", count=500):
+        return iter(list(self.counts))
+
+    def delete(self, *keys):
+        for key in keys:
+            self.counts.pop(key, None)
+
+
+LIMIT = 4
+
+
+@pytest.fixture(params=["memory", "redis"])
+def limited(request, application, monkeypatch):
+    """The request limiter with a small allowance, on the in-process path and on the Redis path."""
+    monkeypatch.setattr(application, "RATE_LIMIT_MAX_REQUESTS", LIMIT)
+    monkeypatch.setattr(application, "_TRUST_PROXY_HEADERS", False)
+    application._requests_by_org.clear()
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.delenv("CELERY_BROKER_URL", raising=False)
+    store = None
+    if request.param == "redis":
+        store = _FakeRedis()
+        monkeypatch.setenv("CELERY_BROKER_URL", "redis://limiter.invalid:6379/0")
+        monkeypatch.setattr(application, "_REDIS_RATE_CLIENT", store)
+        monkeypatch.setattr(application, "_REDIS_RATE_DOWN_UNTIL", [0.0])
+    yield application, store
+    application._requests_by_org.clear()
+
+
+def _ip():
+    """A client address no other test uses (documentation range, RFC 3849)."""
+    token = uuid.uuid4().hex
+    return f"2001:db8::{token[:4]}:{token[4:8]}:{token[8:12]}"
+
+
+def _statuses(application, n, ip, headers=None, path="/auth/config"):
+    return [raw_request(application.app, "GET", path, headers=headers, client_ip=ip)["status"] for _ in range(n)]
+
+
+def _jwt_mode(application, monkeypatch, required=True):
+    monkeypatch.setattr(application, "AUTH_MODE", "jwt")
+    monkeypatch.setattr(application, "AUTH_REQUIRED", required)
+
+
+def test_one_signed_out_client_cannot_use_up_the_allowance_of_the_others(limited, monkeypatch):
+    application, _ = limited
+    _jwt_mode(application, monkeypatch)
+    noisy, quiet = _ip(), _ip()
+    with TestClient(application.app, raise_server_exceptions=False):
+        assert _statuses(application, LIMIT + 3, noisy) == [200] * LIMIT + [429] * 3
+        assert _statuses(application, 2, quiet) == [200, 200]
+
+
+def test_a_signed_out_client_cannot_spend_an_organizations_allowance(limited, monkeypatch):
+    application, _ = limited
+    _jwt_mode(application, monkeypatch)
+    org = str(uuid.uuid4())
+    member = {"Authorization": "Bearer " + _token(application, org_id=org)}
+    with TestClient(application.app, raise_server_exceptions=False):
+        # By header, and by a token that names the organization and that nobody signed.
+        import jwt
+        unsigned = jwt.encode({"sub": "x", "org_id": org, "exp": 4102444800}, "not-the-signing-key-" + "k" * 32, algorithm="HS256")
+        _statuses(application, LIMIT + 2, _ip(), headers={"x-org-id": org})
+        _statuses(application, LIMIT + 2, _ip(), headers={"Authorization": f"Bearer {unsigned}"})
+        assert _statuses(application, 2, _ip(), headers=member, path="/auth/context") == [200, 200]
+
+
+def test_naming_a_new_organization_each_time_does_not_escape_the_limit(limited, monkeypatch):
+    application, store = limited
+    _jwt_mode(application, monkeypatch)
+    ip = _ip()
+    import jwt
+    with TestClient(application.app, raise_server_exceptions=False):
+        by_header = [raw_request(application.app, "GET", "/auth/config", headers={"x-org-id": str(uuid.uuid4())},
+                                 client_ip=ip)["status"] for _ in range(LIMIT + 3)]
+        assert by_header == [200] * LIMIT + [429] * 3
+        other = _ip()
+        by_token = []
+        for _ in range(LIMIT + 3):
+            forged = jwt.encode({"sub": "x", "org_id": str(uuid.uuid4()), "exp": 4102444800}, "not-the-signing-key-" + "k" * 32,
+                                algorithm="HS256")
+            by_token.append(raw_request(application.app, "GET", "/auth/config", headers={"Authorization": f"Bearer {forged}"},
+                                        client_ip=other)["status"])
+        assert by_token == [200] * LIMIT + [429] * 3
+    if store is not None:
+        assert all(key.startswith("morrow:rate:ip:") for key in store.counts), sorted(store.counts)
+
+
+def test_a_verified_token_is_counted_against_its_organization_wherever_it_comes_from(limited, monkeypatch):
+    application, store = limited
+    _jwt_mode(application, monkeypatch)
+    org, other_org = str(uuid.uuid4()), str(uuid.uuid4())
+    member = {"Authorization": "Bearer " + _token(application, org_id=org)}
+    stranger = {"Authorization": "Bearer " + _token(application, org_id=other_org)}
+    with TestClient(application.app, raise_server_exceptions=False):
+        seen = _statuses(application, LIMIT, _ip(), headers=member, path="/auth/context")
+        seen += _statuses(application, 2, _ip(), headers=member, path="/auth/context")
+        assert seen == [200] * LIMIT + [429] * 2
+        assert _statuses(application, 1, _ip(), headers=stranger, path="/auth/context") == [200]
+    if store is not None:
+        assert any(key.startswith(f"morrow:rate:org:{org}:") for key in store.counts), sorted(store.counts)
+
+
+def test_the_limiter_uses_the_resolved_client_address(limited, monkeypatch):
+    application, _ = limited
+    _jwt_mode(application, monkeypatch)
+    proxy = _ip()
+    with TestClient(application.app, raise_server_exceptions=False):
+        # Forwarded headers are not believed unless the deployment says its proxy sets them.
+        spread = [raw_request(application.app, "GET", "/auth/config", headers={"cf-connecting-ip": _ip(), "x-forwarded-for": _ip()},
+                              client_ip=proxy)["status"] for _ in range(LIMIT + 2)]
+        assert spread == [200] * LIMIT + [429] * 2
+        monkeypatch.setattr(application, "_TRUST_PROXY_HEADERS", True)
+        behind = _ip()
+        one_visitor = {"cf-connecting-ip": _ip()}
+        assert _statuses(application, LIMIT + 2, behind, headers=one_visitor) == [200] * LIMIT + [429] * 2
+        assert _statuses(application, 2, behind, headers={"cf-connecting-ip": _ip()}) == [200, 200]
+
+
+def test_a_very_long_organization_id_does_not_become_a_very_long_key(limited, monkeypatch):
+    application, store = limited
+    _jwt_mode(application, monkeypatch)
+    long_org = "o" * 5000
+    member = {"Authorization": "Bearer " + _token(application, org_id=long_org)}
+    with TestClient(application.app, raise_server_exceptions=False):
+        _statuses(application, 1, _ip(), headers=member, path="/auth/context")
+    keys = list(store.counts) if store is not None else list(application._requests_by_org)
+    assert keys and max(len(str(key)) for key in keys) < 400, [len(str(key)) for key in keys]
+
+
+def test_headers_mode_keeps_one_allowance_per_organization_and_client(limited, monkeypatch):
+    application, _ = limited
+    monkeypatch.setattr(application, "AUTH_MODE", "headers")
+    org, other_org = str(uuid.uuid4()), str(uuid.uuid4())
+    ip = _ip()
+    with TestClient(application.app, raise_server_exceptions=False):
+        assert _statuses(application, LIMIT + 2, ip, headers={"x-org-id": org}) == [200] * LIMIT + [429] * 2
+        assert _statuses(application, 2, ip, headers={"x-org-id": other_org}) == [200, 200]
+        assert _statuses(application, 2, _ip(), headers={"x-org-id": org}) == [200, 200]
+
+
+def test_probe_paths_are_not_counted(limited, monkeypatch):
+    application, _ = limited
+    _jwt_mode(application, monkeypatch)
+    with TestClient(application.app, raise_server_exceptions=False):
+        assert _statuses(application, LIMIT + 3, _ip(), path="/health") == [200] * (LIMIT + 3)

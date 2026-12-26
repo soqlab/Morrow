@@ -3459,13 +3459,52 @@ async def audit_write_operations(request: Request, call_next):
 
 
 
+#: Longest organization id that goes into a limiter key; real ones are UUIDs.
+_RATE_ORG_ID_MAX = 128
+#: The in-process limiter forgets idle windows once it holds this many (checked once a window at most).
+_RATE_BUCKETS_MAX = 50_000
+_RATE_PRUNED_AT = [0.0]
+
+
+def _rate_limit_bucket(request: Request) -> tuple[str, str]:
+    """(bucket, organization) the request limiter counts this request against.
+
+    The limiter runs before the sign-in gate, so it decides for itself whose request this is, and it
+    only believes a credential it has checked:
+
+      * a valid organization API key, or (MORROW_AUTH_MODE=jwt) a token whose signature verifies:
+        the organization's own allowance, wherever its members connect from;
+      * anything else: the allowance of the client address (the resolver the traffic monitor uses,
+        which honours MORROW_TRUST_PROXY_HEADERS). An organization named by x-org-id or by a token
+        nobody verified is never used, so a signed-out client can neither spend an organization's
+        allowance, nor everyone's, nor get a fresh one by naming a new organization each time;
+      * headers mode, where the identity headers are the identity by design: one allowance per
+        organization and client address, as before.
+    """
+    bearer = _jwt_token_from_auth_header(request.headers.get("authorization", ""))
+    org = ""
+    if bearer.startswith(_api_keys.TOKEN_PREFIX):
+        org = _api_keys.organization_for_token(bearer)
+    elif AUTH_MODE == "jwt" and bearer and not _support_sessions.looks_like_support_token(bearer):
+        claims, _ = _verified_bearer_claims(request)
+        if claims:
+            org = _extract_org_id_from_payload(claims) or DEFAULT_ORG_ID
+    if org:
+        return f"org:{org[:_RATE_ORG_ID_MAX]}", org
+    ip = _client_ip_for_monitoring(request)
+    if AUTH_MODE != "jwt":
+        org = _extract_org_id_from_request(request)
+        return f"{org[:_RATE_ORG_ID_MAX]}:{ip}", org
+    return f"ip:{ip}", ""
+
+
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
-    if _is_cheap_path(request.url.path) or _is_embed_path(request.url.path):
+    routed_path = _routed_path(request)
+    if _is_cheap_path(routed_path) or _is_embed_path(routed_path):
         return await call_next(request)  # see _is_cheap_path
-    ip = request.client.host if request.client else "unknown"
-    org_id = _extract_org_id_from_request(request)
-    key = f"{org_id}:{ip}"
+    key, org_id = _rate_limit_bucket(request)
+    limited_detail = "Rate limit exceeded for organization." if org_id else "Rate limit exceeded."
     now = time.time()
     redis_url = str(os.getenv("CELERY_BROKER_URL") or os.getenv("REDIS_URL") or "").strip()
     if redis_url and time.monotonic() >= _REDIS_RATE_DOWN_UNTIL[0]:
@@ -3473,7 +3512,7 @@ async def rate_limit(request: Request, call_next):
         try:
             if _REDIS_RATE_CLIENT is None:
                 _REDIS_RATE_CLIENT = redis.Redis.from_url(redis_url, socket_connect_timeout=1, socket_timeout=1)
-            bucket_key = f"morrow:rate:{org_id}:{int(now // RATE_LIMIT_WINDOW_SECONDS)}"
+            bucket_key = f"morrow:rate:{key}:{int(now // RATE_LIMIT_WINDOW_SECONDS)}"
 
             def _incr_bucket() -> int:
                 # INCR and EXPIRE in one MULTI/EXEC: a crash between two separate calls left a counter with no TTL.
@@ -3499,9 +3538,15 @@ async def rate_limit(request: Request, call_next):
                     "source": "redis",
                     "created_at": _now_iso(),
                 })
-                return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded for organization."})
+                return JSONResponse(status_code=429, content={"detail": limited_detail})
             return await call_next(request)
 
+    if len(_requests_by_org) > _RATE_BUCKETS_MAX and (now - _RATE_PRUNED_AT[0]) > RATE_LIMIT_WINDOW_SECONDS:
+        # One window per client address would otherwise be kept for the life of the process.
+        _RATE_PRUNED_AT[0] = now
+        for stale in [k for k, v in list(_requests_by_org.items())
+                      if not v or (now - v[-1]) > RATE_LIMIT_WINDOW_SECONDS]:
+            _requests_by_org.pop(stale, None)
     q = _requests_by_org[key]
     while q and (now - q[0]) > RATE_LIMIT_WINDOW_SECONDS:
         q.popleft()
@@ -3512,7 +3557,7 @@ async def rate_limit(request: Request, call_next):
             "source": "memory",
             "created_at": _now_iso(),
         })
-        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded for organization."})
+        return JSONResponse(status_code=429, content={"detail": limited_detail})
     q.append(now)
     return await call_next(request)
 
