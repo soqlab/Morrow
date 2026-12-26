@@ -130,7 +130,8 @@ def page_name(path: str) -> str:
         return "/{domain}"
     if parts[0] == "r":
         return "/r/{domain}"
-    return "/" + parts[0] if re.fullmatch(r"[a-z][a-z-]{0,30}", parts[0]) else "(other)"
+    # Digits are allowed after the first letter (/march-2027); a first segment is never an id.
+    return "/" + parts[0] if re.fullmatch(r"[a-z][a-z0-9-]{0,30}", parts[0]) else "(other)"
 
 
 def click_label(text: str) -> str:
