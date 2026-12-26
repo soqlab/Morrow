@@ -52,6 +52,8 @@ Settings
 ``MORROW_PUBLIC_MAIL_RELAY_SECRET``     ""    the secret shared with that relay, 32 characters or more
 ``MORROW_PUBLIC_MAIL_RELAY_TIMEOUT``    26    seconds to wait for the relay's answer about one MX host
 ``MORROW_PUBLIC_DOMAIN_IP_PER_MINUTE``  10    whole-domain checks per client IP per minute
+``MORROW_PUBLIC_DOMAIN_IP_PER_HOUR``    60    new checks (not stored answers) one client IP can start in an
+                                              hour; never more than half the whole-service budget
 ``MORROW_PUBLIC_DOMAIN_PER_HOUR``       12    checks of one domain per hour, whoever asks
 ``MORROW_PUBLIC_DOMAIN_GLOBAL_PER_HOUR`` 600  checks per hour, whole service
 The cache period is the public grade's (``MORROW_PUBLIC_GRADE_CACHE_SECONDS``).
@@ -134,6 +136,10 @@ def mail_timeout() -> float:
 
 def ip_per_minute() -> int:
     return int(_grade._num("MORROW_PUBLIC_DOMAIN_IP_PER_MINUTE", 10, 1, 1000))
+
+
+def ip_per_hour() -> int:
+    return _grade.hourly_share(int(_grade._num("MORROW_PUBLIC_DOMAIN_IP_PER_HOUR", 60, 1, 100000)), global_per_hour())
 
 
 def domain_per_hour() -> int:
@@ -1326,6 +1332,11 @@ def check(domain: Any, client_ip: str = "", fresh: bool = False) -> Dict[str, An
                 return cached
         _grade._limit("public_domain_domain", host, domain_per_hour(), 3600.0,
                       f"{host} has been checked {domain_per_hour()} times this hour; the stored answer is the same.")
+        _grade._limit("public_domain_ip_hour", ip_hash, ip_per_hour(), 3600.0,
+                      f"More than {ip_per_hour()} new whole-domain checks an hour from your address. "
+                      "Stored answers still open.")
+        # Spent last: a bad name, an opted-out name, a stored answer and a client over its own
+        # allowance have all been answered above without touching the budget everyone shares.
         _grade._limit("public_domain_global", "all", global_per_hour(), 3600.0,
                       "The whole-domain check is at its hourly limit for everyone. Try again shortly.")
         started = time.monotonic()

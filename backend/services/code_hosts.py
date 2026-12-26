@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 import secrets
 import threading
@@ -209,8 +208,17 @@ def private_servers_allowed() -> bool:
     """MORROW_CODE_HOSTS_ALLOW_PRIVATE=1: a Morrow installed inside a company network may connect to
     the company's own GitLab, Gitea or GitHub Enterprise on internal addresses and non-standard
     ports. Off by default, and must stay off on a shared hosted instance, where it would let any
-    customer point Morrow at the hosting network."""
-    return os.getenv("MORROW_CODE_HOSTS_ALLOW_PRIVATE", "").strip().lower() in ("1", "true", "yes", "on")
+    customer point Morrow at the hosting network. MORROW_ALLOW_PRIVATE_DESTINATIONS=1, the one
+    switch for every such destination, means the same here."""
+    from services import alert_routing
+
+    return alert_routing.private_destinations_allowed(PRIVATE_SERVERS_ENV)
+
+
+PRIVATE_SERVERS_ENV = "MORROW_CODE_HOSTS_ALLOW_PRIVATE"
+#: A redirect is followed only to the same host, only for a GET, and at most this many times.
+MAX_SAME_HOST_REDIRECTS = 3
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 def _require_public_host(host: str) -> None:
@@ -264,16 +272,33 @@ def _http(method: str, url: str, headers: Dict[str, str], body: Any = None, form
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     want_text = raw
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:  # nosec B310  # URLs are fixed https SaaS APIs or a base_url stored only after normalize_base_url forced https
-            body_bytes = resp.read()
-            status = resp.status
-    except urllib.error.HTTPError as exc:
-        body_bytes = exc.read() or b""
-        status = exc.code
-    except (urllib.error.URLError, OSError) as exc:
-        raise CodeHostError(502, f"Could not reach the code host ({exc.__class__.__name__}).") from None
+    hops = 0
+    while True:
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with _open(req) as resp:
+                body_bytes = resp.read(MAX_RESPONSE_BYTES)
+                status = resp.status
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            if 300 <= status < 400:
+                # The token travels with the request, so it only ever goes where it was meant to: a
+                # redirect is followed to the same host (a renamed repository, a branch that
+                # resolves to a commit) and nowhere else, and each hop is checked like the first.
+                target = _same_host_redirect(url, exc.headers.get("Location") if exc.headers else "")
+                exc.close()
+                if method == "GET" and target and hops < MAX_SAME_HOST_REDIRECTS:
+                    url, hops = target, hops + 1
+                    continue
+                raise CodeHostError(502, "The code host redirected the request to another address; "
+                                         "a redirect off the host is not followed.") from None
+            body_bytes = exc.read(MAX_RESPONSE_BYTES) or b""
+        except (urllib.error.URLError, OSError) as exc:
+            refused = getattr(exc, "kind", "") and str(getattr(exc, "reason", "") or "")
+            if refused:
+                raise CodeHostError(400, f"The code host address was refused: {refused}.") from None
+            raise CodeHostError(502, f"Could not reach the code host ({exc.__class__.__name__}).") from None
+        break
     if want_text and status < 400:
         return status, body_bytes.decode("utf-8", "replace")
     try:
@@ -283,6 +308,28 @@ def _http(method: str, url: str, headers: Dict[str, str], body: Any = None, form
     if status >= 400 and status not in allow:
         raise _http_error(status, payload)
     return status, payload
+
+
+def _open(req: urllib.request.Request):
+    """The one place this module connects. Through the shared destination guard
+    (services/alert_routing.open_url): the host is resolved once, must resolve only to public
+    addresses, is connected to at that address, and no redirect is followed here. With private
+    servers allowed (see private_servers_allowed) it connects by name, still without redirects."""
+    from services import alert_routing
+
+    return alert_routing.open_url(req, timeout=TIMEOUT_S, older_switches=(PRIVATE_SERVERS_ENV,))
+
+
+def _same_host_redirect(url: str, location: Any) -> str:
+    """The redirect target when it stays on the same https host and port, else ""."""
+    try:
+        target = urllib.parse.urljoin(url, str(location or "").strip())
+        here, there = urllib.parse.urlsplit(url), urllib.parse.urlsplit(target)
+        same = (there.scheme == here.scheme and (there.hostname or "").lower() == (here.hostname or "").lower()
+                and (there.port or 443) == (here.port or 443) and not there.username and not there.password)
+    except ValueError:
+        return ""
+    return target if location and same else ""
 
 
 def _http_error(status: int, payload: Any) -> CodeHostError:

@@ -63,7 +63,7 @@ digest.
 
 | Service | What it is |
 | --- | --- |
-| `backend` | Morrow API (uvicorn), SQLite in a named volume, `MORROW_AUTH_MODE=headers`, `MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=1`, `MORROW_CODE_HOSTS_ALLOW_PRIVATE=1`. Published on `127.0.0.1:18000`. |
+| `backend` | Morrow API (uvicorn), SQLite in a named volume, `MORROW_AUTH_MODE=headers`, `MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS=1`, `MORROW_ALLOW_PRIVATE_DESTINATIONS=1` (the stack's targets are on a private Docker network), `MORROW_CODE_HOSTS_ALLOW_PRIVATE=1`. Published on `127.0.0.1:18000`. |
 | `dns` | dnsmasq. The backend resolves through it, so domain verification reads a real TXT record. |
 | `strongswan-pq`, `strongswan-classic` | `backend/tests/fixtures/strongswan`, as `vpn.e2e.morrow.test` and `vpn-classic.e2e.morrow.test` |
 | `nginx` | nginx 1.29 / OpenSSL 3.5, `nginx.e2e.morrow.test:443`, RSA-2048 certificate, key-exchange groups from `state/nginx-groups.conf` |

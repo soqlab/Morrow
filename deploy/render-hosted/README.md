@@ -100,6 +100,16 @@ which every scan path calls, and a context that lost its organization is refused
 through. To let a trusted organization (a signed pilot, your own) scan anything, add its id to
 `MORROW_SCAN_UNRESTRICTED_ORGS` (comma-separated).
 
+Proving a domain shows who controls its DNS, and that person can point a name in it anywhere. So
+with the limit on, a scan resolves the name once, refuses it when any answer is an address inside
+the server's own network (loopback, private, link-local, carrier NAT, the server's own addresses,
+and their IPv6-mapped forms), and connects the TLS, SSH and IKE probes to the address it checked.
+The same check covers every address a customer types in: webhooks, Slack and Teams, ticket
+systems, mail servers, vaults, model endpoints, code hosts and certificate sources are reached
+over https on a public address only, without following redirects. `MORROW_ALLOW_PRIVATE_DESTINATIONS`
+turns all of this off for an installation inside a company network. Leave it unset here;
+`render.yaml` does not set it.
+
 What it does not stop: the owner of a verified domain can point a name under it at any address.
 The scan then reaches that address, from an account tied to a verified domain and an email
 address, with the trial caps applied.

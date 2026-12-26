@@ -26,6 +26,12 @@ def _require_http_url(url: str) -> None:
         raise ValueError("webhook URL must be http(s)")
 
 
+def _alert_routing():
+    from services import alert_routing
+
+    return alert_routing
+
+
 # ── Teams ─────────────────────────────────────────────────────────────────────
 
 def send_teams_alert(
@@ -114,13 +120,17 @@ def send_teams_alert(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310  # webhook URL scheme checked to http/https above
-            body = resp.read().decode()
-        return {"ok": True, "status": resp.status, "body": body[:200]}
+        # A customer's URL: public addresses only, no redirect followed, and the answer is not
+        # handed back (services/alert_routing.open_url).
+        with _alert_routing().open_url(req, timeout=10) as resp:
+            resp.read(2048)
+        return {"ok": True, "status": resp.status}
     except urllib.error.HTTPError as e:
-        return {"ok": False, "error": f"HTTP {e.code}: {e.reason}", "status": e.code}
+        return {"ok": False, "error": f"HTTP {e.code}", "status": e.code}
+    except (OSError, urllib.error.URLError) as ex:
+        return {"ok": False, "error": _alert_routing().transport_error(ex)}
     except Exception as ex:
-        return {"ok": False, "error": str(ex)[:200]}
+        return {"ok": False, "error": f"Send failed: {ex.__class__.__name__}"}
 
 
 def test_teams_webhook(webhook_url: str) -> Dict[str, Any]:
@@ -275,10 +285,14 @@ def fire_alert(
             _payload = _json.dumps({"text": title, "blocks": _blocks}).encode()
             _require_http_url(slack_webhook)
             _req = _ur.Request(slack_webhook, data=_payload, headers={"Content-Type": "application/json"})
-            with _ur.urlopen(_req, timeout=8) as r:  # nosec B310  # webhook URL scheme checked to http/https above
+            with _alert_routing().open_url(_req, timeout=8) as r:
                 results["channels"]["slack"] = {"ok": True, "status": r.status}
+        except urllib.error.HTTPError as ex:
+            results["channels"]["slack"] = {"ok": False, "error": f"HTTP {ex.code}", "status": ex.code}
+        except (OSError, urllib.error.URLError) as ex:
+            results["channels"]["slack"] = {"ok": False, "error": _alert_routing().transport_error(ex)}
         except Exception as ex:
-            results["channels"]["slack"] = {"ok": False, "error": str(ex)[:100]}
+            results["channels"]["slack"] = {"ok": False, "error": f"Send failed: {ex.__class__.__name__}"}
 
     if teams_webhook:
         results["channels"]["teams"] = send_teams_alert(

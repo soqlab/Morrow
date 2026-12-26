@@ -446,40 +446,54 @@ def _post_json(
     timeout_s: int = 10,
     max_read_bytes: int = 2048,
 ) -> tuple[int, str]:
-    """POST JSON and return (http_status, response_excerpt).
+    """POST JSON and return (http_status, ""). The second value is kept for callers; it is always empty.
 
-    Notes:
-    - For 2xx responses, we still read up to max_read_bytes so we can capture a snippet for debugging.
-    - For non-2xx responses urllib raises HTTPError; callers should handle it and can still read the body.
+    The URL is one a customer configured, so it goes through the shared destination guard
+    (services/alert_routing.open_url): a public address only, connected to as checked, no redirect
+    followed. What the receiver answers is read and dropped: the delivery log records that an event
+    was delivered and with which status, never what the far end said.
+    A non-2xx answer (a redirect included) raises HTTPError, a refused destination URLError.
     """
-    # Webhook URLs are user-configured, and the response excerpt is stored: a file:// URL would
-    # read a local file into the delivery log. Only http(s) is ever opened.
+    from services import alert_routing
+
     if not str(url).lower().startswith(("https://", "http://")):
         raise ValueError("webhook URL must be http(s)")
     headers = {"Content-Type": "application/json", "X-Morrow-Event": event_type}
     if secret:
         headers["X-Morrow-Signature"] = _hmac_sig(secret, body)
     req = request.Request(url, data=body, headers=headers, method="POST")
-    with request.urlopen(req, timeout=timeout_s) as resp:  # nosec B310  # scheme checked to http/https above
+    with alert_routing.open_url(req, timeout=timeout_s) as resp:
         code = int(getattr(resp, "status", 200) or 200)
-        excerpt = ""
         try:
-            raw = resp.read(max(0, int(max_read_bytes)))
-            if raw:
-                excerpt = raw.decode("utf-8", "ignore")[: int(max_read_bytes)]
+            resp.read(max(0, int(max_read_bytes)))
         except Exception:
-            excerpt = ""
-        return code, excerpt
+            pass
+        return code, ""
 
 
 def _read_http_error_excerpt(e: urlerror.HTTPError, max_read_bytes: int = 2048) -> str:
+    """Drain and close an error answer. Nothing of it is kept (see _post_json)."""
     try:
-        raw = e.read(max(0, int(max_read_bytes)))
-        if raw:
-            return raw.decode("utf-8", "ignore")[: int(max_read_bytes)]
+        e.read(max(0, int(max_read_bytes)))
+    except Exception:
+        pass
+    try:
+        e.close()
     except Exception:
         pass
     return ""
+
+
+def _delivery_error(exc: BaseException) -> str:
+    """What the delivery log says about a failed send: a status or a fixed phrase, never the far end's words."""
+    from services import alert_routing
+
+    if isinstance(exc, urlerror.HTTPError):
+        code = int(getattr(exc, "code", 0) or 0)
+        return f"HTTP {code}" + (" (redirects are not followed)" if 300 <= code < 400 else "")
+    if isinstance(exc, (OSError, urlerror.URLError)):
+        return alert_routing.transport_error(exc)
+    return str(exc)[:200]
 
 
 def _backoff_seconds(attempts: int, base: float = 5.0, cap: float = 3600.0, jitter: float = 0.2) -> float:
@@ -618,7 +632,7 @@ def drain_webhook_delivery_queue(limit: int = 200, max_attempts: int = 5) -> Dic
                 row_id,
                 status="failed",
                 http_status=code,
-                error_text=str(e),
+                error_text=_delivery_error(e),
                 response_excerpt=excerpt,
                 next_attempt_at=next_iso,
             )
@@ -632,7 +646,7 @@ def drain_webhook_delivery_queue(limit: int = 200, max_attempts: int = 5) -> Dic
                 row_id,
                 status="failed",
                 http_status=0,
-                error_text=str(e),
+                error_text=_delivery_error(e),
                 response_excerpt="",
                 next_attempt_at=next_iso,
             )
@@ -878,11 +892,11 @@ def deliver_test_ping(webhook_id: int) -> dict:
     except urlerror.HTTPError as e:
         code = int(getattr(e, "code", 0) or 0)
         excerpt = _read_http_error_excerpt(e)
-        update_webhook_event(row_id, status="failed", http_status=code, error_text=str(e), response_excerpt=excerpt)
-        return {"ok": False, "row_id": row_id, "http_status": code, "response_excerpt": excerpt, "error": str(e)}
+        update_webhook_event(row_id, status="failed", http_status=code, error_text=_delivery_error(e), response_excerpt=excerpt)
+        return {"ok": False, "row_id": row_id, "http_status": code, "response_excerpt": excerpt, "error": _delivery_error(e)}
     except Exception as e:
-        update_webhook_event(row_id, status="failed", http_status=0, error_text=str(e), response_excerpt="")
-        return {"ok": False, "row_id": row_id, "error": str(e)}
+        update_webhook_event(row_id, status="failed", http_status=0, error_text=_delivery_error(e), response_excerpt="")
+        return {"ok": False, "row_id": row_id, "error": _delivery_error(e)}
 
 
 def retry_pending_deliveries(limit: int = 50, max_attempts: int = 5) -> Dict[str, Any]:

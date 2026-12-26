@@ -34,16 +34,23 @@ def _http_post(url: str, payload: Dict[str, Any],
         raise ValueError("ticketing URL must be http(s)")
     data = json.dumps(payload).encode()
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    from services import alert_routing
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310  # scheme checked to http/https above
-            body = resp.read().decode("utf-8", "replace")
+        # The ticket system's address is one a customer configured: public addresses only, no
+        # redirect followed (services/alert_routing.open_url).
+        with alert_routing.open_url(req, timeout=timeout) as resp:
+            body = resp.read(262144).decode("utf-8", "replace")
             return resp.status, json.loads(body) if body.strip() else {}
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", "replace")
+        body = exc.read(65536).decode("utf-8", "replace")
         try:
-            return exc.code, json.loads(body)
+            parsed = json.loads(body)
         except Exception:
-            return exc.code, {"error": body[:500]}
+            parsed = None
+        # A ticket system's own structured error is kept (it names the field it rejected); a body
+        # that is not JSON is not a ticket system answering, and is not repeated.
+        return exc.code, parsed if isinstance(parsed, dict) else {"error": f"HTTP {exc.code}"}
 
 
 def _severity_to_priority_jira(severity: str) -> str:

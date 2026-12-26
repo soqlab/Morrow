@@ -32,6 +32,10 @@ import pytest
 from services import secrets_scanner
 from services.secrets_scanner import scan_azure_key_vault
 
+# The fake server these tests talk to is on 127.0.0.1, which the server refuses as a destination by
+# default. They run as an installation inside a company network does: with the documented switch.
+pytestmark = pytest.mark.usefixtures("allow_private_destinations")
+
 TENANT = "tenant-123"
 CLIENT_ID = "client-123"
 CLIENT_SECRET = "secret-123"

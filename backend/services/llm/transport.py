@@ -11,6 +11,7 @@ request off the destination the tenant approved).
 
 from __future__ import annotations
 
+import contextvars
 import json
 import socket
 import time
@@ -34,9 +35,38 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
                        remedy="Point the base URL straight at the API endpoint; redirects are not followed.")
 
 
+#: The checked address the next `_open` connects to, when the endpoint is one an organization
+#: supplied (see `_attempt`). None for the operator's own endpoint: connect by name, as configured.
+_PINNED_ADDRESS: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("llm_pinned_address", default=None)
+
+
 def _opener() -> urllib.request.OpenerDirector:
     # ProxyHandler({}) disables proxy discovery for this opener only.
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    handlers: List[Any] = [urllib.request.ProxyHandler({}), _NoRedirect()]
+    address = _PINNED_ADDRESS.get()
+    if address:
+        from services import alert_routing
+
+        handlers += alert_routing.pinned_handlers(address)
+    return urllib.request.build_opener(*handlers)
+
+
+def _checked_address(url: str, provider: str) -> Optional[str]:
+    """The one address to connect to for an endpoint an organization supplied, or an LLMError.
+
+    An organization's administrator writes this URL, so it gets the same check as a webhook
+    (services/alert_routing.vet_destination): https, the standard port, and a host that resolves
+    only to public addresses. An installation that sets MORROW_ALLOW_PRIVATE_DESTINATIONS=1 keeps
+    its model server inside its own network; None then means connect by name.
+    """
+    from services import alert_routing
+
+    try:
+        return alert_routing.vet_destination(url)[1]
+    except alert_routing.DestinationRefused as refused:
+        raise LLMError(BAD_REQUEST, f"The model endpoint was refused: {refused.reason}.", provider=provider,
+                       remedy="Use an https endpoint on the public internet, or run Morrow inside your own "
+                              "network with MORROW_ALLOW_PRIVATE_DESTINATIONS=1.") from None
 
 
 def _open(url: str, body: bytes, headers: Dict[str, str], timeout: float, method: str = "POST"):
@@ -85,7 +115,9 @@ _sleep = time.sleep  # a seam, so retry tests do not actually wait
 
 
 def _attempt(url: str, body: bytes, headers: Dict[str, str], timeout: float,
-             provider: str) -> Tuple[int, Any]:
+             provider: str, tenant: bool = False) -> Tuple[int, Any]:
+    address = _checked_address(url, provider) if tenant else None
+    token = _PINNED_ADDRESS.set(address)
     try:
         return 200, _open(url, body, headers, timeout)
     except urllib.error.HTTPError as exc:
@@ -110,6 +142,8 @@ def _attempt(url: str, body: bytes, headers: Dict[str, str], timeout: float,
     except Exception:
         raise LLMError(CONNECTION, f"Could not reach {provider or 'the provider'}.", provider=provider,
                        remedy="Check the base URL, DNS and outbound network from this host.") from None
+    finally:
+        _PINNED_ADDRESS.reset(token)
 
 
 def _with_retries(call, retries: int):
@@ -126,13 +160,17 @@ def _with_retries(call, retries: int):
 
 
 def post_json(url: str, payload: Dict[str, Any], *, headers: Optional[Dict[str, str]] = None,
-              timeout: float = 60, retries: int = 2, provider: str = "") -> Dict[str, Any]:
-    """POST JSON, return parsed JSON. Retries rate limits, timeouts and 5xx."""
+              timeout: float = 60, retries: int = 2, provider: str = "", tenant: bool = False) -> Dict[str, Any]:
+    """POST JSON, return parsed JSON. Retries rate limits, timeouts and 5xx.
+
+    ``tenant`` is True when the settings came from an organization rather than from this
+    installation's environment: the endpoint is then checked and pinned (see `_checked_address`).
+    """
     body = json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
     sent = {"Content-Type": "application/json", "Accept": "application/json", **(headers or {})}
 
     def once() -> Dict[str, Any]:
-        response = _attempt(url, body, sent, timeout, provider)[1]
+        response = _attempt(url, body, sent, timeout, provider, tenant)[1]
         try:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
         finally:
@@ -158,7 +196,7 @@ def post_json(url: str, payload: Dict[str, Any], *, headers: Optional[Dict[str, 
 
 
 def post_lines(url: str, payload: Dict[str, Any], *, headers: Optional[Dict[str, str]] = None,
-               timeout: float = 60, retries: int = 2, provider: str = "") -> List[str]:
+               timeout: float = 60, retries: int = 2, provider: str = "", tenant: bool = False) -> List[str]:
     """POST JSON and return the response's decoded lines.
 
     Used for the providers' streaming wire protocols. The lines are collected
@@ -170,7 +208,7 @@ def post_lines(url: str, payload: Dict[str, Any], *, headers: Optional[Dict[str,
     sent = {"Content-Type": "application/json", "Accept": "text/event-stream", **(headers or {})}
 
     def once() -> List[str]:
-        response = _attempt(url, body, sent, timeout, provider)[1]
+        response = _attempt(url, body, sent, timeout, provider, tenant)[1]
         lines: List[str] = []
         total = 0
         try:

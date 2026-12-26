@@ -60,7 +60,7 @@ def create_discovery_router(
     @_limit("6/minute")
     def api_scan_ike(req: IkeScanRequest, request: Request):
         """Scan IKEv2 (IPsec VPN) responders: accepted transforms, RFC 9370 / ML-KEM key exchange."""
-        require_role(request, allowed_roles=["viewer", "operator", "admin"],
+        require_role(request, allowed_roles=["operator", "admin"],
                      action="scan.ike", resource_type="scan", resource_id="")
         from ike_scanner import parse_target, scan_ike
 

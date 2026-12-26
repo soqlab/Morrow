@@ -67,7 +67,9 @@ services:
       MORROW_VAULT_MASTER_KEY: ${MORROW_E2E_VAULT_KEY:?run gen-state.sh and export MORROW_E2E_VAULT_KEY}
       # Hosted-style scope control: scans only reach hosts under DNS-verified domains.
       MORROW_SCAN_REQUIRE_VERIFIED_DOMAINS: "1"
-      # A company-network install: Prometheus and the other services are on private addresses.
+      # A company-network install: Prometheus and the other services are on private addresses, and
+      # so are the hosts this stack scans under its verified domain.
+      MORROW_ALLOW_PRIVATE_DESTINATIONS: "1"
       MORROW_CODE_HOSTS_ALLOW_PRIVATE: "1"
       PER_TARGET_TIMEOUT: "20"
       ENABLE_INPROCESS_SCHEDULER: "0"

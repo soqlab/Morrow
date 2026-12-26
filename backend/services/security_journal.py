@@ -48,6 +48,95 @@ class JournalUnavailable(RuntimeError):
     pass
 
 
+# â”€â”€ Refusals of callers nobody has identified â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+#
+# A 401 or a 429 answered to a caller with no verified identity costs that caller nothing, and each one
+# used to become a row kept for days (traffic) or months (authentication). They are now counted, and
+# only a sample is written: the first few from each address in an hour, up to a total for the hour.
+# The count is in health(); what was refused for a signed-in account or organization is never sampled.
+
+REFUSAL_WINDOW_SECONDS = 3600.0
+_REFUSAL_ADDRESSES_MAX = 4096
+_refusal_lock = threading.Lock()
+_refusals = {"started": 0.0, "since": "", "kinds": {}, "addresses": {}, "reported": True}
+_refusal_totals = {}
+
+
+def _whole(name, default, low, high):
+    try:
+        return max(low, min(high, int(os.getenv(name, str(default)) or default)))
+    except ValueError:
+        return default
+
+
+def refusal_rows_per_address():
+    return _whole("MORROW_JOURNAL_REFUSALS_PER_ADDRESS", 5, 0, 1000)
+
+
+def refusal_rows_per_hour():
+    return _whole("MORROW_JOURNAL_REFUSALS_PER_HOUR", 120, 0, 100000)
+
+
+def _refusal_source(source_ip):
+    """One entry per IPv4 address or per IPv6 /64: a caller cannot get a fresh allowance by moving
+    inside the block it was given."""
+    try:
+        ip = ipaddress.ip_address(str(source_ip or ""))
+    except ValueError:
+        return ""
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.IPv6Address(int(ip) >> 64 << 64)) + "/64"
+    return str(ip)
+
+
+def _report_refusals(window):
+    kinds = {kind: item for kind, item in window["kinds"].items() if item["seen"] > item["journaled"]}
+    if kinds and not window["reported"]:
+        logger.warning("Security journal: refusals counted and not written as rows since %s: %s", window["since"],
+                       ", ".join(f"{kind} {item['seen'] - item['journaled']} of {item['seen']}" for kind, item in sorted(kinds.items())))
+    window["reported"] = True
+
+
+def journal_refusal(kind, source_ip):
+    """Count one refusal of a caller with no verified identity. True when it should also be a row."""
+    now = time.monotonic()
+    with _refusal_lock:
+        if not _refusals["started"] or now - _refusals["started"] >= REFUSAL_WINDOW_SECONDS:
+            _report_refusals(_refusals)
+            _refusals.update(started=now, since=_now(), kinds={}, addresses={}, reported=False)
+        item = _refusals["kinds"].setdefault(kind, {"seen": 0, "journaled": 0})
+        total = _refusal_totals.setdefault(kind, {"seen": 0, "journaled": 0})
+        item["seen"] += 1
+        total["seen"] += 1
+        key = (kind, _refusal_source(source_ip))
+        used = _refusals["addresses"].get(key)
+        if used is None and len(_refusals["addresses"]) >= _REFUSAL_ADDRESSES_MAX:
+            return False  # more addresses than are remembered in one hour: counted, not written
+        if (used or 0) >= refusal_rows_per_address() or item["journaled"] >= refusal_rows_per_hour():
+            return False
+        _refusals["addresses"][key] = (used or 0) + 1
+        item["journaled"] += 1
+        total["journaled"] += 1
+        return True
+
+
+def refusal_counts():
+    """What this process refused without a verified identity: this hour, and since it started."""
+    with _refusal_lock:
+        return {"since": _refusals["since"], "window_seconds": int(REFUSAL_WINDOW_SECONDS),
+                "rows_per_address": refusal_rows_per_address(), "rows_per_hour": refusal_rows_per_hour(),
+                "this_window": {kind: dict(item) for kind, item in _refusals["kinds"].items()},
+                "since_start": {kind: dict(item) for kind, item in _refusal_totals.items()}}
+
+
+def reset_refusal_counts():
+    with _refusal_lock:
+        _refusals.update(started=0.0, since="", kinds={}, addresses={}, reported=True)
+        _refusal_totals.clear()
+
+
 def _key():
     value = store._feature_dsn() if store.postgres_enabled() else store._sqlite_path()
     return store.dialect() + ":" + hashlib.sha256(str(value).encode()).hexdigest()
@@ -400,6 +489,8 @@ def health(*, verify_writes=False):
     return {"status": "degraded" if not readable or failed or (verify_writes and not insert_permission_verified) else "available", "backend": store.dialect(),
             "readable": readable, "writes": writes, "insert_permission_verified": insert_permission_verified,
             "auth_retention_days": _days("auth"), "traffic_retention_days": _days("traffic"),
+            "unidentified_refusals": refusal_counts(),
+            "unidentified_row_ceilings": {"auth": unidentified_ceiling("auth"), "traffic": unidentified_ceiling("traffic")},
             "scope": "Durable metadata, not tamper-proof storage or a complete click/session recording"}
 
 
@@ -450,12 +541,49 @@ def _delete_batch(conn, table, cutoff, size):
     return int(conn.execute(sql, (cutoff, int(size))).rowcount or 0)
 
 
+# Rows that carry no verified identity are the ones anybody on the internet can cause, so they also
+# have a ceiling on their number: past it the oldest go first, whatever their age. Rows tied to an
+# account or an organization are never removed by the ceiling; only their retention time removes them.
+_UNIDENTIFIED = {"auth": ("platform_auth_events", "user_id = '' AND organization_id = ''"),
+                 "traffic": ("platform_request_events", "authenticated = 0 AND organization_id = ''")}
+
+
+def unidentified_ceiling(kind):
+    """The most rows without a verified identity that are kept (0 = no ceiling)."""
+    if kind == "auth":
+        return _whole("MORROW_AUTH_LOG_MAX_UNIDENTIFIED_ROWS", 100000, 0, 100000000)
+    return _whole("MORROW_TRAFFIC_MAX_UNIDENTIFIED_ROWS", 300000, 0, 100000000)
+
+
+def _over_ceiling_cutoff(conn, kind):
+    """created_at of the newest unidentified row that is past the ceiling, or None when under it.
+    Walks the time index from the newest row for at most `ceiling` matching rows."""
+    ceiling = unidentified_ceiling(kind)
+    if not ceiling:
+        return None
+    table, where = _UNIDENTIFIED[kind]
+    if int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]) <= ceiling:  # nosec B608  # one of the two constants above
+        return None
+    row = conn.execute(f"SELECT created_at FROM {table} WHERE {where} ORDER BY created_at DESC LIMIT 1 OFFSET ?",  # nosec B608  # table and condition are the two constants above; the offset is bound
+                       (int(ceiling),)).fetchone()
+    return row[0] if row else None
+
+
+def _delete_over_ceiling(conn, kind, cutoff, size):
+    table, where = _UNIDENTIFIED[kind]
+    row_id = "ctid" if store.postgres_enabled() else "rowid"
+    sql = (f"DELETE FROM {table} WHERE {row_id} IN "  # nosec B608  # table, condition and row identifier are constants; cutoff and size are bound
+           f"(SELECT {row_id} FROM {table} WHERE {where} AND created_at <= ? ORDER BY created_at LIMIT ?)")
+    return int(conn.execute(sql, (cutoff, int(size))).rowcount or 0)
+
+
 def prune(budget_seconds=None, flush=True):
     """Delete expired rows in bounded batches until the backlog is gone or the budget is spent.
 
     All reads independently apply the same TTL, so a row that is still here past its cutoff is
-    never served. Returns {"auth": n, "traffic": n, "backlog": bool, "seconds": float}; `backlog`
-    is True when the budget ran out with rows still expired.
+    never served. Rows without a verified identity are then cut back to their ceiling, oldest first.
+    Returns {"auth": n, "traffic": n, "over_ceiling": {"auth": n, "traffic": n}, "backlog": bool,
+    "seconds": float}; `backlog` is True when the budget ran out with rows still to remove.
     """
     if flush:
         flush_pending()
@@ -463,6 +591,7 @@ def prune(budget_seconds=None, flush=True):
     budget = float(_PRUNE_BUDGET_SECONDS if budget_seconds is None else budget_seconds)
     started = time.monotonic()
     deleted = {"auth": 0, "traffic": 0}
+    over = {"auth": 0, "traffic": 0}
     backlog = False
     with store.feature_conn() as conn:
         for kind, table in (("auth", "platform_auth_events"), ("traffic", "platform_request_events")):
@@ -481,5 +610,19 @@ def prune(budget_seconds=None, flush=True):
                 _record_batch(kind, size, elapsed)
                 if removed < size:  # fewer than asked for: nothing expired is left
                     break
+        for kind in ("auth", "traffic"):
+            cutoff = _over_ceiling_cutoff(conn, kind)
+            while cutoff is not None:
+                if budget - (time.monotonic() - started) <= 0:
+                    backlog = True
+                    break
+                size = _prune_batch_size(kind)
+                batch_started = time.monotonic()
+                removed = _delete_over_ceiling(conn, kind, cutoff, size)
+                conn.commit()
+                over[kind] += removed
+                _record_batch(kind, size, time.monotonic() - batch_started)
+                if removed < size:
+                    break
     mark_success("retention")
-    return {**deleted, "backlog": backlog, "seconds": round(time.monotonic() - started, 3)}
+    return {**deleted, "over_ceiling": over, "backlog": backlog, "seconds": round(time.monotonic() - started, 3)}

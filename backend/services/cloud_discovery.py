@@ -35,17 +35,25 @@ def _require_http_url(url: str) -> None:
         raise ValueError("cloud API URL must be http(s)")
 
 
+_MAX_RESPONSE = 8 * 1024 * 1024
+
+
+def _guarded_open(req, timeout: float = 12):
+    """Every URL here is a cloud provider's API or one a customer's key file names (token_uri): public
+    addresses only, connected to as checked, no redirect followed (services/alert_routing.open_url)."""
+    from services import alert_routing
+
+    return alert_routing.open_url(req, timeout=timeout)
+
+
 def _http_get(url: str, headers: Dict[str, str] = None, timeout: int = 12) -> Dict[str, Any]:
     _require_http_url(url)
     req = urllib.request.Request(url, headers=headers or {}, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310  # scheme checked to http/https above
-            return json.loads(r.read().decode())
+        with _guarded_open(req, timeout=timeout) as r:
+            return json.loads(r.read(_MAX_RESPONSE).decode())
     except urllib.error.HTTPError as e:
-        body = ""
-        try: body = e.read().decode()[:300]
-        except Exception: pass
-        raise RuntimeError(f"HTTP {e.code}: {body}") from e
+        raise RuntimeError(f"HTTP {e.code}") from None
 
 
 def _http_post(url: str, data: dict, headers: Dict[str, str] = None, timeout: int = 12) -> Dict[str, Any]:
@@ -56,13 +64,10 @@ def _http_post(url: str, data: dict, headers: Dict[str, str] = None, timeout: in
     _require_http_url(url)
     req = urllib.request.Request(url, data=payload, headers=hdrs, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310  # scheme checked to http/https above
-            return json.loads(r.read().decode())
+        with _guarded_open(req, timeout=timeout) as r:
+            return json.loads(r.read(_MAX_RESPONSE).decode())
     except urllib.error.HTTPError as e:
-        body = ""
-        try: body = e.read().decode()[:300]
-        except Exception: pass
-        raise RuntimeError(f"HTTP {e.code}: {body}") from e
+        raise RuntimeError(f"HTTP {e.code}") from None
 
 
 # ── AWS SigV4 signing ──────────────────────────────────────────────────────────
@@ -295,7 +300,9 @@ def _gcp_get_access_token(service_account_json: Dict[str, Any]) -> str:
         priv_key_pem = service_account_json["private_key"].encode()
         private_key = serialization.load_pem_private_key(priv_key_pem, password=None)
         client_email = service_account_json["client_email"]
-        token_uri = service_account_json.get("token_uri", "https://oauth2.googleapis.com/token")
+        from services import alert_routing
+
+        token_uri = alert_routing.google_key_file(service_account_json).get("token_uri") or alert_routing.GOOGLE_TOKEN_URI
 
         now = int(_time.time())
         header = base64.urlsafe_b64encode(json.dumps({"alg":"RS256","typ":"JWT"}).encode()).rstrip(b"=")

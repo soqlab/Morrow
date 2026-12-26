@@ -21,6 +21,11 @@ os.environ.setdefault("MORROW_ADMIN_PASSWORD", "changeme123!")
 os.environ.setdefault("MORROW_VAULT_MASTER_KEY", "cHFjLXNjYW5uZXItdGVzdC1vbmx5LWtleS0zMmJ5dGU=")
 # The league tick downloads the Tranco list when it is stale; tests never reach the network for it.
 os.environ.setdefault("MORROW_LEAGUE_TRANCO_SIZE", "0")
+# On a running server the public lists and counts are rebuilt behind the reader, at most once every
+# 30 seconds (services/built_cache.py). A test stores a grade and reads the list on the next line, so
+# here a change is rebuilt inside the next read. test_secpass_batch_b_avail.py turns the interval
+# back on for the tests that are about it.
+os.environ.setdefault("MORROW_PUBLIC_LISTS_REBUILD_SECONDS", "0")
 
 
 def _isolate_test_database():
@@ -153,6 +158,20 @@ def _restore_database_selection_between_modules():
     _reload("db", "events", "app")
 
 
+@pytest.fixture
+def allow_private_destinations(monkeypatch):
+    """Run this test as an installation inside a company network.
+
+    By default the server only connects to public internet addresses when the destination comes
+    from a customer or an integration setting (services/alert_routing.py). A test that stands a
+    fake server up on 127.0.0.1, or fakes the socket and never resolves a name, opts in through
+    the same documented switch such an installation sets: MORROW_ALLOW_PRIVATE_DESTINATIONS=1.
+    Use it per test, or for a whole module with
+    ``pytestmark = pytest.mark.usefixtures("allow_private_destinations")``.
+    """
+    monkeypatch.setenv("MORROW_ALLOW_PRIVATE_DESTINATIONS", "1")
+
+
 @pytest.fixture(autouse=True)
 def _fresh_rate_limit_window():
     """Start every test with an empty per-organization rate-limit window.
@@ -173,6 +192,11 @@ def _fresh_rate_limit_window():
                     client.delete(*keys)
             except Exception:
                 pass  # Redis gone: the limiter falls back to memory, cleared above.
+    # The journal writes a row for the first few refusals an address earns in an hour and counts the
+    # rest (services/security_journal.journal_refusal). Every test here comes from the same address.
+    journal = sys.modules.get("services.security_journal")
+    if journal is not None:
+        journal.reset_refusal_counts()
     yield
 
 

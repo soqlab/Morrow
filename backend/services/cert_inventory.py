@@ -45,7 +45,6 @@ from __future__ import annotations
 import base64
 import email.utils
 import json
-import os
 import re
 import secrets
 import threading
@@ -313,10 +312,13 @@ def private_servers_allowed() -> bool:
     """MORROW_CERT_SOURCES_ALLOW_PRIVATE=1 (or MORROW_CODE_HOSTS_ALLOW_PRIVATE=1): a Morrow installed
     inside a company network may reach the company's own Keyfactor or TPP on internal addresses and
     non-standard ports. Off by default, and must stay off on a shared hosted instance."""
-    for name in ("MORROW_CERT_SOURCES_ALLOW_PRIVATE", "MORROW_CODE_HOSTS_ALLOW_PRIVATE"):
-        if os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on"):
-            return True
-    return False
+    from services import alert_routing
+
+    # MORROW_ALLOW_PRIVATE_DESTINATIONS=1, the one switch for every such destination, means the same.
+    return alert_routing.private_destinations_allowed(*_PRIVATE_SERVER_ENVS)
+
+
+_PRIVATE_SERVER_ENVS = ("MORROW_CERT_SOURCES_ALLOW_PRIVATE", "MORROW_CODE_HOSTS_ALLOW_PRIVATE")
 
 
 def _require_public_host(host: str) -> None:
@@ -378,19 +380,20 @@ def _host(url: str) -> str:
 
 # ── HTTP: no redirects, bounded, retries with backoff on rate limits ────────────────────────────
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib hook
-        return None
+def _open(req: urllib.request.Request):
+    """The shared destination guard (services/alert_routing.open_url): resolved once, public
+    addresses only, connected to at the address that was checked, no redirect followed. With
+    private servers allowed it connects by name, still without redirects."""
+    from services import alert_routing
 
-
-_OPENER = urllib.request.build_opener(_NoRedirect)
+    return alert_routing.open_url(req, timeout=TIMEOUT_S, older_switches=_PRIVATE_SERVER_ENVS)
 
 
 def _transport(method: str, url: str, headers: Dict[str, str], data: Optional[bytes]) -> Tuple[int, Dict[str, str], bytes]:
     """One HTTP exchange. Replaced in tests by a fake that answers like each vendor documents."""
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
+        with _open(req) as resp:
             return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         hdrs = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}

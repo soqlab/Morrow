@@ -119,7 +119,7 @@ class GeminiProvider(Provider):
         def invoke(clean: Dict[str, Any]) -> Dict[str, Any]:
             return transport.post_json(self._endpoint(), to_gemini(clean), headers=self._headers(),
                                        timeout=self.settings.timeout, retries=self.settings.retries,
-                                       provider=self.id)
+                                       provider=self.id, tenant=self.settings.source == "organization")
 
         raw, latency = self._timed(lambda: self._dispatch(payload, invoke, org_id=org_id, purpose=purpose,
                                                           policy_version=policy_version))
@@ -137,7 +137,7 @@ class GeminiProvider(Provider):
         def invoke(clean: Dict[str, Any]) -> Dict[str, Any]:
             lines = transport.post_lines(self._endpoint(stream=True), to_gemini(clean), headers=self._headers(),
                                          timeout=self.settings.timeout, retries=self.settings.retries,
-                                         provider=self.id)
+                                         provider=self.id, tenant=self.settings.source == "organization")
             return self.assemble_stream(lines)
 
         raw, latency = self._timed(lambda: self._dispatch(payload, invoke, org_id=org_id, purpose=purpose,

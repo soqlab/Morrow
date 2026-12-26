@@ -54,6 +54,8 @@ import socket
 import ssl
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
@@ -330,6 +332,40 @@ def resolve_host(host: str, port: int) -> List[str]:
     return sorted({info[4][0] for info in infos})
 
 
+#: The one switch for an installation inside a company network. Unset (the default, and what a
+#: shared hosted instance must keep), the server only connects to public internet addresses when the
+#: destination comes from a customer or from an integration setting. Set to 1, internal addresses,
+#: plain http and non-standard ports are accepted for those destinations (docs/SELF_HOSTING.md).
+#: The anonymous public checks never read it.
+PRIVATE_DESTINATIONS_ENV = "MORROW_ALLOW_PRIVATE_DESTINATIONS"
+
+
+def private_destinations_allowed(*older_names: str) -> bool:
+    """True when this installation may connect to addresses inside its own network.
+
+    ``older_names`` are the per-feature variables that existed before the one switch
+    (MORROW_CODE_HOSTS_ALLOW_PRIVATE and friends); each still works for its own feature.
+    """
+    for name in (PRIVATE_DESTINATIONS_ENV, *older_names):
+        if str(os.getenv(name, "") or "").strip().lower() in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+def address_refusal(address: str) -> str:
+    """Why this address is not a destination, as a short fixed phrase, or "" for a public address.
+
+    The stricter of the two checks in the codebase: public_grade.refusal_reason also refuses this
+    server's own addresses, carrier-grade NAT and the NAT64 form of an internal address.
+    """
+    from services import public_grade
+
+    reason = public_grade.refusal_reason(address, public_grade.own_addresses())
+    if not reason and not ip_is_public(address):
+        reason = "not a public internet address"
+    return reason
+
+
 def public_addresses(host: str, port: int) -> List[str]:
     try:
         addresses = resolve_host(host, port)
@@ -337,7 +373,9 @@ def public_addresses(host: str, port: int) -> List[str]:
         raise AlertRoutingError(400, f"The webhook host {host} does not resolve.") from None
     if not addresses:
         raise AlertRoutingError(400, f"The webhook host {host} does not resolve.")
-    blocked = [a for a in addresses if not ip_is_public(a)]
+    if private_destinations_allowed():
+        return addresses
+    blocked = [a for a in addresses if address_refusal(a)]
     if blocked:
         raise AlertRoutingError(400, "Webhook URLs must point at a public address; private, loopback, link-local and "
                                      "reserved addresses are refused.")
@@ -907,6 +945,274 @@ def post_json(url: str, payload: Dict[str, Any], timeout: float = 10.0) -> Dict[
                 conn.close()
             except Exception:
                 pass
+
+
+# ── Any destination a customer or an integration setting supplies ────────────
+#
+# post_json above is the alert channels' sender. The functions below are the same guard for every
+# other feature that connects somewhere a customer named: webhooks, ticket systems, chat webhooks, a
+# customer's own Vault. One rule for all of them:
+#
+#   * https only, on the ports the feature needs, no credentials in the URL;
+#   * the name is resolved once, and every address it resolves to must be a public internet address
+#     (address_refusal), or nothing is sent;
+#   * the connection goes to that checked address, so a second lookup cannot answer differently;
+#     TLS still verifies the certificate for the name;
+#   * a redirect is an answer, not an instruction: it is never followed;
+#   * no proxy from the environment, no file:, ftp: or data: handler.
+#
+# With MORROW_ALLOW_PRIVATE_DESTINATIONS=1 (an installation inside a company network) the address
+# and port rules are lifted and plain http is accepted; redirects are still not followed, and the
+# environment's proxy settings apply again because the destination is then the operator's business.
+
+
+class DestinationRefused(urllib.error.URLError):
+    """A destination the server will not connect to. ``reason`` is a short fixed sentence.
+
+    ``kind`` says which rule refused it: "url" (its shape), "unresolvable" or "address".
+    """
+
+    def __init__(self, reason: str, kind: str = "url"):
+        super().__init__(reason)
+        self.kind = kind
+
+
+#: Said with every address refusal, so the person running their own installation knows what to set.
+_SWITCH_HINT = ("An installation inside a company network that means to reach its own servers sets "
+                + PRIVATE_DESTINATIONS_ENV + "=1")
+
+
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+
+
+def google_key_file(info: Dict[str, Any]) -> Dict[str, Any]:
+    """A customer's Google service-account key file, with the token address it names set aside.
+
+    The file is theirs to write, and ``token_uri`` in it is where the signed assertion is posted. It
+    is Google's token endpoint for every real key file, so that is what is used; an installation
+    that allows private destinations keeps what the file says (an emulator inside its own network).
+    """
+    out = dict(info or {})
+    if not private_destinations_allowed():
+        out["token_uri"] = GOOGLE_TOKEN_URI
+    return out
+
+
+def open_socket(address: str, port: int, timeout: float) -> socket.socket:
+    """The one place a checked address is connected to (tests replace this; no network in the suite)."""
+    return socket.create_connection((address, port), timeout)
+
+
+def vet_destination(url: Any, ports: Optional[Iterable[int]] = ALLOWED_WEBHOOK_PORTS,
+                    older_switches: Tuple[str, ...] = (), schemes: Tuple[str, ...] = ("https",),
+                    resolve: bool = True) -> Tuple[Any, Optional[str]]:
+    """(parsed URL, the address to connect to). Raises DestinationRefused.
+
+    ``ports`` None means any port; ``schemes`` is what the feature needs (https, and http only for
+    the few protocols that are plain http by design). ``resolve=False`` checks the shape of the URL
+    and a literal address in it, without a name lookup: for the moment something is saved, when the
+    send-time check is still to come.
+
+    The address is None when private destinations are allowed here, or when nothing was resolved:
+    there is nothing to pin to.
+    """
+    text = str(url or "").strip()
+    if not text or len(text) > 2048 or any(ch.isspace() or ord(ch) < 32 for ch in text) or "\\" in text:
+        raise DestinationRefused("the address is not a valid URL")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        raise DestinationRefused("the address is not a valid URL") from None
+    scheme = parts.scheme.lower()
+    private_ok = private_destinations_allowed(*older_switches)
+    if scheme not in (("https", "http") if private_ok else tuple(schemes)):
+        raise DestinationRefused("the address must use https")
+    if not parts.hostname:
+        raise DestinationRefused("the address has no host")
+    if parts.username or parts.password:
+        raise DestinationRefused("the address must not carry credentials before the host")
+    if private_ok:
+        return parts, None
+    port = int(port or (443 if scheme == "https" else 80))
+    if ports is not None and port not in {int(p) for p in ports}:
+        raise DestinationRefused("the address must use the standard port")
+    if not resolve:
+        literal = parts.hostname.strip("[]")
+        try:
+            ipaddress.ip_address(literal.split("%", 1)[0])
+        except ValueError:
+            if literal.lower() == "localhost" or literal.lower().endswith(".localhost"):
+                raise DestinationRefused("the host is this server itself. " + _SWITCH_HINT,
+                                         "address") from None
+            return parts, None
+        reason = address_refusal(literal)
+        if reason:
+            raise DestinationRefused(f"the address is not on the public internet ({reason}). "
+                                     + _SWITCH_HINT, "address")
+        return parts, None
+    return parts, pinned_address(parts.hostname, port)
+
+
+def vet_host(host: str, port: int, ports: Optional[Iterable[int]] = None,
+             older_switches: Tuple[str, ...] = ()) -> Optional[str]:
+    """The address to connect to for a bare host and port (a mail server, a scan target).
+
+    None when private destinations are allowed here (connect by name, as before). Raises
+    DestinationRefused otherwise when the port is not one the feature uses or the host does not
+    resolve only to public addresses.
+    """
+    if private_destinations_allowed(*older_switches):
+        return None
+    if ports is not None and int(port) not in {int(p) for p in ports}:
+        raise DestinationRefused("the port is not one this feature connects to")
+    return pinned_address(str(host or "").strip().strip("[]"), int(port))
+
+
+def pinned_address(host: str, port: int) -> str:
+    """Resolve ``host`` once and return the one address to connect to, or raise DestinationRefused.
+
+    Every address in the answer must be public: a name with one public and one internal address is
+    refused, because which of them a later connection would use is not ours to choose.
+    """
+    try:
+        addresses = resolve_host(host, port)
+    except (OSError, UnicodeError):
+        raise DestinationRefused("the host does not resolve", "unresolvable") from None
+    if not addresses:
+        raise DestinationRefused("the host does not resolve", "unresolvable")
+    for address in addresses:
+        reason = address_refusal(address)
+        if reason:
+            # The kind of address, never the address: what a name resolves to from inside this
+            # network is not something to hand back.
+            raise DestinationRefused(
+                f"the host resolves to an address that is not on the public internet ({reason}). "
+                + _SWITCH_HINT, "address")
+    ipv4 = [a for a in addresses if ":" not in str(a)]
+    return str((ipv4 or list(addresses))[0])
+
+
+def _pinned_connection(address: str, tls: bool):
+    base = http.client.HTTPSConnection if tls else http.client.HTTPConnection
+
+    class _Pinned(base):  # type: ignore[misc, valid-type]
+        def connect(self) -> None:
+            sock = open_socket(address, self.port, self.timeout)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host) if tls else sock
+
+    return _Pinned
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, address: str):
+        super().__init__(context=ssl.create_default_context())
+        self._address = address
+
+    def https_open(self, req):  # noqa: D401 - urllib hook
+        return self.do_open(_pinned_connection(self._address, True), req, context=self._context)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, address: str):
+        super().__init__()
+        self._address = address
+
+    def http_open(self, req):  # noqa: D401 - urllib hook
+        return self.do_open(_pinned_connection(self._address, False), req)
+
+
+def pinned_handlers(address: str) -> List[Any]:
+    """urllib handlers that connect to ``address`` whatever the URL's host resolves to later."""
+    return [_PinnedHTTPSHandler(address), _PinnedHTTPHandler(address)]
+
+
+def _opener(address: Optional[str]) -> urllib.request.OpenerDirector:
+    """An opener with no redirect handler, so a 3xx answer comes back as an HTTPError."""
+    opener = urllib.request.OpenerDirector()
+    handlers: List[Any] = [urllib.request.UnknownHandler(), urllib.request.HTTPDefaultErrorHandler(),
+                           urllib.request.HTTPErrorProcessor()]
+    if address is None:
+        handlers += [urllib.request.ProxyHandler(), urllib.request.HTTPHandler(),
+                     urllib.request.HTTPSHandler(context=ssl.create_default_context())]
+    else:
+        handlers += [_PinnedHTTPSHandler(address), _PinnedHTTPHandler(address)]
+    for handler in handlers:
+        opener.add_handler(handler)
+    return opener
+
+
+def open_url(request: Any, timeout: float = 10.0, ports: Optional[Iterable[int]] = ALLOWED_WEBHOOK_PORTS,
+             older_switches: Tuple[str, ...] = (), schemes: Tuple[str, ...] = ("https",)):
+    """urllib.request.urlopen for a destination a customer supplies. Same result and exceptions.
+
+    ``request`` is a URL or a urllib.request.Request. A refused destination raises DestinationRefused
+    (a URLError) before any connection; a redirect raises HTTPError with its 3xx status.
+    """
+    url = request.full_url if isinstance(request, urllib.request.Request) else str(request or "")
+    _parts, address = vet_destination(url, ports=ports, older_switches=older_switches, schemes=schemes)
+    return _opener(address).open(request, timeout=timeout)
+
+
+def fetch(method: str, url: str, headers: Optional[Dict[str, str]] = None, body: Optional[bytes] = None,
+          timeout: float = 10.0, max_bytes: int = 65536, ports: Optional[Iterable[int]] = ALLOWED_WEBHOOK_PORTS,
+          older_switches: Tuple[str, ...] = (), schemes: Tuple[str, ...] = ("https",)) -> Dict[str, Any]:
+    """One bounded exchange with a customer-supplied destination. Never raises.
+
+    Returns {ok, http_status, error, body}. ``error`` is one of a few fixed phrases and never
+    contains anything the destination sent; ``body`` (bytes, at most ``max_bytes``) is for the caller
+    to parse, not to hand back or store as it is.
+    """
+    started = time.monotonic()
+    req = urllib.request.Request(str(url or ""), data=body, method=str(method or "GET").upper(), headers=dict(headers or {}))
+    try:
+        with open_url(req, timeout=timeout, ports=ports, older_switches=older_switches, schemes=schemes) as resp:
+            status = int(getattr(resp, "status", 0) or resp.getcode() or 0)
+            data = _read_bounded(resp, max_bytes, started + max(timeout, 1.0) * 2)
+            return {"ok": 200 <= status < 300, "http_status": status, "error": "" if 200 <= status < 300 else f"HTTP {status}",
+                    "body": data}
+    except DestinationRefused as exc:
+        return {"ok": False, "http_status": None, "error": transport_error(exc), "body": b""}
+    except urllib.error.HTTPError as exc:
+        status = int(getattr(exc, "code", 0) or 0)
+        try:
+            data = _read_bounded(exc, max_bytes, started + max(timeout, 1.0) * 2)
+        except Exception:
+            data = b""
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
+        note = " (redirects are not followed)" if 300 <= status < 400 else ""
+        return {"ok": False, "http_status": status, "error": f"HTTP {status}{note}", "body": data}
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        return {"ok": False, "http_status": None, "error": transport_error(exc), "body": b""}
+
+
+def transport_error(exc: BaseException) -> str:
+    """A fixed phrase for a failed connection. The exception's own text can quote the far end."""
+    inner = getattr(exc, "reason", exc)
+    if isinstance(exc, DestinationRefused):
+        return f"Refused: {str(exc.reason).rstrip('.')}."
+    if isinstance(inner, (socket.timeout, TimeoutError)) or isinstance(exc, (socket.timeout, TimeoutError)):
+        return "Timed out."
+    if isinstance(inner, ssl.SSLError) or isinstance(exc, ssl.SSLError):
+        return "TLS handshake failed."
+    return "Connection failed."
+
+
+def _read_bounded(resp: Any, max_bytes: int, deadline: float) -> bytes:
+    chunks, size = [], 0
+    while size < max_bytes:
+        if time.monotonic() > deadline:
+            break
+        chunk = resp.read(min(4096, max_bytes - size))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks)
 
 
 def _link(base_url: str, route: str) -> str:

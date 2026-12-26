@@ -113,7 +113,7 @@ class OllamaProvider(Provider):
             return transport.post_json(self._endpoint(), to_ollama(clean, stream=False),
                                        headers=dict(self.settings.headers),
                                        timeout=self.settings.timeout, retries=self.settings.retries,
-                                       provider=self.id)
+                                       provider=self.id, tenant=self.settings.source == "organization")
 
         raw, latency = self._timed(lambda: self._dispatch(payload, invoke, org_id=org_id, purpose=purpose,
                                                           policy_version=policy_version))
@@ -132,7 +132,7 @@ class OllamaProvider(Provider):
             lines = transport.post_lines(self._endpoint(), to_ollama(clean, stream=True),
                                          headers=dict(self.settings.headers),
                                          timeout=self.settings.timeout, retries=self.settings.retries,
-                                         provider=self.id)
+                                         provider=self.id, tenant=self.settings.source == "organization")
             return self.assemble_stream(lines)
 
         raw, latency = self._timed(lambda: self._dispatch(payload, invoke, org_id=org_id, purpose=purpose,

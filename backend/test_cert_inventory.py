@@ -588,8 +588,15 @@ def test_redirects_are_not_followed(env, monkeypatch):
     use(monkeypatch, {("GET", r"/Certificates\?"): (302, b"", {"Location": "https://10.0.0.5/steal"})})
     with pytest.raises(ci.CertSourceError, match="redirect"):
         ci.add_source(ORG, "keyfactor", {"base_url": "kf.acme.example", "token": "tok-123456"})
-    # The real transport refuses redirects too: the urllib handler returns None for every 3xx.
-    assert ci._NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://10.0.0.5/") is None
+    # The real transport refuses redirects too: the shared opener it uses has no redirect handler,
+    # pinned to a checked address or not (services/alert_routing.open_url).
+    import urllib.request
+
+    from services import alert_routing
+
+    for pinned in ("93.184.216.34", None):
+        handlers = alert_routing._opener(pinned).handlers
+        assert not [h for h in handlers if isinstance(h, urllib.request.HTTPRedirectHandler)]
 
 
 def test_credentials_are_sealed_and_connections_are_per_organization(env, monkeypatch):

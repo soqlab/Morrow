@@ -348,8 +348,14 @@ def _prometheus_get(base_url: str, query: str, token: str) -> Dict[str, Any]:
             raise MetricsError("The Prometheus address must use https.")
         req = urllib.request.Request(base_url.rstrip("/") + suffix, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310  # scheme checked to be http/https just above
+            from services import alert_routing
+
+            # Inside a company network the address is reached by name; a redirect is still not followed.
+            with alert_routing.open_url(req, timeout=10, older_switches=(code_hosts.PRIVATE_SERVERS_ENV,)) as resp:
                 status, body = resp.status, resp.read(262144)
+        except urllib.error.HTTPError as exc:
+            status, body = int(exc.code), b""
+            exc.close()
         except Exception as exc:
             raise MetricsError(f"Prometheus could not be reached ({exc.__class__.__name__}).") from None
     else:

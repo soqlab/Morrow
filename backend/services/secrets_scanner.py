@@ -36,6 +36,27 @@ def _require_http_url(url: str) -> None:
         raise ValueError("vault URL must be http(s)")
 
 
+#: A customer's HashiCorp Vault listens on 8200 as often as on 443.
+VAULT_PORTS = frozenset({443, 8200})
+MAX_VAULT_RESPONSE = 1_048_576
+
+
+def _guarded_open(req, timeout: float = 10, ports=(443,)):
+    """Open a customer-supplied vault address: public addresses only, connected to as checked, no
+    redirect followed (services/alert_routing.open_url)."""
+    from services import alert_routing
+
+    return alert_routing.open_url(req, timeout=timeout, ports=ports)
+
+
+def _guarded_error(exc: BaseException) -> str:
+    from services import alert_routing
+
+    if isinstance(exc, (OSError, urllib.error.URLError)):
+        return alert_routing.transport_error(exc)
+    return exc.__class__.__name__
+
+
 # ── Quantum vulnerability assessment ─────────────────────────────────────────
 
 def _assess_key(key_type: str, key_bits: int) -> Dict[str, Any]:
@@ -168,14 +189,14 @@ def scan_vault(
         try:
             _require_http_url(url)
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310  # scheme checked to http/https above
-                return json.loads(resp.read().decode())
+            with _guarded_open(req, timeout=10, ports=VAULT_PORTS) as resp:
+                return json.loads(resp.read(MAX_VAULT_RESPONSE).decode())
         except urllib.error.HTTPError as e:
             if e.code not in (403, 404):
                 errors.append(f"HTTP {e.code} on {path}")
             return None
         except Exception as ex:
-            errors.append(f"Error on {path}: {str(ex)[:80]}")
+            errors.append(f"Error on {path}: {_guarded_error(ex)}")
             return None
 
     def _scan_kv_path(mount: str, sub_path: str = "") -> None:
@@ -458,14 +479,14 @@ def scan_azure_key_vault(
         try:
             _require_http_url(url)
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310  # scheme checked to http/https above
-                return json.loads(resp.read().decode())
+            with _guarded_open(req, timeout=10) as resp:
+                return json.loads(resp.read(MAX_VAULT_RESPONSE).decode())
         except urllib.error.HTTPError as e:
             if e.code not in (403, 404):
                 errors.append(f"Azure HTTP {e.code}: {path}")
             return None
         except Exception as e:
-            errors.append(f"Azure request error: {str(e)[:80]}")
+            errors.append(f"Azure request error: {_guarded_error(e)}")
             return None
 
     # Scan keys
