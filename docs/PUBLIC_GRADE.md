@@ -174,10 +174,81 @@ or not reached gets that answer instead. `GET /api/public/risk-sentence?host=&st
 `GET /api/public/domain/{domain}` (services/domain_check.py; `?fresh=1` re-checks, `?stored=1` only reads) answers in three rows, `rows.web`, `rows.mail` and `rows.dns`, each with `tone` (good, warn, bad, unknown, none), `label`, `headline`, `todo` and `facts`, plus the raw parts. The panel shows on /<domain>, on /r/<domain> and on the proof page.
 
 * **Web** is this grade, from the store when it is under an hour old, else one check (charged once).
-* **Mail**: the MX records (RFC 7505 null MX means no mail; a subdomain without MX uses its zone), who runs the mail (from the MX names; a label only), MTA-STS (`_mta-sts` TXT and, when present, the policy's mode from `https://mta-sts.<domain>/.well-known/mta-sts.txt`, at most 64 KB), TLS-RPT (`_smtp._tls` TXT) and DANE (`_25._tcp.<mx>` TLSA). With `MORROW_PUBLIC_MAIL_CHECK=1` and outbound port 25 open, each of the first `MORROW_PUBLIC_MAIL_MAX_MX` (2) MX hosts gets two connections: banner, EHLO, STARTTLS, then this grade's own ClientHello (post-quantum groups first) to read the group chosen; and banner, EHLO, STARTTLS, a full handshake (pyOpenSSL, to read the served chain on Python 3.11), QUIT. Never MAIL FROM or RCPT. SMTP replies are parsed strictly (one code per reply, at most 2 KB a line, 64 lines, 16 KB a connection); bytes after the STARTTLS go-ahead are refused. MX hosts that resolve to non-public addresses are refused by the same guard as the grade; opted-out mail hosts are skipped.
+* **Mail**: the MX records (RFC 7505 null MX means no mail; a subdomain without MX uses its zone), who runs the mail (from the MX names; a label only), MTA-STS (`_mta-sts` TXT and, when present, the policy's mode from `https://mta-sts.<domain>/.well-known/mta-sts.txt`, at most 64 KB), TLS-RPT (`_smtp._tls` TXT) and DANE (`_25._tcp.<mx>` TLSA). With `MORROW_PUBLIC_MAIL_CHECK=1` and outbound port 25 open, or through a mail probe relay where it is not (below), each of the first `MORROW_PUBLIC_MAIL_MAX_MX` (2) MX hosts gets two connections: banner, EHLO, STARTTLS, then this grade's own ClientHello (post-quantum groups first) to read the group chosen; and banner, EHLO, STARTTLS, a full handshake (pyOpenSSL, to read the served chain on Python 3.11), QUIT. Never MAIL FROM or RCPT. SMTP replies are parsed strictly (one code per reply, at most 2 KB a line, 64 lines, 16 KB a connection); bytes after the STARTTLS go-ahead are refused. MX hosts that resolve to non-public addresses are refused by the same guard as the grade; opted-out mail hosts are skipped.
 * **DNS**: DS at the parent and DNSKEY in the zone give signed, unsigned or "keys but no DS"; each algorithm is named. Every DNSSEC algorithm in use (RSA, ECDSA, EdDSA, DSA, GOST) is breakable by a large quantum computer and no post-quantum DNSSEC algorithm is standardised (IETF Internet-Drafts only: draft-westerbaan-dnssec-mldsa, draft-kaizer-dnsop-ml-dsa-mtl-dnssec; checked 2026-12-18). A signature only has to resist forgery while it is relied on, so this is not a harvest-now-decrypt-later exposure. CAA is read from the name up to its zone (RFC 8659).
 
-Port 25: Render blocks outbound port 25 on every service (https://render.com/docs/outbound-connections), so morrow.soqlab.com runs with the mail-server check off and the mail row says the mail servers' encryption was not measured from this server, and why. `GET /api/public/domain-health` reports the flag and a cached port-25 egress test (one TCP connection to `MORROW_PUBLIC_MAIL_EGRESS_TARGET`, banner, QUIT). A self-hosted copy on a network that allows port 25 can turn the check on.
+Port 25: Render blocks outbound port 25 on every service (https://render.com/docs/outbound-connections), so morrow.soqlab.com runs with the mail-server check off and the mail row says the mail servers' encryption was not measured from this server, and why. `GET /api/public/domain-health` reports the flag and a cached port-25 egress test (one TCP connection to `MORROW_PUBLIC_MAIL_EGRESS_TARGET`, banner, QUIT). A self-hosted copy on a network that allows port 25 can turn the check on. A copy on a network that blocks it can hand the two SMTP connections to a mail probe relay:
+
+### Running the mail probe relay
+
+The relay (backend/mail_relay_server.py) is a second, small server on a network where outbound port 25 is open. The main service still does everything else: the MX lookup, the opt-out list, the address guard, the budgets, the cache and the verdict. For each MX host it sends the relay the host name and the one address it resolved and vetted; the relay vets that address again, makes the same two connections with the same code (`domain_check.measure_mx`) and returns the same answer, which the main service marks `"via": "relay"` (`mail.smtp.via`, and "Measured from" in the row's facts). Nothing is deployed until you do these three things.
+
+**1. Pick a host.** It needs:
+
+* outbound TCP port 25 open. Many cloud and home networks block it, so ask before you rent. The relay tests this once at start (one connection to `MORROW_PUBLIC_MAIL_EGRESS_TARGET`, banner, QUIT) and its first log lines say "outbound port 25 is open" or that it is not;
+* a public HTTPS name whose certificate the main service can verify (the main service refuses `http://`, except for localhost);
+* Python 3.11 or later, or Docker. No database and no Redis;
+* a clock within 60 seconds of the main service's (NTP);
+* ideally reverse DNS for its address under your own domain: mail operators see the relay's address in their logs, not the main service's.
+
+**2. Start it.** Make one secret, 32 characters or more, and keep it somewhere safe; both sides get the same value:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+From a checkout:
+
+```bash
+cd backend && pip install -r requirements.txt
+MORROW_PUBLIC_MAIL_RELAY_SECRET=<the secret> python mail_relay_server.py
+```
+
+or from the API image of a release that contains the file (it is checked by scripts/test-production-image.py):
+
+```bash
+docker run -d --restart unless-stopped -p 127.0.0.1:8025:8025 \
+  --env-file /etc/morrow-mail-relay.env -e MORROW_PUBLIC_MAIL_RELAY_HOST=0.0.0.0 \
+  ghcr.io/soqlab/morrow:<version>-api python mail_relay_server.py
+```
+
+where `/etc/morrow-mail-relay.env`, readable by root only, holds the line `MORROW_PUBLIC_MAIL_RELAY_SECRET=<the secret>`.
+
+It listens on 127.0.0.1:8025 in plain HTTP, so put HTTPS in front of it: any reverse proxy that holds a certificate for the name (for example `caddy reverse-proxy --from relay.example.org --to 127.0.0.1:8025`), or give the relay a certificate itself with `MORROW_PUBLIC_MAIL_RELAY_TLS_CERT` and `MORROW_PUBLIC_MAIL_RELAY_TLS_KEY`. It does not start without the secret (`python mail_relay_server.py --check-config` checks the settings and exits). `GET /healthz` answers `ok`. As a systemd service:
+
+```ini
+[Service]
+WorkingDirectory=/opt/morrow/backend
+EnvironmentFile=/etc/morrow-mail-relay.env
+ExecStart=/opt/morrow/venv/bin/python mail_relay_server.py
+Restart=on-failure
+DynamicUser=yes
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target
+```
+
+with the same `/etc/morrow-mail-relay.env`.
+
+**3. Tell the main service.** Set two variables there (render.yaml lists both with `sync: false`, so on Render they are typed into the dashboard) and restart it:
+
+| Variable | Value |
+|---|---|
+| `MORROW_PUBLIC_MAIL_RELAY_URL` | the relay's address, for example `https://relay.example.org` |
+| `MORROW_PUBLIC_MAIL_RELAY_SECRET` | the same secret |
+
+`MORROW_PUBLIC_MAIL_CHECK` can stay 0: it is about connections from the main server itself. `GET /api/public/domain-health` then carries `mail_relay` (`usable`, `problem`, the relay's host name and how the last call went; never the secret), and `GET /api/public/domain/<domain>?fresh=1` shows a measured mail row. With neither variable set, or with one missing, a secret under 32 characters or an `http://` address, the relay is not used and the mail row is what it was before; `problem` says which. /about-scanner and the acceptable-use statement say that the connections come from a separate server while a relay is in use.
+
+**What the relay will and will not do.** It is a server that opens connections when asked, so it is held shut:
+
+* Every request carries `X-Morrow-Relay-Timestamp` and `X-Morrow-Relay-Signature: v1=<HMAC-SHA256>` over the time and the whole body under the shared secret, compared in constant time. A request more than 60 seconds from the relay's clock is refused, and so is a second copy of one already acted on. The answer is signed too, over the request's signature and its own body, so an answer cannot be made up or replayed for another question. The secret is never in a URL, a log line or an answer.
+* A request names a host, an address and the EHLO name, and nothing else: there is no port field, and an unknown field is refused. The connection goes to port 25.
+* The address is checked again at the relay by the grade's own guard (`public_grade.refusal_reason`): private, loopback, link-local, carrier-grade NAT, reserved, wrapped and the relay's own addresses are refused, whatever the caller checked. Hosts in the relay's own `MORROW_PUBLIC_CHECK_OPTOUT_DOMAINS` are never contacted.
+* At most `MORROW_PUBLIC_MAIL_RELAY_PER_MINUTE` (60) measurements a minute and `MORROW_PUBLIC_MAIL_RELAY_CONCURRENCY` (8) at once; more get 429. Request bodies are at most 2 KB, answers at most 64 KB and rebuilt field by field, and each SMTP connection keeps the limits above (`MORROW_PUBLIC_MAIL_TIMEOUT`, 2 KB a line, 16 KB a connection).
+* It says the EHLO name the main service publishes on /about-scanner (`MORROW_PUBLIC_MAIL_EHLO_NAME` on the relay pins it), reads the greeting, says EHLO, STARTTLS, makes the TLS handshake and says QUIT. Never MAIL FROM, RCPT or a message.
+* It logs one line per request: the MX host and the outcome.
+
+**When the relay fails.** A relay that is down, slow (`MORROW_PUBLIC_MAIL_RELAY_TIMEOUT`, 26 s), rate limited, or that answers with anything unsigned, oversized, about another host or of the wrong shape counts as no measurement: the host's status is `relay_failed` and the mail row says "Not measured" and why. It never guesses and never presents an earlier answer as this one. The main service follows no redirects and uses no proxy to reach it. To change the secret, set the new value on both sides; until both have it, the mail row says "Not measured".
 
 Budgets: per client IP 10 a minute (`MORROW_PUBLIC_DOMAIN_IP_PER_MINUTE`), fresh re-checks as the grade's, 12 checks of one domain an hour, 600 an hour in all; answers are stored in `public_domain_checks` and reused for the grade's cache period.
 

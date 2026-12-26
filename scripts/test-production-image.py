@@ -105,6 +105,16 @@ def run(image, output_dir=None):
             check("missing-config-" + mode, ["--env", "MORROW_ENVIRONMENT=" + mode, image_id],
                   expected_exit=1, expected_text="Required environment variable DATABASE_URL is not set")
         check("api-startup-and-shutdown", [image_id, "python", "-"], data=API_CHECK)
+        # The mail probe relay (backend/mail_relay_server.py) runs from this same image on a host where
+        # port 25 is open. It must be in the image, import on the image's Python with no database, and
+        # refuse to start without its secret. --check-config never listens and never connects.
+        check("mail-relay-refuses-to-start-without-a-secret",
+              [image_id, "python", "mail_relay_server.py", "--check-config"],
+              expected_exit=2, expected_text="not starting: MORROW_PUBLIC_MAIL_RELAY_SECRET is not set")
+        check("mail-relay-accepts-a-secret",
+              ["--env", "MORROW_PUBLIC_MAIL_RELAY_SECRET=" + uuid.uuid4().hex + uuid.uuid4().hex,
+               image_id, "python", "mail_relay_server.py", "--check-config"],
+              expected_text="mail relay: settings are usable")
         report["status"] = "pass"
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         report["error"] = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
