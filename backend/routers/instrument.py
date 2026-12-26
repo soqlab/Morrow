@@ -14,6 +14,7 @@
   GET /about-scanner         what Morrow's checker connects to, how often, and how to opt out
   GET /threat                the quantum threat board: cited evidence behind Morrow's quantum year
   GET /simple                a proposed simpler front page: one box, one answer, one button (noindex, unlinked)
+  GET /compare               free post-quantum checkers compared, with sources and the dates they were read
   GET /march-2027            the 15 March 2027 P-256 CA deadline in plain words, and a check of one site against it
   GET /plain[...]            the same answers as plain HTML: no script, no stylesheet
 
@@ -44,7 +45,7 @@ CSP = ("default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action
 CSP_PLAIN = CSP.replace("script-src 'self'", "script-src 'none'")
 
 VIEW_PREFIXES = ("/league", "/atlas", "/algorithms", "/trust", "/estate", "/vendors", "/changes", "/report",
-                 "/watching", "/about-scanner", "/threat", "/simple", "/march-2027")
+                 "/watching", "/about-scanner", "/threat", "/simple", "/march-2027", "/compare")
 _DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 #: Last labels that are file extensions, not top-level domains: /wp-login.php is a probe, not a site.
 #: (.zip and .mov are real TLDs and stay allowed.)
@@ -237,6 +238,13 @@ def create_instrument_router(deps: Any) -> APIRouter:
     @router.api_route("/march-2027", methods=["GET", "HEAD"])
     def march_2027_page():
         return FileResponse(os.path.join(deps.static_dir, "march-2027.html"), media_type="text/html; charset=utf-8",
+                            headers={"Cache-Control": "public, max-age=0, must-revalidate"})
+
+    # Free post-quantum checkers compared (static/compare.*): what each tool does, read from its own pages with
+    # sources and dates, where another tool is the better choice, and what Morrow adds. Meant to be found.
+    @router.api_route("/compare", methods=["GET", "HEAD"])
+    def compare_page():
+        return FileResponse(os.path.join(deps.static_dir, "compare.html"), media_type="text/html; charset=utf-8",
                             headers={"Cache-Control": "public, max-age=0, must-revalidate"})
 
     # Your estate, a scan, an endpoint: the page is static; the data comes from your own signed-in
