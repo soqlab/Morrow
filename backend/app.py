@@ -2280,11 +2280,28 @@ def _b64url_decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(raw.encode("utf-8"))
 
 
+_JWT_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _jwt_segment_is_strict(segment: str) -> bool:
+    """True for unpadded base64url with nothing else in it, spelled the one way its bytes encode.
+
+    The standard decoder skips characters outside the alphabet and ignores spare bits, so a token
+    could be lengthened or respelled without changing what it decodes to, and so without breaking
+    its signature. A token is accepted in exactly one spelling.
+    """
+    if not _JWT_SEGMENT_RE.fullmatch(segment) or len(segment) % 4 == 1:
+        return False
+    return base64.urlsafe_b64encode(_b64url_decode(segment)).rstrip(b"=").decode("ascii") == segment
+
+
 def _jwt_parts(token: str) -> Dict[str, Any]:
     raw = str(token or "").strip()
     parts = raw.split(".")
     if len(parts) != 3:
         raise ValueError("jwt must contain exactly 3 segments")
+    if not all(_jwt_segment_is_strict(part) for part in parts):
+        raise ValueError("jwt segments must be unpadded base64url")
     header_obj = json.loads(_b64url_decode(parts[0]).decode("utf-8", errors="replace") or "{}")
     payload_obj = json.loads(_b64url_decode(parts[1]).decode("utf-8", errors="replace") or "{}")
     return {
@@ -3080,6 +3097,11 @@ def _verified_jwt_payload_from_auth_header(auth_header: str) -> tuple[Dict[str, 
             return {}, "jwt header is missing alg"
         if alg not in AUTH_JWT_ALGORITHMS:
             return {}, f"jwt algorithm {alg} is not allowed"
+        # A support-view token is verified and policed in one place only (services/support_sessions.py,
+        # which the auth middleware calls first). It is signed with the same key as ordinary tokens,
+        # so it must never be accepted here, where none of its restrictions would apply.
+        if payload.get("typ") == _support_sessions.TOKEN_TYPE:
+            return {}, "support session tokens are not accepted as ordinary tokens"
 
         if alg == "HS256":
             verified_hs256 = False

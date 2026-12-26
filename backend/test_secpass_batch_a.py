@@ -678,3 +678,81 @@ def test_the_hosted_blueprint_declares_the_webhook_secret_without_a_value():
     text = (pathlib.Path(__file__).resolve().parent.parent / "render.yaml").read_text(encoding="utf-8")
     block = re.search(r"- key: GITHUB_WEBHOOK_SECRET\s*\n\s*sync: false", text)
     assert block, "render.yaml must declare GITHUB_WEBHOOK_SECRET with sync: false"
+
+
+# ── 9. A support-view token is never accepted as an ordinary token ───────────────────────────
+
+def _support_like_token(application, org):
+    import time
+
+    import jwt
+
+    from services import auth_issuer, support_sessions
+
+    claims = {"typ": support_sessions.TOKEN_TYPE, "sid": "sup_" + uuid.uuid4().hex, "sub": "support:" + _uid("s"),
+              "role": "viewer", "org_id": org, "iss": auth_issuer._ISSUER, "aud": auth_issuer._AUDIENCE,
+              "iat": int(time.time()), "exp": int(time.time()) + 600}
+    return jwt.encode(claims, application.AUTH_JWT_SECRET, algorithm="HS256")
+
+
+def _padded(token, filler="!", size=5000):
+    return token + filler * size
+
+
+@pytest.mark.parametrize("filler", ["!", "*", "~", "$", "=", "%"])
+def test_a_support_token_made_too_long_to_recognise_is_refused(jwt_app, filler):
+    from services import support_sessions
+
+    org = str(uuid.uuid4())
+    padded = _padded(_support_like_token(jwt_app, org), filler)
+    assert len(padded) > 4096 and not support_sessions.looks_like_support_token(padded)
+    claims, error = jwt_app._verified_jwt_payload_from_auth_header(f"Bearer {padded}")
+    assert claims == {} and error
+    with TestClient(jwt_app.app, raise_server_exceptions=False) as client:
+        res = client.get("/auth/context", headers={"Authorization": f"Bearer {padded}"})
+        assert res.status_code == 401, res.text
+        res = client.put(f"/assets/{_uid('asset')}", json={}, headers={"Authorization": f"Bearer {padded}"})
+        assert res.status_code == 401, res.text
+
+
+def test_a_support_typed_token_is_refused_by_the_ordinary_check_at_any_length(jwt_app):
+    token = _support_like_token(jwt_app, str(uuid.uuid4()))
+    claims, error = jwt_app._verified_jwt_payload_from_auth_header(f"Bearer {token}")
+    assert claims == {} and "support" in error.lower()
+
+
+@pytest.mark.parametrize("where", [0, 1, 2])
+@pytest.mark.parametrize("junk", ["!", " ", "\t", "*", "==", "A===", "%41", "+", "/"])
+def test_a_token_with_anything_but_base64url_in_a_segment_is_refused(jwt_app, where, junk):
+    token = _token(jwt_app, org_id=str(uuid.uuid4()))
+    assert jwt_app._verified_jwt_payload_from_auth_header(f"Bearer {token}")[0]
+    parts = token.split(".")
+    for spoiled in (parts[where] + junk, junk + parts[where], parts[where][:5] + junk + parts[where][5:]):
+        changed = ".".join(parts[:where] + [spoiled] + parts[where + 1:])
+        if changed.strip() == token:
+            continue  # white space around the whole token is the header's, not the token's
+        claims, error = jwt_app._verified_jwt_payload_from_auth_header(f"Bearer {changed}")
+        assert claims == {} and error, (where, junk)
+
+
+def test_a_signature_respelled_with_spare_bits_is_refused(jwt_app):
+    token = _token(jwt_app, org_id=str(uuid.uuid4()))
+    head, payload, signature = token.split(".")
+    assert len(signature) % 4 == 3  # 32 bytes: the last character carries two unused bits
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    twin = alphabet[alphabet.index(signature[-1]) ^ 1]
+    claims, error = jwt_app._verified_jwt_payload_from_auth_header(f"Bearer {head}.{payload}.{signature[:-1]}{twin}")
+    assert claims == {} and error
+
+
+def test_ordinary_tokens_still_verify_short_or_long(jwt_app):
+    org = str(uuid.uuid4())
+    short = _token(jwt_app, org_id=org)
+    long = _token(jwt_app, org_id=org, groups=["g" * 40 + str(i) for i in range(200)])
+    assert len(long) > 6000
+    for token in (short, long):
+        claims, error = jwt_app._verified_jwt_payload_from_auth_header(f"Bearer {token}")
+        assert error == "" and claims["org_id"] == org
+    with TestClient(jwt_app.app, raise_server_exceptions=False) as client:
+        res = client.get("/auth/context", headers={"Authorization": f"Bearer {long}"})
+        assert res.status_code == 200 and res.json()["organization_id"] == org
