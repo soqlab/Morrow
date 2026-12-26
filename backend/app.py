@@ -11073,10 +11073,11 @@ def _actor_from_request(request: Request) -> Dict[str, str]:
         actor_id = actor["actor_id"]
         actor_role = actor["actor_role"]
     elif AUTH_MODE == "jwt":
-        # Tokens are the identity. A request without verified claims is nobody in particular with the
-        # default role; x-user-id and x-user-role are not read.
-        actor_id = "local-user"
-        actor_role = DEFAULT_USER_ROLE
+        # Tokens are the identity. A request without verified claims is nobody in particular: it has
+        # the default role under a placeholder name. x-user-id and x-user-role are not read, and no
+        # membership is looked up for the placeholder, so a member who carries that name lends it nothing.
+        return {"actor_id": "local-user",
+                "actor_role": DEFAULT_USER_ROLE if DEFAULT_USER_ROLE in VALID_USER_ROLES else "viewer"}
     else:
         actor_id = str(request.headers.get("x-user-id") or "local-user").strip() or "local-user"
         actor_role = str(request.headers.get("x-user-role") or DEFAULT_USER_ROLE).strip().lower()

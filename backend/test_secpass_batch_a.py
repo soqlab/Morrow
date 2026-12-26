@@ -57,6 +57,15 @@ def application(monkeypatch):
     import app as module
 
     monkeypatch.setattr(module.limiter, "enabled", False)
+    # The tokens these tests sign are plain HS256 with no issuer or audience, whatever the
+    # environment the suite runs in is set up to expect.
+    monkeypatch.setattr(module, "AUTH_JWT_ALGORITHMS", ["HS256"])
+    monkeypatch.setattr(module, "AUTH_JWT_ISSUER", "")
+    monkeypatch.setattr(module, "AUTH_JWT_AUDIENCE", "")
+    monkeypatch.setattr(module, "AUTH_ORG_ID_CLAIM", "")
+    monkeypatch.setattr(module, "AUTH_USER_ID_CLAIM", "sub")
+    monkeypatch.setattr(module, "AUTH_ROLE_CLAIM", "role")
+    monkeypatch.setattr(module, "DEFAULT_USER_ROLE", "viewer")
     return module
 
 
@@ -281,6 +290,28 @@ def test_user_id_helpers_ignore_the_header_when_tokens_are_the_identity(applicat
     assert getattr(application, reader)(Request(scope)) != "someone-else"
     monkeypatch.setattr(application, "AUTH_MODE", "headers")
     assert getattr(application, reader)(Request(scope)) == "someone-else"
+
+
+def test_a_signed_out_request_borrows_no_members_role_when_tokens_are_the_identity(application, monkeypatch):
+    from starlette.requests import Request
+
+    looked_up = []
+
+    def member(org_id, user_id):
+        looked_up.append(user_id)
+        return {"status": "active", "role": "admin"}
+
+    monkeypatch.setattr(application, "get_organization_member", member)
+    scope = {"type": "http", "method": "GET", "path": "/x", "query_string": b"", "state": {},
+             "headers": [(b"x-user-id", b"someone-else"), (b"x-user-role", b"admin")]}
+    monkeypatch.setattr(application, "AUTH_MODE", "jwt")
+    assert application._actor_from_request(Request(scope))["actor_role"] == "viewer"
+    assert looked_up == []
+    # A verified token is a person, and their membership still decides their role.
+    signed_in = dict(scope, state={"auth_claims": {"sub": "u-1", "role": "viewer"}})
+    assert application._actor_from_request(Request(signed_in))["actor_role"] == "admin"
+    monkeypatch.setattr(application, "AUTH_MODE", "headers")
+    assert application._actor_from_request(Request(scope)) == {"actor_id": "someone-else", "actor_role": "admin"}
 
 
 def test_headers_stay_the_identity_in_headers_mode(headers_app):
