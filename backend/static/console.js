@@ -2649,7 +2649,9 @@ function boot() {
         return;                       // nothing to render behind the gate
       }
     }
-    if (!location.hash.slice(1)) { location.replace("/" + location.search); return; }
+    /* Home is the instrument, except in a support view: its launch link names no view, and the
+       front page is not part of the customer's console (it would show the operator's own session). */
+    if (!location.hash.slice(1) && !SUPPORT.active) { location.replace("/" + location.search); return; }
     await Promise.all([health(), loadOrgs(), loadNotices()]);
     go(location.hash.slice(1), { push: false });
     await maybeOfferSoqlab();
