@@ -42,8 +42,8 @@ from pydantic import BaseModel, Field
 from services import watch as _watch
 
 _NO_STORE = {"Cache-Control": "no-store"}
-ANY_ROLE = ["viewer", "analyst", "admin", "owner"]
-ADMIN = ["admin", "owner"]
+ANY_ROLE = ["viewer", "operator", "admin"]
+ADMIN = ["admin"]
 
 
 class PushBody(BaseModel):

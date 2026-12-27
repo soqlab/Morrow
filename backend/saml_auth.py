@@ -176,6 +176,11 @@ def process_saml_acs(request, post_body: bytes) -> Tuple[bool, Dict[str, Any]]:
         if not auth.is_authenticated():
             return False, {"error": "SAML authentication failed"}
 
+        # An assertion signs a person in once. A second arrival of the same one, inside its validity
+        # window, is a copy of the first, whoever sends it.
+        if not _assertion_is_new(_assertion_id(auth), _assertion_expiry(auth)):
+            return False, {"error": "SAML assertion was already used"}
+
         name_id = auth.get_nameid() or ""
         attrs   = auth.get_attributes() or {}
 
@@ -215,6 +220,80 @@ def process_saml_acs(request, post_body: bytes) -> Tuple[bool, Dict[str, Any]]:
 
     except Exception as exc:
         return False, {"error": str(exc)}
+
+
+# ── One use per assertion ─────────────────────────────────────────────────────
+# The identity provider signs an assertion that is valid for a few minutes. The signature and the
+# validity window are checked by the toolkit; that the assertion has not been presented before is
+# checked here, against a small table of assertion ids kept until each one's window has closed.
+
+_SEEN_TABLE_READY: set = set()
+_SEEN_KEEP_SECONDS = 24 * 3600  # when the assertion does not say how long it is valid
+
+
+def init_tables() -> None:
+    """Create the table of assertion ids already used, once per database.
+
+    Registered with the deferred schemas in app.py, so a migration run creates it with the owner
+    role where the runtime role has no right to.
+    """
+    from db_feature_store import feature_conn
+
+    identity = f"{os.getenv('MORROW_FEATURE_STORE_BACKEND', '')}|{os.getenv('MORROW_SCANNER_DB', '')}"
+    if identity in _SEEN_TABLE_READY:
+        return
+    with feature_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS saml_assertions_seen (
+                assertion_id TEXT PRIMARY KEY,
+                keep_until   INTEGER NOT NULL
+            );
+            """
+        )
+        conn.commit()
+    _SEEN_TABLE_READY.add(identity)
+
+
+def _assertion_id(auth) -> str:
+    for getter in ("get_last_assertion_id", "get_last_message_id"):
+        try:
+            value = str(getattr(auth, getter)() or "").strip()
+        except Exception:
+            value = ""
+        if value:
+            return value[:400]
+    return ""
+
+
+def _assertion_expiry(auth) -> int:
+    try:
+        return int(auth.get_last_assertion_not_on_or_after() or 0)
+    except Exception:
+        return 0
+
+
+def _assertion_is_new(assertion_id: str, not_on_or_after: int = 0) -> bool:
+    """Record ``assertion_id``; False when it was recorded before, or when there is no id to record."""
+    from db_feature_store import INTEGRITY_ERRORS, atomic, feature_conn
+
+    assertion_id = str(assertion_id or "").strip()
+    if not assertion_id:
+        return False
+    now = int(time.time())
+    keep_until = max(int(not_on_or_after or 0), now) + 600 if not_on_or_after else now + _SEEN_KEEP_SECONDS
+    init_tables()
+    with feature_conn() as conn:
+        conn.execute("DELETE FROM saml_assertions_seen WHERE keep_until < ?", (now,))
+        try:
+            with atomic(conn):
+                conn.execute("INSERT INTO saml_assertions_seen (assertion_id, keep_until) VALUES (?, ?)",
+                             (assertion_id, keep_until))
+        except INTEGRITY_ERRORS:
+            conn.commit()
+            return False
+        conn.commit()
+    return True
 
 
 def saml_metadata_xml() -> Tuple[bool, str]:

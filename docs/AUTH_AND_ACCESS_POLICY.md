@@ -336,3 +336,60 @@ By default, traffic data is an in-memory ring buffer and disappears on restart. 
 ## Proxy Header Rule
 
 `MORROW_TRUST_PROXY_HEADERS=0` is the safe default. Turn on `MORROW_TRUST_PROXY_HEADERS=1` only when the app is behind a trusted reverse proxy such as Cloudflare, nginx, or a cloud load balancer that strips untrusted forwarding headers.
+
+With it on, say where the caller's address is. Request limits, the sign-up budget, the security
+journal and the traffic monitor all count by that address, so it must come from something the proxy
+wrote, not from something the caller sent (`services/client_address.py`):
+
+| Setting | Meaning |
+|---|---|
+| `MORROW_CLIENT_IP_HEADER=x-real-ip` | The one header your proxy sets itself on every request (`x-real-ip`, `cf-connecting-ip`, `true-client-ip` ...). Only that header is read. If a request carries it twice, or its value is not an IP address, the socket peer is used. |
+| `MORROW_TRUSTED_PROXY_HOPS=1` | For a proxy that only appends to `X-Forwarded-For`: the number of proxies in front of the server. The address is the entry that many from the right; anything further left is whatever the caller sent. |
+
+Set one of the two. With neither, the older order still applies (`cf-connecting-ip`, then
+`x-real-ip`, then the first `X-Forwarded-For` entry), so an installation that upgrades keeps the
+addresses it had, and the server warns at start-up and in the readiness report until one is set: a
+proxy that passes any of those headers through unchanged lets a caller name its own address. The
+bundled Caddy configurations (`deploy/internal`, `deploy/single-host`) overwrite `X-Real-IP`, so
+`MORROW_CLIENT_IP_HEADER=x-real-ip` is right for them.
+
+## Defaults worth knowing before you expose a server
+
+- `MORROW_AUTH_MODE` is `headers` when it is not set. That is the local quick start: the role and
+  the user come from request headers and nobody is asked to sign in. `MORROW_AUTH_REQUIRED=1` does
+  nothing in that mode; the sign-in gate exists only with `MORROW_AUTH_MODE=jwt`. The server says
+  both at start-up, and says so again when `MORROW_ENVIRONMENT` is anything but a local one.
+  Only `MORROW_ENVIRONMENT=production` refuses to start this way.
+- On anything other people can reach, set all three: `MORROW_AUTH_MODE=jwt`,
+  `MORROW_AUTH_REQUIRED=1`, `MORROW_DEFAULT_ROLE=viewer`.
+- Set `MORROW_AUTH_JWT_ISSUER` and `MORROW_AUTH_JWT_AUDIENCE`. Without them a token with a valid
+  signature is accepted whatever issuer and audience it names. The built-in sign-in writes the same
+  two settings into the tokens it issues (both default to `morrow`), so setting them to the values
+  already in use changes nothing for people who are signed in.
+- A verified token that names no organization works in the default organization, which is right for
+  one organization behind an identity provider that sends no organization claim. With more than one
+  organization set `MORROW_AUTH_REQUIRE_ORG_CLAIM=1`: such a token is then refused with 403. Set it
+  to `0` to say the first case is yours and stop the start-up note. The built-in sign-in always
+  writes the organization into its tokens.
+- A token signed with the vault key is accepted only while SAML sign-in is configured, and only when
+  it names this service provider as its issuer: those are the tokens SAML sign-in issues.
+- `/health` lists configuration advisories only in the quick start (a local environment with
+  `MORROW_AUTH_MODE=headers`). Elsewhere they are in the start-up log and in `/platform/readiness`;
+  an administrator also sees them in `/health/deep` and in Integrations, unless sign-up is open to
+  the public.
+
+## Signing out
+
+`POST /auth/logout` removes the refresh token and cuts off every access token the account already
+holds (`services/session_revocation.py`), so the token left in a browser stops working at once
+instead of at the end of its 24 hours. Another device the person is signed in on keeps its own
+refresh token and fetches a new access token on its next request. A script that signed in with a
+password and kept the access token is cut off too: scripts should use an organization API key.
+
+## Roles on read routes
+
+There are three roles: `viewer`, `operator`, `admin`. Every route that returns an organization's
+data asks for one of them, so a membership that has been disabled reads nothing. Addresses that work
+as credentials (a Slack, Teams or generic webhook URL) are shown in full to an administrator and as
+scheme and host to everyone else. Routes that use a stored credential to call another service
+(Cloudflare zones and summary) and the secret-backend description need `operator` or `admin`.

@@ -47,6 +47,9 @@ services:
       - key: MORROW_CORS_ORIGINS
         value: https://morrow.soqlab.com,https://app.morrow.soqlab.com
       # Render's proxy sets X-Forwarded-For; without this every visitor is Render's address.
+      # MORROW_CLIENT_IP_HEADER (the one header the edge overwrites) or MORROW_TRUSTED_PROXY_HOPS is
+      # not set yet: which of them is right here has to be read off one request to the running
+      # service. Until then the older header order applies and the server says so at start-up.
       - key: MORROW_TRUST_PROXY_HEADERS
         value: "1"
       - key: MORROW_AUTH_MODE
@@ -59,6 +62,12 @@ services:
         value: "1"
       - key: MORROW_AUTH_JWT_ALGORITHMS
         value: HS256
+      # The built-in sign-in writes these two into every token it issues ("morrow" is also its
+      # value when they are unset), and with them set the server checks them on every request.
+      - key: MORROW_AUTH_JWT_ISSUER
+        value: morrow
+      - key: MORROW_AUTH_JWT_AUDIENCE
+        value: morrow
       - key: MORROW_AUTH_JWT_SECRET
         generateValue: true
       # First customer-side account (org owner). Set in the dashboard; never committed.

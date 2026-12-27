@@ -5,6 +5,10 @@ on:
   push:
     branches: [main, Sprint*]
 
+# Every job here reads the repository and nothing else: no job comments, releases or pushes.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test & Lint

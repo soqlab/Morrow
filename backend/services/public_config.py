@@ -34,6 +34,36 @@ def public_base_url() -> str:
     return raw
 
 
+def hosts_are_pinned() -> bool:
+    """True when MORROW_ALLOWED_HOSTS names the hosts this server answers for (no bare wildcard).
+
+    The application then refuses any other Host header before a route runs, so the host a request
+    arrived under is one the operator chose.
+    """
+    raw = str(os.getenv("MORROW_ALLOWED_HOSTS") or "*")
+    hosts = [h.strip() for h in raw.split(",") if h.strip()] or ["*"]
+    return "*" not in hosts
+
+
+def signed_origin(request=None) -> str:
+    """The origin to write inside something that is signed, stored or handed to a third party.
+
+    MORROW_PUBLIC_BASE_URL when it is set. Otherwise the origin the request arrived under, but only
+    where the Host header was checked against MORROW_ALLOWED_HOSTS; with neither, "" and the caller
+    writes a path. A Host header nobody checked is the caller's own choice of address, and a signed
+    statement must not point its reader at an address the caller chose.
+    """
+    configured = public_base_url()
+    if configured:
+        return configured
+    if request is None or not hosts_are_pinned():
+        return ""
+    try:
+        return str(request.base_url).rstrip("/")
+    except Exception:
+        return ""
+
+
 def public_host() -> str:
     base = public_base_url()
     return (urlparse(base).hostname or "") if base else ""

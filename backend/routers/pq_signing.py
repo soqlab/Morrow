@@ -42,9 +42,9 @@ from services import pq_signing as store
 from services import route_paths as _route_paths
 from services.request_identity import header_user_id
 
-READ_ROLES = ["viewer", "analyst", "operator", "admin", "owner"]
-UPLOAD_ROLES = ["operator", "admin", "owner"]
-ADMIN_ROLES = ["admin", "owner"]
+READ_ROLES = ["viewer", "operator", "admin"]
+UPLOAD_ROLES = ["operator", "admin"]
+ADMIN_ROLES = ["admin"]
 
 #: Request body caps. A public key file is ~6 KB; a signature file ~7 KB; a manifest upload carries
 #: up to store.MAX_MANIFEST_ENTRIES lines of about 250 bytes each.

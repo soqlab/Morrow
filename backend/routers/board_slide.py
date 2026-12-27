@@ -18,7 +18,7 @@ from services import board_slide
 
 RequireRole = Callable[..., Dict[str, Any]]
 
-MEMBERS = ["viewer", "analyst", "operator", "admin", "owner"]
+MEMBERS = ["viewer", "operator", "admin"]
 
 
 def _org(request: Request) -> str:

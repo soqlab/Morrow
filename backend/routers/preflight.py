@@ -70,7 +70,7 @@ def create_preflight_router(deps: Any) -> APIRouter:
         if not callable(require):
             return JSONResponse({"error": "unavailable", "detail": "Signed-in pre-flight is not set up here."},
                                 status_code=503, headers=_NO_STORE)
-        require(request, ["analyst", "admin", "owner"], "run", "preflight", host[:253])
+        require(request, ["admin"], "run", "preflight", host[:253])
         org = str(deps.org_id() or "")
         try:
             body = await run_in_threadpool(_preflight.check_owned, org, host, port)

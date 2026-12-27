@@ -131,13 +131,22 @@ def test_push_log_returns_list():
 
 
 def test_push_subscribe():
+    import uuid
+
     with TestClient(fastapi_app.app) as client:
         res = client.post(
+            "/v1/push/subscribe",
+            headers=HEADERS,
+            json={"endpoint": "https://push.example.test/" + uuid.uuid4().hex, "keys": {"p256dh": "x", "auth": "y"}},
+        )
+        # What a browser hands over always has an endpoint; a body without one is not a subscription.
+        not_a_subscription = client.post(
             "/v1/push/subscribe",
             headers=HEADERS,
             json={"email": "test@example.com", "type": "email"},
         )
     assert res.status_code == 200
+    assert not_a_subscription.status_code == 400
 
 
 # ── Evidence Builder ───────────────────────────────────────────────────────────

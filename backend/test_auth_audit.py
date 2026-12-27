@@ -89,7 +89,7 @@ def test_refresh_and_logout_are_not_logins(api):
     assert client.post("/auth/refresh", json=body).status_code == 200
     revoked = client.post("/auth/logout", json=body)
     assert revoked.status_code == 200
-    assert revoked.json() == {"ok": True, "refresh_token_revoked": True, "access_tokens_revoked": False, "audit_recorded": True}
+    assert revoked.json() == {"ok": True, "refresh_token_revoked": True, "access_tokens_revoked": True, "audit_recorded": True}
     assert client.post("/auth/refresh", json=body).status_code == 401
     assert client.post("/auth/logout", json=body).json()["refresh_token_revoked"] is False
     assert journal.login_count("2000") == 1

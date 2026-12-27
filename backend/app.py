@@ -719,6 +719,7 @@ from services.dep_scanner import (
     scan_multiple as _dep_scan_multi,
 )
 from services.cbom_webhook import init_tables as _cbomwh_init
+from services import push_notify as _push_notify
 from services.push_notify import (
     init_tables as _push_init,
     upsert_webhook as _push_upsert_wh,
@@ -1152,6 +1153,12 @@ AUTH_JWT_SECRET = str(os.getenv("MORROW_AUTH_JWT_SECRET", "") or "").strip()
 AUTH_USER_ID_CLAIM = str(os.getenv("MORROW_AUTH_USER_ID_CLAIM", "sub") or "sub").strip()
 AUTH_ROLE_CLAIM = str(os.getenv("MORROW_AUTH_ROLE_CLAIM", "role") or "role").strip()
 AUTH_ORG_ID_CLAIM = str(os.getenv("MORROW_AUTH_ORG_ID_CLAIM", "") or "").strip()
+# A verified token that names no organization. Unset or 0: it works in the default organization, as
+# it always has (one organization, an identity provider that sends no organization claim). 1: it is
+# refused with 403, which is what an installation with more than one organization wants. Unset also
+# warns at start-up when tokens can come from outside the built-in sign-in.
+_AUTH_REQUIRE_ORG_CLAIM_RAW = str(os.getenv("MORROW_AUTH_REQUIRE_ORG_CLAIM", "") or "").strip().lower()
+AUTH_REQUIRE_ORG_CLAIM = _AUTH_REQUIRE_ORG_CLAIM_RAW in {"1", "true", "yes", "on"}
 AUTH_CLOCK_SKEW_SECONDS = int(os.getenv("MORROW_AUTH_CLOCK_SKEW_SECONDS", "60") or "60")
 AUTH_JWT_ALGORITHMS = [
     str(x or "").strip().upper()
@@ -1185,6 +1192,11 @@ _TRAFFIC_MONITOR_ENABLED = str(os.getenv("MORROW_TRAFFIC_MONITOR_ENABLED", "1") 
 _TRAFFIC_EVENTS_MAX = max(100, int(os.getenv("MORROW_TRAFFIC_EVENTS_MAX", "5000") or "5000"))
 _TRAFFIC_IP_MAX = max(100, int(os.getenv("MORROW_TRAFFIC_IP_MAX", "2000") or "2000"))
 _TRUST_PROXY_HEADERS = str(os.getenv("MORROW_TRUST_PROXY_HEADERS", "0") or "0").strip().lower() in {"1", "true", "yes", "on"}
+# Which header, or which X-Forwarded-For entry, carries the client address behind that proxy
+# (services/client_address.py). Unset: the older reading order, with a start-up warning.
+from services import client_address as _client_address  # noqa: E402
+_CLIENT_IP_HEADER = _client_address.header_name(os.getenv("MORROW_CLIENT_IP_HEADER", ""))
+_TRUSTED_PROXY_HOPS = _client_address.hop_count(os.getenv("MORROW_TRUSTED_PROXY_HOPS", ""))
 _TRAFFIC_PERSIST_TO_DB = str(os.getenv("MORROW_TRAFFIC_PERSIST_TO_DB", "1") or "1").strip().lower() in {"1", "true", "yes", "on"}
 _TRAFFIC_EVENTS = deque(maxlen=_TRAFFIC_EVENTS_MAX)
 _TRAFFIC_BY_IP: Dict[str, Dict[str, Any]] = {}
@@ -2800,17 +2812,15 @@ def _safe_header_value(value: Any, limit: int = 240) -> str:
 
 
 def _client_ip_for_monitoring(request: Request) -> str:
-    if _TRUST_PROXY_HEADERS:
-        for header in ("cf-connecting-ip", "x-real-ip"):
-            value = _safe_header_value(request.headers.get(header), 120)
-            if value:
-                return value
-        forwarded_for = _safe_header_value(request.headers.get("x-forwarded-for"), 300)
-        if forwarded_for:
-            first = forwarded_for.split(",", 1)[0].strip()
-            if first:
-                return first[:120]
-    return _safe_header_value(request.client.host if request.client else "unknown", 120) or "unknown"
+    """The client address every limit, budget and journal row counts by.
+
+    Without MORROW_TRUST_PROXY_HEADERS it is the socket peer and no header is read. With it, the one
+    header named by MORROW_CLIENT_IP_HEADER, or the X-Forwarded-For entry MORROW_TRUSTED_PROXY_HOPS
+    from the right; see services/client_address.py for why those two and not "whichever is present".
+    """
+    return _client_address.resolve(
+        request.headers, request.client.host if request.client else "unknown",
+        trust=_TRUST_PROXY_HEADERS, header=_CLIENT_IP_HEADER, hops=_TRUSTED_PROXY_HOPS)
 
 
 def _traffic_ip_hash(source_ip: str) -> str:
@@ -3128,6 +3138,14 @@ def _jwt_audience_matches(aud_claim: Any) -> bool:
     return False
 
 
+def _saml_token_expected(payload: Dict[str, Any]) -> bool:
+    """True when SAML sign-in is configured and this token says it came from it."""
+    import saml_auth as _saml
+
+    entity = str(getattr(_saml, "SP_ENTITY_ID", "") or "").strip()
+    return bool(getattr(_saml, "SAML_ENABLED", False) and entity and str(payload.get("iss") or "").strip() == entity)
+
+
 def _verified_jwt_payload_from_auth_header(auth_header: str) -> tuple[Dict[str, Any], str]:
     token = _jwt_token_from_auth_header(auth_header)
     if not token:
@@ -3147,6 +3165,7 @@ def _verified_jwt_payload_from_auth_header(auth_header: str) -> tuple[Dict[str, 
         if payload.get("typ") == _support_sessions.TOKEN_TYPE:
             return {}, "support session tokens are not accepted as ordinary tokens"
 
+        from_saml = False
         if alg == "HS256":
             verified_hs256 = False
             # Try configured JWT secret first
@@ -3154,13 +3173,15 @@ def _verified_jwt_payload_from_auth_header(auth_header: str) -> tuple[Dict[str, 
                 expected = hmac.new(AUTH_JWT_SECRET.encode("utf-8"), parts["signing_input"], hashlib.sha256).digest()
                 if hmac.compare_digest(expected, parts["signature"]):
                     verified_hs256 = True
-            # Fall back to SAML vault key (for SSO-issued tokens)
-            if not verified_hs256:
+            # Fall back to the SAML vault key: the tokens SAML sign-in issues (saml_auth._issue_jwt),
+            # and nothing else. With SAML switched off nothing issues such a token, so none is
+            # accepted; with it on, the token must name this service provider as its issuer.
+            if not verified_hs256 and _saml_token_expected(payload):
                 _vault_key = os.getenv("MORROW_VAULT_MASTER_KEY", "").strip()
                 if _vault_key:
                     _exp2 = hmac.new(_vault_key.encode("utf-8"), parts["signing_input"], hashlib.sha256).digest()
                     if hmac.compare_digest(_exp2, parts["signature"]):
-                        verified_hs256 = True
+                        verified_hs256 = from_saml = True
             if not verified_hs256:
                 return {}, "jwt signature verification failed (hs256)"
         elif alg == "RS256":
@@ -3206,6 +3227,12 @@ def _verified_jwt_payload_from_auth_header(auth_header: str) -> tuple[Dict[str, 
                     return {}, "jwt token is not active yet"
             except Exception:
                 return {}, "jwt nbf claim is invalid"
+        if from_saml:
+            # Its issuer was checked above against this service provider's own name, and only this
+            # server holds the key that signed it. MORROW_AUTH_JWT_ISSUER and _AUDIENCE describe the
+            # other tokens (the built-in sign-in's, or an identity provider's), so setting them does
+            # not switch SAML sign-in off.
+            return payload, ""
         if AUTH_JWT_ISSUER and str(payload.get("iss") or "").strip() != AUTH_JWT_ISSUER:
             return {}, "jwt issuer does not match"
         if not _jwt_audience_matches(payload.get("aud")):
@@ -3426,6 +3453,11 @@ async def set_request_auth_context(request: Request, call_next):
                 await run_in_threadpool(_session_revocation.refresh)
             if _session_revocation.is_revoked(claims, _extract_org_id_from_payload(claims)):
                 claims, err = {}, "token has been revoked"
+        if claims and AUTH_REQUIRE_ORG_CLAIM and not _extract_org_id_from_payload(claims):
+            # The signature is good and the token says who, but not for which organization. Nothing
+            # else on the request may answer that (not a header, not a default), so it goes no further.
+            await _journal_unidentified_refusal(request, "token.rejected", method="jwt", status_code=403)
+            return JSONResponse(status_code=403, content={"detail": "This token names no organization."})
         if claims:
             request.state.auth_claims = claims
             request.state.authenticated = True
@@ -3554,7 +3586,9 @@ def _rate_limit_bucket(request: Request) -> tuple[str, str]:
     elif AUTH_MODE == "jwt" and bearer and not _support_sessions.looks_like_support_token(bearer):
         claims, _ = _verified_bearer_claims(request)
         if claims:
-            org = _extract_org_id_from_payload(claims) or DEFAULT_ORG_ID
+            # A token that is about to be refused for naming no organization spends no
+            # organization's allowance: it is counted by address, like any other refused caller.
+            org = _extract_org_id_from_payload(claims) or ("" if AUTH_REQUIRE_ORG_CLAIM else DEFAULT_ORG_ID)
     if org:
         return f"org:{org[:_RATE_ORG_ID_MAX]}", org
     ip = _client_ip_for_monitoring(request)
@@ -3928,11 +3962,41 @@ def _security_warnings() -> list[str]:
         warnings.append(
             "MORROW_ENVIRONMENT=production requires MORROW_AUTH_REQUIRED=1."
         )
+    if AUTH_MODE == "headers" and AUTH_REQUIRED and str(os.getenv("MORROW_AUTH_REQUIRED") or "").strip():
+        # The sign-in gate only exists where tokens are the identity. Saying so is the difference
+        # between an operator who set the variable and believes a sign-in is asked for, and one who
+        # knows. Only when the variable was actually set: its built-in value is 1 as well.
+        warnings.append(
+            "MORROW_AUTH_REQUIRED=1 has no effect while MORROW_AUTH_MODE=headers (the value used when "
+            "MORROW_AUTH_MODE is not set): no request is asked to sign in. Set MORROW_AUTH_MODE=jwt."
+        )
+    if AUTH_MODE == "headers" and not PRODUCTION_ENVIRONMENT and _deployment_environment_label() != "local":
+        warnings.append(
+            f"MORROW_ENVIRONMENT={MORROW_ENVIRONMENT} is not a local environment and MORROW_AUTH_MODE is "
+            "headers: only production refuses to start this way. Set MORROW_AUTH_MODE=jwt, "
+            "MORROW_AUTH_REQUIRED=1 and MORROW_DEFAULT_ROLE=viewer on anything other people can reach."
+        )
     if not AUTH_REQUIRED and AUTH_MODE == "jwt":
         warnings.append(
             "MORROW_AUTH_REQUIRED=0 with JWT mode: unauthenticated requests are accepted. "
             "Set MORROW_AUTH_REQUIRED=1 to enforce authentication."
         )
+    if AUTH_MODE == "jwt" and not (AUTH_JWT_ISSUER and AUTH_JWT_AUDIENCE):
+        warnings.append(
+            "MORROW_AUTH_JWT_ISSUER and MORROW_AUTH_JWT_AUDIENCE are not both set: a token with a valid "
+            "signature is accepted whatever issuer or audience it names. Set both (the built-in sign-in "
+            "writes the same two values into the tokens it issues; its defaults are morrow and morrow)."
+        )
+    if (AUTH_MODE == "jwt" and not _AUTH_REQUIRE_ORG_CLAIM_RAW
+            and (AUTH_JWT_JWKS_URL or not AUTH_ISSUER_ACTIVE)):
+        warnings.append(
+            "MORROW_AUTH_REQUIRE_ORG_CLAIM is not set: a verified token that names no organization works "
+            "in the default organization. Set it to 1 to refuse such a token, or to 0 to say that one "
+            "organization is what this installation has."
+        )
+    _proxy_warning = _client_address.warning(_TRUST_PROXY_HEADERS, _CLIENT_IP_HEADER, _TRUSTED_PROXY_HOPS)
+    if _proxy_warning:
+        warnings.append(_proxy_warning)
     if PRODUCTION_ENVIRONMENT and DEFAULT_USER_ROLE == "admin":
         warnings.append(
             "MORROW_ENVIRONMENT=production cannot use MORROW_DEFAULT_ROLE=admin."
@@ -4112,12 +4176,38 @@ def healthz():
     return {"status": "ok"}
 
 
+def _may_read_configuration(request: Optional[Request]) -> bool:
+    """Whether this caller is shown how the server is configured: its advisories and raw errors.
+
+    They name settings, file paths and hosts. On a local environment that takes identity from
+    request headers (the quick start, where anyone is whoever they say they are) everyone who can
+    reach the server reads them: a fresh clone has to be able to say what is missing. Anywhere else,
+    an administrator; and nobody where sign-up is open, because there anyone is the administrator of
+    an organization of their own and the server is not theirs (its operator reads
+    /platform/readiness and the log). /health skips credential handling altogether, so outside the
+    quick start it never shows them.
+    """
+    if _deployment_environment_label() == "local" and AUTH_MODE != "jwt":
+        return True
+    if request is None or _signup.requested():
+        return False
+    try:
+        return _actor_from_request(request)["actor_role"] == "admin"
+    except Exception:
+        return False
+
+
 @app.get("/health")
 @limiter.exempt
 def health():
+    # A probe: no credential is read for it, so nobody is an administrator here.
     deep = str(os.getenv("MORROW_HEALTH_DEEP", "0") or "0").strip().lower() in {"1", "true", "yes", "on"}
+    return _health_report(deep, _may_read_configuration(None))
+
+
+def _health_report(deep: bool, detailed: bool):
     checks: Dict[str, Any] = {"api": "ok"}
-    warn = _security_warnings()
+    warn = _security_warnings() if detailed else []
     if warn:
         checks["security_warnings"] = warn
     if not deep:
@@ -4134,7 +4224,7 @@ def health():
             checks["postgres"] = "ok"
         except Exception as exc:
             ok = False
-            checks["postgres"] = f"error: {exc}"
+            checks["postgres"] = f"error: {exc}" if detailed else "error"
     else:
         checks["postgres"] = "skipped"
 
@@ -4145,7 +4235,7 @@ def health():
             checks["redis"] = "ok"
         except Exception as exc:
             ok = False
-            checks["redis"] = f"error: {exc}"
+            checks["redis"] = f"error: {exc}" if detailed else "error"
     else:
         checks["redis"] = "skipped"
 
@@ -4164,7 +4254,7 @@ def health():
             else:
                 checks["celery"] = "skipped (tasks module not loaded)"
         except Exception as exc:
-            checks["celery"] = f"warning: {exc}"
+            checks["celery"] = f"warning: {exc}" if detailed else "warning"
     else:
         checks["celery"] = "skipped (no broker URL)"
 
@@ -4190,16 +4280,13 @@ def health():
 
 
 @app.get("/health/deep")
-def health_deep():
-    previous = os.environ.get("MORROW_HEALTH_DEEP")
-    os.environ["MORROW_HEALTH_DEEP"] = "1"
-    try:
-        return health()
-    finally:
-        if previous is None:
-            os.environ.pop("MORROW_HEALTH_DEEP", None)
-        else:
-            os.environ["MORROW_HEALTH_DEEP"] = previous
+def health_deep(request: Request):
+    # Which dependencies are up is for anyone with a role here; what is wrong with the
+    # configuration, and the raw error of a dependency that is down, is for an administrator
+    # (_may_read_configuration).
+    # (_require_reader: a monitor that polls this route does not grow the audit log.)
+    _require_reader(request, "health.deep", "platform", "health")
+    return _health_report(True, _may_read_configuration(request))
 
 
 @app.get("/auth/config")
@@ -9813,7 +9900,7 @@ def api_autonomous_mesh_ebpf_package(req: EbpfSnifferPackageRequest, request: Re
 @app.post("/v1/binary/entropy-hunt")
 async def api_binary_entropy_hunt(request: Request, file: UploadFile = File(...), window_size: int = Query(4096, ge=256, le=65536)):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, allowed_roles=["operator", "analyst", "admin", "owner"],
+    _require_role(request, allowed_roles=["operator", "admin"],
                   action="binary.entropy_hunt", resource_type="organization", resource_id=org_id)
     data = await file.read()
     if len(data) > 100 * 1024 * 1024:
@@ -9993,7 +10080,7 @@ def api_hardware_crypto_drift_enforce(req: HardwareCryptoDriftRequest, request: 
 @app.post("/v1/crypto-anomaly/detect")
 def api_crypto_anomaly_detect(req: CryptoAnomalyDetectRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, allowed_roles=["operator", "admin", "analyst"],
+    _require_role(request, allowed_roles=["operator", "admin"],
                   action="crypto_anomaly.detect", resource_type="organization", resource_id=org_id)
     try:
         result = _asm_detect_crypto_anomalies(req.records, baseline=req.baseline, policy=req.policy)
@@ -10008,7 +10095,7 @@ def api_crypto_anomaly_detect(req: CryptoAnomalyDetectRequest, request: Request)
 @app.post("/v1/crypto-anomaly/siem-package")
 def api_crypto_anomaly_siem_package(req: SiemXdrFeedPackageRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, allowed_roles=["operator", "admin", "analyst"],
+    _require_role(request, allowed_roles=["operator", "admin"],
                   action="crypto_anomaly.siem_package", resource_type="organization", resource_id=org_id)
     artifacts = _asm_siem_xdr_feed_package(req.findings, destination=req.destination)
     return {
@@ -11336,7 +11423,49 @@ def _require_role(
     return actor
 
 
+def _require_reader(request: Request, action: str, resource_type: str, resource_id: str = "") -> Dict[str, str]:
+    """Reading the organization's data needs a role in it, any of the three.
 
+    A request always has an organization, but not always a role there: a membership that was
+    disabled has none, and every list and record below used to answer it all the same. A refusal is
+    audited like any other. An allowed read writes no audit entry of its own (the request journal
+    has it), so a page that polls one of these routes does not grow the audit log.
+    """
+    actor = _actor_from_request(request)
+    if actor["actor_role"] not in VALID_USER_ROLES:
+        reason = f"role '{actor['actor_role']}' is not allowed for {action}"
+        _audit_event(request, action=action, resource_type=resource_type, resource_id=resource_id,
+                     decision="deny", reason=reason, details={"allowed_roles": sorted(VALID_USER_ROLES)}, actor=actor)
+        raise HTTPException(status_code=403, detail=reason)
+    return actor
+
+
+def _masked_destination(url: Any) -> str:
+    """Where a stored destination points, without the part that works as its credential.
+
+    A Slack, Teams or generic webhook address is all anyone needs to post to it. An administrator
+    saved it and reads it back in full; everyone else sees the scheme and the host.
+    """
+    try:
+        parts = urllib.parse.urlsplit(str(url or "").strip())
+        host = parts.hostname or ""
+    except ValueError:
+        return ""
+    if not host:
+        return ""
+    return f"{parts.scheme or 'https'}://{host}/..."
+
+
+def _destinations_for(actor: Dict[str, str], items: Any, key: str = "url") -> Any:
+    """``items`` as this caller may read them: the stored address for an administrator, masked otherwise."""
+    if actor.get("actor_role") == "admin" or not isinstance(items, list):
+        return items
+    out = []
+    for item in items:
+        if isinstance(item, dict) and key in item:
+            item = {**item, key: _masked_destination(item.get(key)), key + "_masked": True}
+        out.append(item)
+    return out
 
 
 
@@ -11643,10 +11772,13 @@ class SlackSettingsRequest(BaseModel):
 
 @app.get("/integrations/slack/settings")
 def api_slack_get(request: Request):
-    _require_role(request, allowed_roles=["operator", "admin"],
-                  action="integration.slack.read", resource_type="organization", resource_id="")
+    actor = _require_role(request, allowed_roles=["operator", "admin"],
+                          action="integration.slack.read", resource_type="organization", resource_id="")
+    webhook_url = get_integration_setting("slack_webhook_url", "")
+    if actor["actor_role"] != "admin":
+        webhook_url = _masked_destination(webhook_url)
     return {
-        "webhook_url":   get_integration_setting("slack_webhook_url", ""),
+        "webhook_url":   webhook_url,
         "min_severity":  get_integration_setting("slack_min_severity", "high"),
         "enabled":       get_integration_setting("slack_enabled", "1") == "1",
     }
@@ -11801,6 +11933,8 @@ app.include_router(create_platform_analytics_router(_PlatformAdminDeps(
 _register_platform_schema("platform_analytics_indexes", lambda *_: _platform_analytics.apply_indexes(pg_only=True))
 _register_platform_schema("platform_api_keys", _api_keys.init_tables)
 _register_platform_schema("platform_token_revocations", _session_revocation.init_tables)
+import saml_auth as _saml_auth  # noqa: E402
+_register_platform_schema("saml_assertions_seen", _saml_auth.init_tables)
 _register_platform_schema("platform_announcements", _platform_announcements.init_tables)
 
 # Vendor support "view as customer" (read-only, time-limited, customer-visible). Logic and the route
@@ -12956,9 +13090,10 @@ def create_synthetic_scan(request: SyntheticScanRequest, http_request: Request):
 
 
 @app.get("/scans/{scan_id}", response_model=ScanStatus)
-def get_scan(scan_id: str):
+def get_scan(request: Request, scan_id: str):
     # IMPORTANT: scans are executed asynchronously by Celery workers which update SQLite.
     # Do NOT rely on in-memory cache for non-terminal states, otherwise UI will never see updates.
+    _require_reader(request, "scan.read", "scan", scan_id)
     scan = load_scan_row(scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
@@ -12979,8 +13114,9 @@ def get_scan(scan_id: str):
 
 
 @app.get("/scans/{scan_id}/results", response_model=ScanWithResults)
-def get_scan_results(scan_id: str):
+def get_scan_results(request: Request, scan_id: str):
     # Reload from SQLite so async worker updates are visible
+    _require_reader(request, "scan.results", "scan", scan_id)
     scan = load_scan_row(scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found")
@@ -13008,14 +13144,16 @@ def get_scan_results(scan_id: str):
 
 
 @app.get("/scans")
-def list_scans(limit: int = 20):
+def list_scans(request: Request, limit: int = 20):
+    _require_reader(request, "scan.list", "scan")
     limit = max(1, min(100, int(limit)))
     return list_scan_rows(limit=limit)
 
 
 
 @app.get("/baselines")
-def api_list_baselines(limit: int = 500):
+def api_list_baselines(request: Request, limit: int = 500):
+    _require_reader(request, "baseline.list", "baseline")
     return {"baselines": list_baselines(limit=limit)}
 
 
@@ -13039,7 +13177,8 @@ def api_set_baselines_from_scan(scan_id: str, request: Request):
 
 
 @app.get("/scans/{scan_id}/diff")
-def api_scan_diff(scan_id: str, baseline_scan_id: Optional[str] = None):
+def api_scan_diff(request: Request, scan_id: str, baseline_scan_id: Optional[str] = None):
+    _require_reader(request, "scan.diff", "scan", scan_id)
     current = load_scan_row(scan_id)
     if not current:
         raise HTTPException(status_code=404, detail="scan_id not found")
@@ -13105,6 +13244,7 @@ def api_scan_diff(scan_id: str, baseline_scan_id: Optional[str] = None):
 
 @app.get("/assets")
 def api_list_assets(
+    request: Request,
     owner: Optional[str] = None,
     team: Optional[str] = None,
     environment: Optional[str] = None,
@@ -13115,6 +13255,7 @@ def api_list_assets(
 ):
     # "items" is unchanged; "next_cursor" (null on the last page) lets a client walk an inventory
     # larger than one page instead of silently seeing only its newest `limit` assets.
+    _require_reader(request, "asset.list", "asset")
     from db import list_assets_page
     try:
         return list_assets_page(owner=owner, team=team, environment=environment, criticality=criticality,
@@ -13171,6 +13312,7 @@ async def api_import_assets_csv(file: UploadFile = File(...), request: Request =
 
 @app.get("/assets/{asset_key_str}")
 def api_get_asset(asset_key_str: str, request: Request):
+    _require_reader(request, "asset.read", "asset", asset_key_str)
     a = get_asset(asset_key_str)
     if a:
         return a
@@ -13202,23 +13344,27 @@ def api_put_asset(asset_key_str: str, req: AssetUpdate, request: Request):
 
 
 @app.get("/tags")
-def api_list_tags(limit: int = Query(2000, ge=1, le=5000)):
+def api_list_tags(request: Request, limit: int = Query(2000, ge=1, le=5000)):
+    _require_reader(request, "tag.list", "tag")
     return {"items": list_tags(limit=limit)}
 
 
 @app.get("/repositories")
-def api_list_repositories(limit: int = Query(2000, ge=1, le=5000)):
+def api_list_repositories(request: Request, limit: int = Query(2000, ge=1, le=5000)):
+    _require_reader(request, "repository.list", "repository")
     return {"items": list_repositories(limit=limit)}
 
 
 @app.get("/repositories/{name}")
-def api_get_repository(name: str):
+def api_get_repository(request: Request, name: str):
+    _require_reader(request, "repository.read", "repository", name)
     repo = get_repository_by_name(name)
     if not repo:
         raise HTTPException(status_code=404, detail="repository not found")
     return repo
 @app.get("/scans/{scan_id}/migration-plan")
-def tls_migration_plan(scan_id: str):
+def tls_migration_plan(request: Request, scan_id: str):
+    _require_reader(request, "scan.migration_plan", "scan", scan_id)
     scan = _cache_get(scan_id)
     if not scan:
         scan = load_scan_row(scan_id)
@@ -13246,7 +13392,8 @@ class CollectionUpsertRequest(BaseModel):
     description: str = Field("", max_length=500)
 
 @app.get("/collections")
-async def api_list_collections():
+async def api_list_collections(request: Request):
+    _require_reader(request, "collection.list", "collection")
     return {"items": list_collections()}
 
 @app.post("/collections")
@@ -13259,7 +13406,8 @@ async def api_upsert_collection(req: CollectionUpsertRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/collections/{collection_id}")
-async def api_get_collection(collection_id: int):
+async def api_get_collection(request: Request, collection_id: int):
+    _require_reader(request, "collection.read", "collection", str(collection_id))
     try:
         return get_collection(collection_id)
     except KeyError:
@@ -13307,7 +13455,8 @@ class CollectionScheduleUpdateRequest(BaseModel):
     enabled: Optional[bool] = None
 
 @app.get("/schedules")
-async def api_list_schedules():
+async def api_list_schedules(request: Request):
+    _require_reader(request, "schedule.list", "schedule")
     return {"items": list_schedules()}
 
 @app.post("/schedules")
@@ -13319,7 +13468,8 @@ async def api_create_schedule(req: CollectionScheduleCreateRequest, request: Req
         raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/schedules/{schedule_id}")
-async def api_get_schedule(schedule_id: int):
+async def api_get_schedule(request: Request, schedule_id: int):
+    _require_reader(request, "schedule.read", "schedule", str(schedule_id))
     try:
         return get_schedule(schedule_id)
     except KeyError:
@@ -13363,7 +13513,8 @@ async def api_schedule_run_now(schedule_id: int, request: Request):
 # -----------------------------
 
 @app.get("/assets/{asset_key_str}/history")
-async def api_asset_history(asset_key_str: str, limit: int = Query(30, ge=1, le=200)):
+async def api_asset_history(request: Request, asset_key_str: str, limit: int = Query(30, ge=1, le=200)):
+    _require_reader(request, "asset.history", "asset", asset_key_str)
     try:
         return {"asset_key": asset_key_str, "items": get_asset_history(asset_key_str, limit)}
     except Exception as e:
@@ -13380,7 +13531,8 @@ def _csv_escape(v: Any) -> str:
     return s
 
 @app.get("/scans/{scan_id}/export.csv")
-async def api_export_scan_csv(scan_id: str):
+async def api_export_scan_csv(request: Request, scan_id: str):
+    _require_reader(request, "scan.export", "scan", scan_id)
     scan = load_scan_row(scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail="scan not found")
@@ -13406,6 +13558,7 @@ async def api_export_scan_csv(scan_id: str):
 
 @app.get("/fix-next")
 def api_fix_next(
+    request: Request = None,
     scan_id: Optional[str] = None,
     limit: int = Query(30, ge=1, le=200),
     min_severity: Optional[str] = Query(None, description="critical|high|medium|low|info"),
@@ -13415,6 +13568,10 @@ def api_fix_next(
     criticality: Optional[str] = None,
     tag: Optional[str] = None,
 ):
+    # The board slide builds its fix queue from this function with no request of its own, after
+    # its own role check (routers/board_slide.py); every request that arrives over HTTP has one.
+    if request is not None:
+        _require_reader(request, "fix_next.read", "scan")
     # Choose scan
     sid = scan_id
     if not sid:
@@ -13507,6 +13664,7 @@ def _iso_days_ago(days: int) -> str:
 
 @app.get("/metrics/scan/{scan_id}/overview")
 def metrics_overview(
+    request: Request,
     scan_id: str,
     owner: str = Query("", description="Filter by owner snapshot"),
     team: str = Query("", description="Filter by team snapshot"),
@@ -13514,6 +13672,7 @@ def metrics_overview(
     criticality: str = Query("", description="Filter by criticality snapshot"),
     top_n: int = Query(20, ge=1, le=200),
 ):
+    _require_reader(request, "metrics.scan_overview", "scan", scan_id)
     rows = list_scan_results(
         scan_id=scan_id,
         owner=owner,
@@ -13566,12 +13725,14 @@ def metrics_overview(
 
 @app.get("/metrics/trends")
 def metrics_trends(
+    request: Request,
     days: int = Query(30, ge=1, le=3650),
     group_by: str = Query("team", pattern="^(team|environment|owner|criticality)$"),
     metric: str = Query("avg_score", pattern="^(avg_score|avg_findings|assets_with_findings)$"),
     top_groups: int = Query(5, ge=1, le=25),
 ):
 
+    _require_reader(request, "metrics.trends", "organization")
     try:
         since_iso = _iso_days_ago(days)
         rows = list_scan_results_since(since_iso)
@@ -13662,13 +13823,14 @@ def metrics_trends(
 # -----------------------------
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str):
+def get_job(request: Request, job_id: str):
     """Job state from the Celery result backend.
 
     Job state only exists while a broker is reachable. Without one this used to surface the raw
     driver error ("Error 10061 connecting to localhost:6379...") as a 500; report the dependency
     as unavailable instead, which is what it is.
     """
+    _require_reader(request, "job.read", "job", job_id)
     if not _broker_reachable():
         raise HTTPException(
             status_code=503,
@@ -14089,7 +14251,8 @@ def api_delete_webhook(webhook_id: int, request: Request):
 
 
 @app.get("/integrations/webhook-events")
-def api_list_webhook_events(limit: int = 50):
+def api_list_webhook_events(request: Request, limit: int = 50):
+    _require_reader(request, "integrations.webhook_events.list", "webhook")
     return {"items": list_webhook_events(limit=limit)}
 
 @app.post("/integrations/webhook-events/retry")
@@ -14100,7 +14263,13 @@ def api_retry_webhook_events(request: Request, limit: int = 100):
 
 
 @app.get("/integrations/settings")
-def api_get_integration_settings():
+def api_get_integration_settings(request: Request):
+    _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="integrations.settings.read",
+                  resource_type="integration", resource_id="")
+    return _integration_settings_view(request)
+
+
+def _integration_settings_view(request: Request) -> Dict[str, Any]:
     # UI settings live in SQLite (integrations_settings).
     # Keep this endpoint stable: old UIs expect cert_expiring_soon_days.
     try:
@@ -14134,7 +14303,7 @@ def api_get_integration_settings():
         "secret_backend": str(os.getenv("MORROW_SECRET_BACKEND", "vault") or "vault").strip().lower(),
         "auth_mode": AUTH_MODE,
         "auth_required": AUTH_REQUIRED,
-        "security_warnings": _security_warnings(),
+        "security_warnings": _security_warnings() if _may_read_configuration(request) else [],
     }
 
 
@@ -14185,17 +14354,19 @@ def api_put_integration_settings(body: dict, request: Request):
                 set_integration_setting("cloudflare_connected_at", _now_iso())
 
     # Return the merged view
-    return api_get_integration_settings()
+    return _integration_settings_view(request)
 
 
 @app.get("/integrations/webhooks")
-def api_list_webhooks():
-    return list_webhooks()
+def api_list_webhooks(request: Request):
+    actor = _require_reader(request, "integrations.webhook.list", "webhook")
+    return _destinations_for(actor, list_webhooks())
 
 
 @app.get("/integrations/webhooks/failures")
-def api_list_webhook_failures(limit: int = Query(50, ge=1, le=500)):
+def api_list_webhook_failures(request: Request, limit: int = Query(50, ge=1, le=500)):
     """Return recent failed webhook delivery events for dashboard warnings."""
+    _require_reader(request, "integrations.webhook_failures.list", "webhook")
     all_events = list_webhook_events(limit=int(limit) * 4)
     failed = [e for e in all_events if str(e.get("status") or e.get("ok") or "").lower() in ("failed", "0", "false")]
     failed = failed[:int(limit)]
@@ -14207,8 +14378,11 @@ def api_list_webhook_failures(limit: int = Query(50, ge=1, le=500)):
 
 
 @app.get("/integrations/secret-backend")
-def api_secret_backend_info():
+def api_secret_backend_info(request: Request):
     """Return the active secret backend and setup instructions."""
+    # Where secrets are kept is read by the people who read the vault's list (GET /vault/credentials).
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.secret_backend.read",
+                  resource_type="integration", resource_id="")
     from cloud_secrets import backend_name
     backend = backend_name()
     instructions = {
@@ -14239,12 +14413,13 @@ def api_secret_backend_info():
 
 
 @app.get("/integrations/jira/template")
-def api_jira_webhook_template():
+def api_jira_webhook_template(request: Request):
     """Return a ready-to-use Jira webhook configuration template.
 
     The caller should create a webhook pointing at their Jira instance automation URL
     and use this template as the event payload shape reference.
     """
+    _require_reader(request, "integrations.jira_template.read", "integration")
     return {
         "name": "Jira - post-quantum Finding",
         "description": "Creates a Jira issue for each post-quantum finding that reaches the remediation queue.",
@@ -14379,7 +14554,8 @@ class EventRuleIn(BaseModel):
 
 
 @app.get("/integrations/rules")
-def api_list_rules(limit: int = 200):
+def api_list_rules(request: Request, limit: int = 200):
+    _require_reader(request, "integrations.rule.list", "rule")
     return {"items": list_event_rules(limit=limit)}
 
 
@@ -14760,7 +14936,8 @@ def api_cloudflare_rotate(body: CloudflareRotateIn, request: Request):
 
 
 @app.get("/integrations/cloudflare/status")
-def api_cloudflare_status():
+def api_cloudflare_status(request: Request):
+    _require_reader(request, "integrations.cloudflare.status", "integration")
     cid = _cf_get_credential_id()
     out: Dict[str, Any] = {
         "connected": bool(cid),
@@ -14817,7 +14994,14 @@ def _cloudflare_verify():
 
 
 @app.get("/integrations/cloudflare/zones")
-def api_cloudflare_zones(per_page: int = 50):
+def api_cloudflare_zones(request: Request, per_page: int = 50):
+    # Uses the stored Cloudflare token and records the pull, as POST .../verify does.
+    _require_role(request, allowed_roles=["operator", "admin"], action="integrations.cloudflare.zones",
+                  resource_type="integration", resource_id="")
+    return _cloudflare_zones(per_page)
+
+
+def _cloudflare_zones(per_page: int = 50) -> Dict[str, Any]:
     tok = _cf_get_token()
     per_page = max(1, min(int(per_page or 50), 200))
     r = _cf_api("GET", f"/zones?per_page={per_page}", tok, timeout_s=30)
@@ -14848,6 +15032,7 @@ def api_cloudflare_zones(per_page: int = 50):
 @app.get("/integrations/cloudflare/my-ip")
 def api_cloudflare_my_ip(req: Request):
     # Helpful for Cloudflare token IP allow-list setup.
+    _require_reader(req, "integrations.cloudflare.my_ip", "integration")
     ip = (req.client.host if req and req.client else "") or ""
     return {"ip": ip}
 
@@ -14855,6 +15040,9 @@ def api_cloudflare_my_ip(req: Request):
 @app.get("/integrations/cloudflare/summary")
 def api_cloudflare_summary(req: Request):
     # One endpoint to quickly see "is it connected / does it work / do I have any zones"
+    # It verifies the stored token and lists its zones: the role those two need on their own.
+    _require_role(req, allowed_roles=["operator", "admin"], action="integrations.cloudflare.summary",
+                  resource_type="integration", resource_id="")
     cid = _cf_get_credential_id()
     ip = (req.client.host if req and req.client else "") or ""
     if not cid:
@@ -14870,7 +15058,7 @@ def api_cloudflare_summary(req: Request):
     }
 
     try:
-        zones = api_cloudflare_zones()
+        zones = _cloudflare_zones()
         out["zones_count"] = zones.get("zones_count", 0)
         out["zones"] = zones.get("zones", [])
         if int(out.get("zones_count") or 0) == 0:
@@ -14887,7 +15075,8 @@ def api_cloudflare_summary(req: Request):
 # -----------------------------
 
 @app.get("/integrations/cloudflare/policy")
-def api_cloudflare_get_policy():
+def api_cloudflare_get_policy(request: Request):
+    _require_reader(request, "integrations.cloudflare.policy.read", "integration")
     pol = _cf_load_policy()
     return {"ok": True, "policy": pol}
 
@@ -14899,17 +15088,19 @@ def api_cloudflare_set_policy(body: CloudflarePolicyIn, request: Request):
     return {"ok": True, "policy": pol}
 
 @app.get("/integrations/cloudflare/policy-preview")
-def api_cloudflare_policy_preview():
+def api_cloudflare_policy_preview(request: Request):
+    _require_reader(request, "integrations.cloudflare.policy.preview", "integration")
     pol = _cf_load_policy()
     desired = _cf_policy_to_zone_settings(pol)
     return {"ok": True, "policy": pol, "cloudflare_desired_zone_settings": desired}
 
 @app.get("/integrations/cloudflare/audit")
-def api_cloudflare_audit():
+def api_cloudflare_audit(request: Request):
     """
     Returns the latest Cloudflare policy-apply audit info recorded by _audit_cf_apply().
     Safe for UI display.
     """
+    _require_reader(request, "integrations.cloudflare.audit.read", "integration")
     def _g(key: str, default: str = "") -> str:
         return str(get_integration_setting(key, default) or default)
 
@@ -14938,11 +15129,12 @@ class CloudflareEnforcementIn(BaseModel):
     enabled: bool = Field(default=False)
 
 @app.get("/integrations/cloudflare/enforcement")
-def api_cloudflare_get_enforcement():
+def api_cloudflare_get_enforcement(request: Request):
     """
     Returns whether real enforcement (dry_run=0) is allowed.
     Stored in integration_settings key: cloudflare_enforce_enabled ("1" or "0").
     """
+    _require_reader(request, "integrations.cloudflare.enforcement.read", "integration")
     enabled = str(get_integration_setting("cloudflare_enforce_enabled", "0") or "0").strip() == "1"
     return {"ok": True, "enabled": enabled}
 
@@ -16261,7 +16453,8 @@ def api_ci_status_check(req: CiStatusCheckRequest, request: Request):
 
 
 @app.get("/api/v1/compliance/gate")
-def api_compliance_gate(repo: str = Query("", min_length=1)):
+def api_compliance_gate(request: Request, repo: str = Query("", min_length=1)):
+    _require_reader(request, "compliance.gate", "repository", repo)
     repo_row = get_repository_by_name(repo)
     if not repo_row:
         raise HTTPException(status_code=404, detail="repository not found; sync GitHub first")
@@ -19500,6 +19693,7 @@ async def api_telemetry_stream(request: Request):
     Server-Sent Events (SSE) stream of live crypto events for this org.
     Connect with EventSource('/v1/telemetry/stream').
     """
+    _require_reader(request, "telemetry.stream", "organization")
     from fastapi.responses import StreamingResponse
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
     last_id_str = request.headers.get("Last-Event-ID", "0")
@@ -21498,7 +21692,7 @@ class QDayForecastRequest(BaseModel):
 @app.get("/qday-forecast")
 @app.get("/v1/qday-forecast")
 def api_qday_forecast(request: Request, data_sensitivity: str = "medium", hndl_exposure_gb: float = 0.0):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="qday.forecast", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     try:
@@ -21519,7 +21713,7 @@ def api_qday_forecast(request: Request, data_sensitivity: str = "medium", hndl_e
 @app.get("/qday-forecast/milestones")
 @app.get("/v1/qday-forecast/milestones")
 def api_qday_milestones(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="qday.milestones", resource_type="organization", resource_id="*")
     from services.qday_forecast import milestones_model_basis as _qday_milestones_basis
     return {"api_version": "v1", "milestones": _qday_milestones(), "model_basis": _qday_milestones_basis()}
@@ -21528,7 +21722,7 @@ def api_qday_milestones(request: Request):
 @app.get("/qday-forecast/threat-actors")
 @app.get("/v1/qday-forecast/threat-actors")
 def api_qday_threats(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="qday.threats", resource_type="organization", resource_id="*")
     from services.qday_forecast import threat_actors_model_basis as _qday_threats_basis
     return {"api_version": "v1", "threat_actors": _qday_threats(), "model_basis": _qday_threats_basis()}
@@ -21551,7 +21745,7 @@ class RoiCalculateRequest(BaseModel):
 @app.post("/roi-calculator")
 @app.post("/v1/roi-calculator")
 def api_roi_calculate(request: Request, body: RoiCalculateRequest):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="roi.calculate", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     try:
@@ -21577,7 +21771,7 @@ def api_roi_calculate(request: Request, body: RoiCalculateRequest):
 @app.get("/roi-calculator/sectors")
 @app.get("/v1/roi-calculator/sectors")
 def api_roi_sectors(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="roi.sectors", resource_type="organization", resource_id="*")
     return {"api_version": "v1", "sectors": _roi_sectors()}
 
@@ -21585,7 +21779,7 @@ def api_roi_sectors(request: Request):
 @app.get("/roi-calculator/effort-catalog")
 @app.get("/v1/roi-calculator/effort-catalog")
 def api_roi_effort(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="roi.effort_catalog", resource_type="organization", resource_id="*")
     return {"api_version": "v1", "catalog": _roi_effort_catalog()}
 
@@ -21597,7 +21791,7 @@ def api_roi_effort(request: Request):
 @app.get("/compliance-mapping")
 @app.get("/v1/compliance-mapping")
 def api_compliance_mapping(request: Request, frameworks: str = ""):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="compliance.mapping", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     # Same mapping as /fips-pq/report: scan_results has no host/port/algorithm column, so
@@ -21617,7 +21811,7 @@ def api_compliance_mapping(request: Request, frameworks: str = ""):
 @app.get("/compliance-mapping/frameworks")
 @app.get("/v1/compliance-mapping/frameworks")
 def api_compliance_frameworks(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="compliance.frameworks", resource_type="organization", resource_id="*")
     return {"api_version": "v1", "frameworks": _compliance_frameworks()}
 
@@ -21627,7 +21821,7 @@ def api_compliance_frameworks(request: Request):
 def api_compliance_ledger_snapshot(request: Request):
     """Build a tamper-evident hash-chain snapshot for cross-border post-quantum compliance evidence."""
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "analyst", "admin", "owner", "operator"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="compliance_ledger.snapshot", resource_type="organization", resource_id=org_id)
     assets = list_assets(limit=500)
     scans = list_scan_rows(limit=100)
@@ -22432,7 +22626,7 @@ if __name__ == "__main__":
 @app.get("/v1/airlock/architecture")
 def api_airlock_architecture(request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.architecture", resource_type="organization", resource_id=org_id)
     return {
         "api_version": "v1",
@@ -22458,7 +22652,7 @@ def api_airlock_architecture(request: Request):
 @app.post("/v1/airlock/agent-package")
 def api_airlock_agent_package(body: AirlockAgentPackageRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.agent_package", resource_type="organization", resource_id=org_id)
     endpoint = body.endpoint or str(request.base_url).rstrip("/")
     config, policy = _airlock_agent_config(
@@ -22589,7 +22783,7 @@ def api_airlock_install_sh(
     deployment_mode: str = "read_only",
 ):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["operator", "admin", "owner"],
+    _require_role(request, ["operator", "admin"],
                   action="airlock.installer", resource_type="organization", resource_id=org_id)
     endpoint = str(request.base_url).rstrip("/")
     config, policy = _airlock_agent_config(
@@ -22635,7 +22829,7 @@ def api_airlock_install_ps1(
     deployment_mode: str = "read_only",
 ):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["operator", "admin", "owner"],
+    _require_role(request, ["operator", "admin"],
                   action="airlock.installer", resource_type="organization", resource_id=org_id)
     endpoint = str(request.base_url).rstrip("/")
     config, policy = _airlock_agent_config(
@@ -22673,7 +22867,7 @@ def api_airlock_install_ps1(
 @app.get("/v1/airlock/onboarding-status")
 def api_airlock_onboarding_status(request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.onboarding_status", resource_type="organization", resource_id=org_id)
     base = str(request.base_url).rstrip("/")
     readiness_checks = api_airlock_enterprise_readiness(request)["checks"]
@@ -22730,7 +22924,7 @@ def api_airlock_onboarding_status(request: Request):
 @app.post("/v1/airlock/evidence")
 def api_airlock_evidence(body: AirlockEvidenceRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.evidence", resource_type="organization", resource_id=org_id)
     signature_status = _verify_airlock_agent_signature(request, org_id, body.model_dump())
     clean, redactions = _airlock_redact(body.payload)
@@ -22750,7 +22944,7 @@ def api_airlock_evidence(body: AirlockEvidenceRequest, request: Request):
 @app.get("/v1/airlock/policy")
 def api_airlock_policy(request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.policy", resource_type="organization", resource_id=org_id)
     policy = _airlock_enterprise_policy(org_id, str(request.base_url).rstrip("/"))
     return _signed_airlock_envelope("enterprise_airlock_policy", org_id, policy)
@@ -22760,7 +22954,7 @@ def api_airlock_policy(request: Request):
 @app.get("/v1/airlock/enterprise-readiness")
 def api_airlock_enterprise_readiness(request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.enterprise_readiness", resource_type="organization", resource_id=org_id)
     checks = [
         {
@@ -22797,7 +22991,7 @@ def api_airlock_enterprise_readiness(request: Request):
 @app.post("/v1/airlock/flight-recorder/submit")
 def api_airlock_flight_recorder_submit(body: AirlockFlightRecorderSubmitRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    actor = _require_role(request, ["operator", "admin", "owner"],
+    actor = _require_role(request, ["operator", "admin"],
                           action="airlock.flight_recorder.submit", resource_type="organization", resource_id=org_id)
     signature_status = _verify_airlock_agent_signature(request, org_id, body.model_dump())
     accepted: List[Dict[str, Any]] = []
@@ -22861,7 +23055,7 @@ def api_airlock_flight_recorder_submit(body: AirlockFlightRecorderSubmitRequest,
 @app.get("/v1/airlock/flight-recorder")
 def api_airlock_flight_recorder(request: Request, limit: int = Query(100, ge=1, le=1000)):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.flight_recorder.list", resource_type="organization", resource_id=org_id)
     events = list_flight_recorder_events(limit=limit, intent="airlock_runtime_handshake_proof")
     return {
@@ -22877,7 +23071,7 @@ def api_airlock_flight_recorder(request: Request, limit: int = Query(100, ge=1, 
 @app.post("/v1/airlock/change-simulator")
 def api_airlock_change_simulator(body: AirlockChangeSimulatorRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.change_simulator", resource_type="organization", resource_id=org_id)
     services = body.services
     if not services:
@@ -22934,7 +23128,7 @@ def api_airlock_change_simulator(body: AirlockChangeSimulatorRequest, request: R
 @app.post("/v1/airlock/remediation-pr-factory")
 def api_airlock_remediation_pr_factory(body: AirlockRemediationPrFactoryRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="airlock.remediation_pr_factory", resource_type="organization", resource_id=org_id)
     branch = f"{body.branch_prefix}/{hashlib.sha256(f'{body.repository}:{body.asset_key}:{body.finding}'.encode('utf-8')).hexdigest()[:10]}"
     patch = f"""diff --git a/morrow-airlock-policy.json b/morrow-airlock-policy.json
@@ -23010,7 +23204,7 @@ jobs:
 @app.post("/v1/privacy-cbom/fingerprint")
 def api_privacy_cbom_fingerprint(body: PrivacyCbomFingerprintRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="privacy_cbom.fingerprint", resource_type="organization", resource_id=org_id)
     components = body.components or list((body.cbom or {}).get("components") or [])
     salt = body.salt or hashlib.sha256(f"{org_id}:privacy-cbom".encode("utf-8")).hexdigest()[:16]
@@ -23048,7 +23242,7 @@ def api_privacy_cbom_fingerprint(body: PrivacyCbomFingerprintRequest, request: R
 @app.get("/v1/trust-passport")
 def api_trust_passport(request: Request, asset_key: str = "", subject_name: str = ""):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="trust_passport.read", resource_type="organization", resource_id=org_id)
     passport = _trust_passport(org_id, asset_key=asset_key, subject_name=subject_name)
     credential = _w3c_credential(org_id, "PostQuantumTrustPassportCredential", passport)
@@ -23059,7 +23253,7 @@ def api_trust_passport(request: Request, asset_key: str = "", subject_name: str 
 @app.post("/v1/trust-passport/share")
 def api_trust_passport_share(body: TrustPassportShareRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["operator", "admin", "owner"],
+    _require_role(request, ["operator", "admin"],
                   action="trust_passport.share", resource_type="organization", resource_id=org_id)
     passport = _trust_passport(org_id, asset_key=body.asset_key, subject_name=body.subject_name)
     passport["visibility"] = body.visibility
@@ -23096,7 +23290,7 @@ def api_trust_passport_public(token: str):
 @app.post("/v1/remediation/proof-package")
 def api_remediation_proof_package(body: RemediationProofPackageRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="remediation.proof_package", resource_type="organization", resource_id=org_id)
     asset = body.asset_key or "internal-api:443"
     policy = {
@@ -23158,7 +23352,7 @@ that a customer can review, approve, and apply from inside their own environment
 @app.post("/v1/firmware/proof")
 def api_firmware_proof(body: FirmwareProofRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="firmware.proof", resource_type="organization", resource_id=org_id)
     if body.raw_firmware_uploaded:
         raise HTTPException(status_code=422, detail="raw firmware upload is not accepted on this proof endpoint; submit hash/provenance only")
@@ -23185,7 +23379,7 @@ def api_firmware_proof(body: FirmwareProofRequest, request: Request):
 @app.get("/v1/compliance-ledger/credential")
 def api_compliance_ledger_credential(request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="compliance_ledger.credential", resource_type="organization", resource_id=org_id)
     snapshot = api_compliance_ledger_snapshot(request)
     subject = {
@@ -23207,7 +23401,7 @@ def api_compliance_ledger_credential(request: Request):
 @app.post("/v1/crypto-kill-switch/policy")
 def api_crypto_kill_switch_policy(body: CryptoKillSwitchPolicyRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="crypto_kill_switch.policy", resource_type="organization", resource_id=org_id)
     policy = {
         "name": body.policy_name,
@@ -23268,7 +23462,7 @@ deny[msg] {{
 @app.post("/v1/runtime-handshake/proof")
 def api_runtime_handshake_proof(body: RuntimeHandshakeProofRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="runtime_handshake.proof", resource_type="organization", resource_id=org_id)
     if body.payload_visible:
         raise HTTPException(status_code=422, detail="payload inspection is not allowed for runtime handshake proof")
@@ -23291,7 +23485,7 @@ def api_runtime_handshake_proof(body: RuntimeHandshakeProofRequest, request: Req
 @app.post("/v1/vendor-trust/passport")
 def api_vendor_trust_passport(body: VendorTrustPassportRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="vendor_trust.passport", resource_type="organization", resource_id=org_id)
     subject = {
         "vendor_name": body.vendor_name,
@@ -23316,7 +23510,7 @@ def api_vendor_trust_passport(body: VendorTrustPassportRequest, request: Request
 @app.get("/v1/sovereign-copilot/redaction-policy")
 def api_sovereign_copilot_policy(request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="sovereign_copilot.policy", resource_type="organization", resource_id=org_id)
     return {
         "api_version": "v1",
@@ -23331,7 +23525,7 @@ def api_sovereign_copilot_policy(request: Request):
 @app.post("/v1/sovereign-copilot/redact")
 def api_sovereign_copilot_redact(body: SovereignPromptRequest, request: Request):
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, ["viewer", "operator", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="sovereign_copilot.redact", resource_type="organization", resource_id=org_id)
     from services.ai_data_filter import filtered_content, minimize
     clean_meta = minimize(body.metadata)
@@ -23347,7 +23541,7 @@ def api_sovereign_copilot_redact(body: SovereignPromptRequest, request: Request)
 @app.get("/crypto-agility")
 @app.get("/v1/crypto-agility")
 def api_crypto_agility(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="agility.score", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     unavailable: List[Dict[str, str]] = []
@@ -23458,7 +23652,7 @@ class CodegenRequest(BaseModel):
 @app.get("/pq-codegen/targets")
 @app.get("/v1/pq-codegen/targets")
 def api_codegen_targets(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="codegen.list", resource_type="organization", resource_id="*")
     return {"api_version": "v1", "targets": _codegen_targets()}
 
@@ -23466,7 +23660,7 @@ def api_codegen_targets(request: Request):
 @app.post("/pq-codegen/generate")
 @app.post("/v1/pq-codegen/generate")
 def api_codegen_generate(request: Request, body: CodegenRequest):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="codegen.generate", resource_type="organization", resource_id="*")
     result = _codegen_generate(
         target=body.target,
@@ -23485,7 +23679,7 @@ def api_codegen_generate(request: Request, body: CodegenRequest):
 @app.get("/migration-velocity")
 @app.get("/v1/migration-velocity")
 def api_migration_velocity(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="velocity.report", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     unavailable: List[Dict[str, str]] = []
@@ -23537,7 +23731,7 @@ def _coverage_headers(assets_in_report: int) -> Dict[str, str]:
 @app.get("/v1/cbom")
 def api_cbom_org(request: Request):
     """CycloneDX 1.5 CBOM aggregated across all scans for the org."""
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="cbom.org", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     # scan_results is keyed by asset_key and has no host, port, algorithm, cipher, scan_time,
@@ -23582,7 +23776,7 @@ def api_cbom_org(request: Request):
 @app.get("/cbom.csv")
 def api_cbom_csv(request: Request):
     """Download org-wide crypto inventory as CSV (for auditors / spreadsheet import)."""
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="cbom.csv", resource_type="organization", resource_id="*")
     import io as _io
     import csv as _csv
@@ -23616,7 +23810,7 @@ def api_cbom_csv(request: Request):
 @app.get("/compliance/export.csv")
 def api_compliance_csv(request: Request, framework: str = "NIST-PQ"):
     """Download compliance gap report as CSV."""
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="compliance.export_csv", resource_type="organization", resource_id="*")
     import io as _io
     import csv as _csv
@@ -23677,7 +23871,7 @@ class EmergencyResponseRequest(BaseModel):
 @app.get("/emergency-response/types")
 @app.get("/v1/emergency-response/types")
 def api_emergency_types(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="emergency.types", resource_type="organization", resource_id="*")
     return {"api_version": "v1", "types": _emergency_types()}
 
@@ -23685,7 +23879,7 @@ def api_emergency_types(request: Request):
 @app.post("/emergency-response/plan")
 @app.post("/v1/emergency-response/plan")
 def api_emergency_plan(request: Request, body: EmergencyResponseRequest):
-    _require_role(request, ["analyst", "admin", "owner"],
+    _require_role(request, ["admin"],
                   action="emergency.plan", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     try:
@@ -23713,7 +23907,7 @@ def api_emergency_plan(request: Request, body: EmergencyResponseRequest):
 @app.get("/v1/search")
 def api_search(request: Request, q: str = "", limit: int = 50):
     """Full-text search across assets, algorithms, remediations, and findings."""
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="search", resource_type="organization", resource_id="*")
     org_id = current_organization_id()
     if not q or len(q.strip()) < 2:
@@ -23826,6 +24020,10 @@ def api_search(request: Request, q: str = "", limit: int = 50):
 def api_health_full(request: Request):
     """Comprehensive platform health — checks DB, all service imports, key endpoints."""
     from datetime import datetime as _dt, timezone as _tz
+    _require_reader(request, "health.full", "platform", "health")
+    # Row counts across every organization, raw import errors and which model key is set describe
+    # the server, not the caller's organization (_may_read_configuration).
+    detailed = _may_read_configuration(request)
     start = _dt.now(_tz.utc)
 
     services_ok = []
@@ -23835,9 +24033,9 @@ def api_health_full(request: Request):
     try:
         with _db() as db:
             count = db.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
-        services_ok.append({"name": "database", "status": "ok", "detail": f"{count} scan rows"})
+        services_ok.append({"name": "database", "status": "ok", "detail": f"{count} scan rows" if detailed else ""})
     except Exception as e:
-        services_warn.append({"name": "database", "status": "error", "detail": str(e)})
+        services_warn.append({"name": "database", "status": "error", "detail": str(e) if detailed else ""})
 
     # Key service imports
     for svc in [
@@ -23850,16 +24048,15 @@ def api_health_full(request: Request):
             __import__(svc)
             services_ok.append({"name": svc, "status": "ok"})
         except Exception as e:
-            services_warn.append({"name": svc, "status": "error", "detail": str(e)[:120]})
+            services_warn.append({"name": svc, "status": "error", "detail": str(e)[:120] if detailed else ""})
 
     # AI API key
     import os as _os2
     _has_anthropic = bool(_os2.getenv("ANTHROPIC_API_KEY"))
     _has_openai = bool(_os2.getenv("OPENAI_API_KEY"))
-    if _has_anthropic:
-        services_ok.append({"name": "ai_api_key", "status": "ok", "detail": "ANTHROPIC_API_KEY configured"})
-    elif _has_openai:
-        services_ok.append({"name": "ai_api_key", "status": "ok", "detail": "OPENAI_API_KEY configured"})
+    if _has_anthropic or _has_openai:
+        _which = "ANTHROPIC_API_KEY configured" if _has_anthropic else "OPENAI_API_KEY configured"
+        services_ok.append({"name": "ai_api_key", "status": "ok", "detail": _which if detailed else ""})
     else:
         services_warn.append({"name": "ai_api_key", "status": "warning",
                                "detail": "No AI API key set — set ANTHROPIC_API_KEY or OPENAI_API_KEY"})
@@ -23885,7 +24082,7 @@ def api_health_full(request: Request):
 @app.post("/scan-schedules")
 @app.post("/v1/scan-schedules")
 def api_sched_create(req: ScheduleCreateRequest, request: Request):
-    _require_role(request, allowed_roles=["admin", "owner", "member"], action="create", resource_type="scan_schedule")
+    _require_role(request, allowed_roles=["admin"], action="create", resource_type="scan_schedule")
     org_id = _org(request)
     with _db() as db:
         sched = _sched_create(db, org_id, req.name, req.targets, req.interval_hours, req.enabled)
@@ -23895,7 +24092,7 @@ def api_sched_create(req: ScheduleCreateRequest, request: Request):
 @app.get("/scan-schedules")
 @app.get("/v1/scan-schedules")
 def api_sched_list(request: Request):
-    _require_role(request, allowed_roles=["admin", "owner", "member", "viewer"], action="list", resource_type="scan_schedule")
+    _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="list", resource_type="scan_schedule")
     org_id = _org(request)
     with _db() as db:
         schedules = _sched_list(db, org_id)
@@ -23905,7 +24102,7 @@ def api_sched_list(request: Request):
 @app.get("/scan-schedules/{schedule_id}")
 @app.get("/v1/scan-schedules/{schedule_id}")
 def api_sched_get(schedule_id: str, request: Request):
-    _require_role(request, allowed_roles=["admin", "owner", "member", "viewer"], action="read", resource_type="scan_schedule")
+    _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="read", resource_type="scan_schedule")
     org_id = _org(request)
     with _db() as db:
         sched = _sched_get(db, schedule_id, org_id)
@@ -23917,7 +24114,7 @@ def api_sched_get(schedule_id: str, request: Request):
 @app.put("/scan-schedules/{schedule_id}")
 @app.put("/v1/scan-schedules/{schedule_id}")
 def api_sched_update(schedule_id: str, req: ScheduleUpdateRequest, request: Request):
-    _require_role(request, allowed_roles=["admin", "owner", "member"], action="update", resource_type="scan_schedule")
+    _require_role(request, allowed_roles=["admin"], action="update", resource_type="scan_schedule")
     org_id = _org(request)
     with _db() as db:
         sched = _sched_update(
@@ -23935,7 +24132,7 @@ def api_sched_update(schedule_id: str, req: ScheduleUpdateRequest, request: Requ
 @app.delete("/scan-schedules/{schedule_id}")
 @app.delete("/v1/scan-schedules/{schedule_id}")
 def api_sched_delete(schedule_id: str, request: Request):
-    _require_role(request, allowed_roles=["admin", "owner", "member"], action="delete", resource_type="scan_schedule")
+    _require_role(request, allowed_roles=["admin"], action="delete", resource_type="scan_schedule")
     org_id = _org(request)
     with _db() as db:
         deleted = _sched_delete(db, schedule_id, org_id)
@@ -23948,7 +24145,7 @@ def api_sched_delete(schedule_id: str, request: Request):
 @app.post("/v1/scan-schedules/{schedule_id}/run")
 def api_sched_run_now(schedule_id: str, request: Request):
     """Manually trigger a schedule immediately (does not affect next_run_at)."""
-    _require_role(request, allowed_roles=["admin", "owner", "member"], action="run", resource_type="scan_schedule")
+    _require_role(request, allowed_roles=["admin"], action="run", resource_type="scan_schedule")
     org_id = _org(request)
     with _db() as db:
         sched = _sched_get(db, schedule_id, org_id)
@@ -24029,7 +24226,7 @@ class CreateTicketRequest(BaseModel):
 @app.post("/v1/tickets/config")
 @app.post("/tickets/config")
 def api_ticket_config_save(body: TicketConfigRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="tickets.config", resource_type="integration")
+    _require_role(request, ["admin"], action="tickets.config", resource_type="integration")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24039,7 +24236,7 @@ def api_ticket_config_save(body: TicketConfigRequest, request: Request):
 @app.get("/v1/tickets/config")
 @app.get("/tickets/config")
 def api_ticket_config_get(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="tickets.read", resource_type="integration")
+    _require_role(request, ["viewer", "operator", "admin"], action="tickets.read", resource_type="integration")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24056,7 +24253,7 @@ def api_ticket_config_get(request: Request):
 @app.post("/v1/tickets/create")
 @app.post("/tickets/create")
 def api_ticket_create(body: CreateTicketRequest, request: Request):
-    _require_role(request, ["analyst", "admin", "owner"], action="tickets.create", resource_type="ticket")
+    _require_role(request, ["admin"], action="tickets.create", resource_type="ticket")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24078,7 +24275,7 @@ def api_ticket_create(body: CreateTicketRequest, request: Request):
 @app.get("/v1/tickets")
 @app.get("/tickets")
 def api_ticket_list(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="tickets.list", resource_type="ticket")
+    _require_role(request, ["viewer", "operator", "admin"], action="tickets.list", resource_type="ticket")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24100,7 +24297,7 @@ class SLAConfigRequest(BaseModel):
 @app.get("/v1/sla/config")
 @app.get("/sla/config")
 def api_sla_config_get(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="sla.read", resource_type="sla")
+    _require_role(request, ["viewer", "operator", "admin"], action="sla.read", resource_type="sla")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24110,7 +24307,7 @@ def api_sla_config_get(request: Request):
 @app.post("/v1/sla/config")
 @app.post("/sla/config")
 def api_sla_config_save(body: SLAConfigRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="sla.configure", resource_type="sla")
+    _require_role(request, ["admin"], action="sla.configure", resource_type="sla")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24120,7 +24317,7 @@ def api_sla_config_save(body: SLAConfigRequest, request: Request):
 @app.get("/v1/sla/status")
 @app.get("/sla/status")
 def api_sla_status(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="sla.status", resource_type="sla")
+    _require_role(request, ["viewer", "operator", "admin"], action="sla.status", resource_type="sla")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24140,7 +24337,7 @@ def api_sla_status(request: Request):
 @app.get("/v1/sla/breaches")
 @app.get("/sla/breaches")
 def api_sla_breaches(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="sla.read", resource_type="sla")
+    _require_role(request, ["viewer", "operator", "admin"], action="sla.read", resource_type="sla")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24168,13 +24365,13 @@ class WebhookUpdateRequest(BaseModel):
 @app.get("/v1/webhooks/events")
 @app.get("/webhooks/events")
 def api_webhook_events(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="webhooks.read", resource_type="webhook")
+    _require_role(request, ["viewer", "operator", "admin"], action="webhooks.read", resource_type="webhook")
     return {"events": _WH_ALL_EVENTS}
 
 @app.post("/v1/webhooks")
 @app.post("/webhooks")
 def api_webhook_create(body: WebhookCreateRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="webhooks.create", resource_type="webhook")
+    _require_role(request, ["admin"], action="webhooks.create", resource_type="webhook")
     _refuse_unreachable_destination(body.url, "Webhook URL")
     org_id = _org(request)
     with _db() as db:
@@ -24185,17 +24382,17 @@ def api_webhook_create(body: WebhookCreateRequest, request: Request):
 @app.get("/v1/webhooks")
 @app.get("/webhooks")
 def api_webhook_list(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="webhooks.list", resource_type="webhook")
+    actor = _require_role(request, ["viewer", "operator", "admin"], action="webhooks.list", resource_type="webhook")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
-        webhooks = _wh_list(db, org_id)
+        webhooks = _destinations_for(actor, _wh_list(db, org_id))
     return {"webhooks": webhooks, "count": len(webhooks)}
 
 @app.put("/v1/webhooks/{wh_id}")
 @app.put("/webhooks/{wh_id}")
 def api_webhook_update(wh_id: str, body: WebhookUpdateRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="webhooks.update", resource_type="webhook")
+    _require_role(request, ["admin"], action="webhooks.update", resource_type="webhook")
     if body.url is not None:
         _refuse_unreachable_destination(body.url, "Webhook URL")
     org_id = _org(request)
@@ -24209,7 +24406,7 @@ def api_webhook_update(wh_id: str, body: WebhookUpdateRequest, request: Request)
 @app.delete("/v1/webhooks/{wh_id}")
 @app.delete("/webhooks/{wh_id}")
 def api_webhook_delete(wh_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="webhooks.delete", resource_type="webhook")
+    _require_role(request, ["admin"], action="webhooks.delete", resource_type="webhook")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24221,7 +24418,7 @@ def api_webhook_delete(wh_id: str, request: Request):
 @app.get("/v1/webhooks/{wh_id}/deliveries")
 @app.get("/webhooks/{wh_id}/deliveries")
 def api_webhook_deliveries(wh_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="webhooks.read", resource_type="webhook")
+    _require_role(request, ["admin"], action="webhooks.read", resource_type="webhook")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24231,7 +24428,7 @@ def api_webhook_deliveries(wh_id: str, request: Request):
 @app.post("/v1/webhooks/{wh_id}/test")
 @app.post("/webhooks/{wh_id}/test")
 def api_webhook_test(wh_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="webhooks.test", resource_type="webhook")
+    _require_role(request, ["admin"], action="webhooks.test", resource_type="webhook")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24265,7 +24462,7 @@ class KMSCheckRequest(BaseModel):
 @app.post("/v1/kms/check")
 @app.post("/kms/check")
 def api_kms_check(body: KMSCheckRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="kms.check", resource_type="kms")
+    _require_role(request, ["admin"], action="kms.check", resource_type="kms")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24288,7 +24485,7 @@ def api_kms_check(body: KMSCheckRequest, request: Request):
 @app.get("/v1/kms/history")
 @app.get("/kms/history")
 def api_kms_history(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="kms.read", resource_type="kms")
+    _require_role(request, ["viewer", "operator", "admin"], action="kms.read", resource_type="kms")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24315,13 +24512,13 @@ class PolicyUpdateRequest(BaseModel):
 @app.get("/v1/policies/templates")
 @app.get("/policies/templates")
 def api_policy_templates(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="policies.read", resource_type="policy")
+    _require_role(request, ["viewer", "operator", "admin"], action="policies.read", resource_type="policy")
     return {"templates": _POL_TEMPLATES}
 
 @app.post("/v1/policies")
 @app.post("/policies")
 def api_policy_create(body: PolicyCreateRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="policies.create", resource_type="policy")
+    _require_role(request, ["admin"], action="policies.create", resource_type="policy")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24331,7 +24528,7 @@ def api_policy_create(body: PolicyCreateRequest, request: Request):
 @app.get("/v1/policies")
 @app.get("/policies")
 def api_policy_list(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="policies.list", resource_type="policy")
+    _require_role(request, ["viewer", "operator", "admin"], action="policies.list", resource_type="policy")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24341,7 +24538,7 @@ def api_policy_list(request: Request):
 @app.get("/v1/policies/{policy_id}")
 @app.get("/policies/{policy_id}")
 def api_policy_get(policy_id: str, request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="policies.read", resource_type="policy")
+    _require_role(request, ["viewer", "operator", "admin"], action="policies.read", resource_type="policy")
     with _db() as db:
         _w15_ensure(db)
         policy = _pol_get(db, policy_id)
@@ -24352,7 +24549,7 @@ def api_policy_get(policy_id: str, request: Request):
 @app.put("/v1/policies/{policy_id}")
 @app.put("/policies/{policy_id}")
 def api_policy_update(policy_id: str, body: PolicyUpdateRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="policies.update", resource_type="policy")
+    _require_role(request, ["admin"], action="policies.update", resource_type="policy")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24364,7 +24561,7 @@ def api_policy_update(policy_id: str, body: PolicyUpdateRequest, request: Reques
 @app.delete("/v1/policies/{policy_id}")
 @app.delete("/policies/{policy_id}")
 def api_policy_delete(policy_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="policies.delete", resource_type="policy")
+    _require_role(request, ["admin"], action="policies.delete", resource_type="policy")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24376,7 +24573,7 @@ def api_policy_delete(policy_id: str, request: Request):
 @app.post("/v1/policies/{policy_id}/evaluate")
 @app.post("/policies/{policy_id}/evaluate")
 def api_policy_evaluate(policy_id: str, request: Request):
-    _require_role(request, ["analyst", "admin", "owner"], action="policies.evaluate", resource_type="policy")
+    _require_role(request, ["admin"], action="policies.evaluate", resource_type="policy")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24399,7 +24596,7 @@ def api_policy_evaluate(policy_id: str, request: Request):
 @app.get("/v1/policies/results/history")
 @app.get("/policies/results/history")
 def api_policy_results(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="policies.read", resource_type="policy")
+    _require_role(request, ["viewer", "operator", "admin"], action="policies.read", resource_type="policy")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24417,7 +24614,7 @@ class SBOMImportResponse(BaseModel):
 @app.post("/v1/sbom/import")
 @app.post("/sbom/import")
 async def api_sbom_import(request: Request, file: UploadFile = File(...)):
-    _require_role(request, ["analyst", "admin", "owner"], action="sbom.import", resource_type="sbom")
+    _require_role(request, ["admin"], action="sbom.import", resource_type="sbom")
     org_id = _org(request)
     data = await file.read()
     with _db() as db:
@@ -24432,7 +24629,7 @@ async def api_sbom_import(request: Request, file: UploadFile = File(...)):
 @app.get("/v1/sbom/imports")
 @app.get("/sbom/imports")
 def api_sbom_list(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="sbom.read", resource_type="sbom")
+    _require_role(request, ["viewer", "operator", "admin"], action="sbom.read", resource_type="sbom")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24443,7 +24640,7 @@ def api_sbom_list(request: Request):
 @app.get("/v1/sbom/imports/{import_id}/components")
 @app.get("/sbom/imports/{import_id}/components")
 def api_sbom_components(import_id: str, request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="sbom.read", resource_type="sbom")
+    _require_role(request, ["viewer", "operator", "admin"], action="sbom.read", resource_type="sbom")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24454,7 +24651,7 @@ def api_sbom_components(import_id: str, request: Request):
 @app.delete("/v1/sbom/imports/{import_id}")
 @app.delete("/sbom/imports/{import_id}")
 def api_sbom_delete(import_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="sbom.delete", resource_type="sbom")
+    _require_role(request, ["admin"], action="sbom.delete", resource_type="sbom")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24471,7 +24668,7 @@ def api_sbom_delete(import_id: str, request: Request):
 @app.post("/v1/binary/scan")
 @app.post("/binary/scan")
 async def api_binary_scan(request: Request, file: UploadFile = File(...)):
-    _require_role(request, ["analyst", "admin", "owner"], action="binary.scan", resource_type="binary_scan")
+    _require_role(request, ["admin"], action="binary.scan", resource_type="binary_scan")
     org_id = _org(request)
     data = await file.read()
     if len(data) > 100 * 1024 * 1024:  # 100 MB limit
@@ -24485,7 +24682,7 @@ async def api_binary_scan(request: Request, file: UploadFile = File(...)):
 @app.get("/v1/binary/scans")
 @app.get("/binary/scans")
 def api_binary_scans_list(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="binary.read", resource_type="binary_scan")
+    _require_role(request, ["viewer", "operator", "admin"], action="binary.read", resource_type="binary_scan")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24496,7 +24693,7 @@ def api_binary_scans_list(request: Request):
 @app.get("/v1/binary/scans/{scan_id}")
 @app.get("/binary/scans/{scan_id}")
 def api_binary_scan_get(scan_id: str, request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="binary.read", resource_type="binary_scan")
+    _require_role(request, ["viewer", "operator", "admin"], action="binary.read", resource_type="binary_scan")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24529,14 +24726,14 @@ class VendorUpdateRequest(BaseModel):
 @app.get("/v1/vendor-assessments/template")
 @app.get("/vendor-assessments/template")
 def api_vendor_template(request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="vendor.read", resource_type="vendor_assessment")
+    _require_role(request, ["viewer", "operator", "admin"], action="vendor.read", resource_type="vendor_assessment")
     return {"template": _vw_template()}
 
 
 @app.post("/v1/vendor-assessments")
 @app.post("/vendor-assessments")
 def api_vendor_create(body: VendorCreateRequest, request: Request):
-    _require_role(request, ["analyst", "admin", "owner"], action="vendor.create", resource_type="vendor_assessment")
+    _require_role(request, ["admin"], action="vendor.create", resource_type="vendor_assessment")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24548,7 +24745,7 @@ def api_vendor_create(body: VendorCreateRequest, request: Request):
 @app.get("/v1/vendor-assessments")
 @app.get("/vendor-assessments")
 def api_vendor_list(request: Request, status: Optional[str] = None):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="vendor.read", resource_type="vendor_assessment")
+    _require_role(request, ["viewer", "operator", "admin"], action="vendor.read", resource_type="vendor_assessment")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24559,7 +24756,7 @@ def api_vendor_list(request: Request, status: Optional[str] = None):
 @app.get("/v1/vendor-assessments/{assessment_id}")
 @app.get("/vendor-assessments/{assessment_id}")
 def api_vendor_get(assessment_id: str, request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="vendor.read", resource_type="vendor_assessment")
+    _require_role(request, ["viewer", "operator", "admin"], action="vendor.read", resource_type="vendor_assessment")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24587,7 +24784,7 @@ def _vendor_assessment_error(exc: ValueError) -> HTTPException:
 @app.post("/v1/vendor-assessments/{assessment_id}/send")
 @app.post("/vendor-assessments/{assessment_id}/send")
 def api_vendor_send(assessment_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="vendor.send", resource_type="vendor_assessment")
+    _require_role(request, ["admin"], action="vendor.send", resource_type="vendor_assessment")
     org_id = _org(request)
     try:
         with _db() as db:
@@ -24603,7 +24800,7 @@ def api_vendor_send(assessment_id: str, request: Request):
 @app.post("/v1/vendor-assessments/{assessment_id}/respond")
 @app.post("/vendor-assessments/{assessment_id}/respond")
 def api_vendor_respond(assessment_id: str, body: VendorRespondRequest, request: Request):
-    _require_role(request, ["analyst", "admin", "owner"], action="vendor.respond", resource_type="vendor_assessment")
+    _require_role(request, ["admin"], action="vendor.respond", resource_type="vendor_assessment")
     org_id = _org(request)
     try:
         with _db() as db:
@@ -24619,7 +24816,7 @@ def api_vendor_respond(assessment_id: str, body: VendorRespondRequest, request: 
 @app.post("/v1/vendor-assessments/{assessment_id}/score")
 @app.post("/vendor-assessments/{assessment_id}/score")
 def api_vendor_score(assessment_id: str, request: Request):
-    _require_role(request, ["analyst", "admin", "owner"], action="vendor.score", resource_type="vendor_assessment")
+    _require_role(request, ["admin"], action="vendor.score", resource_type="vendor_assessment")
     org_id = _org(request)
     try:
         with _db() as db:
@@ -24635,7 +24832,7 @@ def api_vendor_score(assessment_id: str, request: Request):
 @app.get("/v1/vendor-assessments/{vendor_name}/history")
 @app.get("/vendor-assessments/{vendor_name}/history")
 def api_vendor_history(vendor_name: str, request: Request):
-    _require_role(request, ["viewer", "analyst", "admin", "owner"], action="vendor.read", resource_type="vendor_assessment")
+    _require_role(request, ["viewer", "operator", "admin"], action="vendor.read", resource_type="vendor_assessment")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24646,7 +24843,7 @@ def api_vendor_history(vendor_name: str, request: Request):
 @app.delete("/v1/vendor-assessments/{assessment_id}")
 @app.delete("/vendor-assessments/{assessment_id}")
 def api_vendor_archive(assessment_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="vendor.archive", resource_type="vendor_assessment")
+    _require_role(request, ["admin"], action="vendor.archive", resource_type="vendor_assessment")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24705,7 +24902,7 @@ class DevRequestStatusUpdate(BaseModel):
 @app.get("/v1/notifications/config")
 @app.get("/notifications/config")
 def api_notify_config_get(request: Request):
-    _require_role(request, ["admin", "owner"], action="notifications.read", resource_type="notification")
+    _require_role(request, ["admin"], action="notifications.read", resource_type="notification")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24716,7 +24913,7 @@ def api_notify_config_get(request: Request):
 @app.post("/v1/notifications/config")
 @app.post("/notifications/config")
 def api_notify_config_save(body: NotificationConfigRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="notifications.write", resource_type="notification")
+    _require_role(request, ["admin"], action="notifications.write", resource_type="notification")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24736,7 +24933,7 @@ def api_notify_config_save(body: NotificationConfigRequest, request: Request):
 @app.post("/v1/notifications/test")
 @app.post("/notifications/test")
 def api_notify_test(body: NotificationTestRequest, request: Request):
-    _require_role(request, ["admin", "owner"], action="notifications.test", resource_type="notification")
+    _require_role(request, ["admin"], action="notifications.test", resource_type="notification")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24756,7 +24953,7 @@ def api_notify_test(body: NotificationTestRequest, request: Request):
 @app.get("/v1/notifications/log")
 @app.get("/notifications/log")
 def api_notify_log(request: Request):
-    _require_role(request, ["admin", "owner"], action="notifications.read", resource_type="notification")
+    _require_role(request, ["admin"], action="notifications.read", resource_type="notification")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24819,6 +25016,7 @@ def auth_oidc_config(request: Request):
 @app.get("/v1/dev/stats")
 @app.get("/dev/stats")
 def api_dev_stats(request: Request):
+    _require_reader(request, "dev.stats.read", "organization")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24829,6 +25027,7 @@ def api_dev_stats(request: Request):
 @app.get("/v1/dev/teams")
 @app.get("/dev/teams")
 def api_dev_teams_list(request: Request):
+    _require_reader(request, "dev.teams.list", "team")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24839,7 +25038,7 @@ def api_dev_teams_list(request: Request):
 @app.post("/v1/dev/teams")
 @app.post("/dev/teams")
 def api_dev_teams_create(body: DevTeamCreateRequest, request: Request):
-    _require_role(request, ["admin", "operator", "owner"], action="dev.teams.write", resource_type="team")
+    _require_role(request, ["operator", "admin"], action="dev.teams.write", resource_type="team")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24851,7 +25050,7 @@ def api_dev_teams_create(body: DevTeamCreateRequest, request: Request):
 @app.delete("/v1/dev/teams/{team_id}")
 @app.delete("/dev/teams/{team_id}")
 def api_dev_teams_delete(team_id: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="dev.teams.delete", resource_type="team")
+    _require_role(request, ["admin"], action="dev.teams.delete", resource_type="team")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24862,6 +25061,7 @@ def api_dev_teams_delete(team_id: str, request: Request):
 @app.get("/v1/dev/findings")
 @app.get("/dev/findings")
 def api_dev_findings(request: Request, team: str = "", repo: str = ""):
+    _require_reader(request, "dev.findings.list", "finding")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24872,6 +25072,7 @@ def api_dev_findings(request: Request, team: str = "", repo: str = ""):
 @app.get("/v1/dev/requests")
 @app.get("/dev/requests")
 def api_dev_requests_list(request: Request, status: str = "", mine: str = "0"):
+    _require_reader(request, "dev.requests.list", "request")
     org_id = _org(request)
     actor_id = _actor_id(request)
     requester_filter = actor_id if mine in ("1", "true", "yes") else ""
@@ -24900,7 +25101,7 @@ def api_dev_requests_create(body: DevRemediationRequest, request: Request):
 @app.put("/v1/dev/requests/{req_id}/status")
 @app.put("/dev/requests/{req_id}/status")
 def api_dev_requests_update_status(req_id: str, body: DevRequestStatusUpdate, request: Request):
-    _require_role(request, ["admin", "operator", "owner"], action="dev.requests.review", resource_type="request")
+    _require_role(request, ["operator", "admin"], action="dev.requests.review", resource_type="request")
     org_id = _org(request)
     actor_id = _actor_id(request)
     with _db() as db:
@@ -24916,6 +25117,7 @@ def api_dev_requests_update_status(req_id: str, body: DevRequestStatusUpdate, re
 @app.get("/v1/mobile-iot/scans")
 @app.get("/mobile-iot/scans")
 def api_miot_list(request: Request):
+    _require_reader(request, "mobile_iot.list", "scan")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24926,6 +25128,7 @@ def api_miot_list(request: Request):
 @app.get("/v1/mobile-iot/stats")
 @app.get("/mobile-iot/stats")
 def api_miot_stats(request: Request):
+    _require_reader(request, "mobile_iot.stats", "scan")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24962,6 +25165,7 @@ async def api_miot_scan(request: Request):
 @app.get("/v1/mobile-iot/scans/{scan_id}")
 @app.get("/mobile-iot/scans/{scan_id}")
 def api_miot_get(scan_id: str, request: Request):
+    _require_reader(request, "mobile_iot.read", "scan", scan_id)
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24974,7 +25178,7 @@ def api_miot_get(scan_id: str, request: Request):
 @app.delete("/v1/mobile-iot/scans/{scan_id}")
 @app.delete("/mobile-iot/scans/{scan_id}")
 def api_miot_delete(scan_id: str, request: Request):
-    _require_role(request, ["admin", "operator", "owner"], action="mobile_iot.delete", resource_type="scan")
+    _require_role(request, ["operator", "admin"], action="mobile_iot.delete", resource_type="scan")
     org_id = _org(request)
     with _db() as db:
         _w15_ensure(db)
@@ -24991,6 +25195,7 @@ def api_miot_delete(scan_id: str, request: Request):
 @app.get("/v1/drift/status")
 @app.get("/drift/status")
 def api_drift_status(request: Request):
+    _require_reader(request, "drift.status", "organization")
     org_id = _org(request)
     with _db() as db:
         _drift_init(db)
@@ -25000,6 +25205,7 @@ def api_drift_status(request: Request):
 @app.get("/v1/drift/events")
 @app.get("/drift/events")
 def api_drift_events(request: Request, limit: int = 50):
+    _require_reader(request, "drift.events", "organization")
     org_id = _org(request)
     with _db() as db:
         _drift_init(db)
@@ -25051,24 +25257,44 @@ def api_dep_scan_signatures():
 async def api_push_subscribe(request: Request):
     # A person registers their own browser.
     _require_role(request, allowed_roles=["viewer", "operator", "admin"], action="push.subscribe", resource_type="push_subscription", resource_id="")
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not str(body.get("endpoint") or "").strip():
+        raise HTTPException(status_code=400, detail="a push subscription with an endpoint is required")
     org_id = _org(request)
-    if AUTH_MODE == "jwt":  # tokens are the identity; x-user-id is not read
-        user_id = _actor_id(request) if getattr(request.state, "authenticated", False) else None
-    else:
-        user_id = request.headers.get("x-user-id")
+    user_id = _push_subscriber_id(request) or None
     with _db() as db:
         _push_init(db)
-        return _push_store_sub(db, org_id, user_id, body)
+        try:
+            return _push_store_sub(db, org_id, user_id, body)
+        except _push_notify.SubscriptionTaken:
+            # Said without naming whose it is.
+            raise HTTPException(status_code=409, detail="This browser is already registered elsewhere. "
+                                                         "Remove it there, or allow notifications again to get a new registration.") from None
+
+
+def _push_subscriber_id(request: Request) -> str:
+    """The account a push registration belongs to: the token's subject, or x-user-id in headers mode."""
+    if AUTH_MODE == "jwt":  # tokens are the identity; x-user-id is not read
+        return _actor_id(request) if getattr(request.state, "authenticated", False) else ""
+    return str(request.headers.get("x-user-id") or "").strip()
 
 
 @app.get("/v1/push/subscriptions")
 @app.get("/push/subscriptions")
 def api_push_subs(request: Request):
+    # An administrator sees every browser registered in the organization; anyone else, their own.
+    actor = _require_reader(request, "push.subscription.list", "push_subscription")
     org_id = _org(request)
     with _db() as db:
         _push_init(db)
-        return {"subscriptions": _push_list_subs(db, org_id)}
+        subscriptions = _push_list_subs(db, org_id)
+    if actor["actor_role"] != "admin":
+        own = _push_subscriber_id(request)
+        subscriptions = [s for s in subscriptions if own and str(s.get("user_id") or "") == own]
+    return {"subscriptions": subscriptions}
 
 
 @app.post("/v1/push/webhooks")
@@ -25090,10 +25316,11 @@ async def api_push_upsert_wh(request: Request):
 @app.get("/v1/push/webhooks")
 @app.get("/push/webhooks")
 def api_push_list_wh(request: Request):
+    actor = _require_reader(request, "push.webhook.list", "webhook")
     org_id = _org(request)
     with _db() as db:
         _push_init(db)
-        return {"webhooks": _push_list_wh(db, org_id)}
+        return {"webhooks": _destinations_for(actor, _push_list_wh(db, org_id))}
 
 
 @app.delete("/v1/push/webhooks/{wh_id}")
@@ -25147,6 +25374,7 @@ async def api_push_alert(request: Request):
 @app.get("/v1/push/log")
 @app.get("/push/log")
 def api_push_log(request: Request, limit: int = 50):
+    _require_reader(request, "push.log.read", "notification")
     org_id = _org(request)
     with _db() as db:
         _push_init(db)
@@ -27334,7 +27562,14 @@ async def auth_refresh(request: Request):
 @app.post("/auth/logout")
 @limiter.limit(_RATE_AUTH)
 async def auth_logout(request: Request):
-    """Revoke the supplied refresh token; existing access tokens retain their expiry."""
+    """Revoke the supplied refresh token and cut off the access tokens its owner already holds.
+
+    An access token is self-contained, so deleting the refresh token alone left the one in the
+    browser (or a copy of it) good for the rest of its 24 hours. Signing out now records a cut-off
+    for the account (services/session_revocation.py): every access token issued to it before this
+    moment is refused. Another device the person is signed in on keeps its own refresh token and
+    simply fetches a new access token on its next request.
+    """
     _require_auth_issuer_enabled()
     body = await _auth_input(request, "logout.no_session", "refresh_token")
     token = body.get("refresh_token")
@@ -27347,13 +27582,17 @@ async def auth_logout(request: Request):
             with _db() as db:
                 user = refresh_token_owner(db, token)
                 _issuer_revoke(db, token)
+            cut_off = False
+            if user and str(user.get("id") or "").strip():
+                _session_revocation.revoke("user", str(user["id"]), revoked_by=str(user["id"]), reason="signed out")
+                cut_off = True
         except Exception:
             _auth_journal(request, "logout.failure", method="refresh_token", status_code=503, required=False)
             raise HTTPException(503, "Session revocation failed; retry logout when authentication storage is available") from None
         # Revoke even if the audit sink is unavailable; do not keep a session renewable for logging.
         recorded = _auth_journal(request, "logout.revoked" if user else "logout.no_session",
                                  method="refresh_token", user=user, required=False)
-        return {"ok": True, "refresh_token_revoked": bool(user), "access_tokens_revoked": False, "audit_recorded": bool(recorded)}
+        return {"ok": True, "refresh_token_revoked": bool(user), "access_tokens_revoked": cut_off, "audit_recorded": bool(recorded)}
     return JSONResponse(await run_in_threadpool(logout), headers={"Cache-Control": "no-store"})
 
 
@@ -27904,7 +28143,7 @@ def instrument_private_rank(request: Request):
     The public league shows sector averages and names nobody; this is where an organisation sees
     where its own domains stand. Only domains the organisation has verified (DNS TXT) are ranked.
     """
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="read", resource_type="organization", resource_id="*")
     from services import domain_verification, league
 
@@ -27917,7 +28156,7 @@ def instrument_private_rank(request: Request):
 @app.get("/instrument/pq-ready", include_in_schema=False)
 def instrument_pq_ready_mine(request: Request):
     """Your verified domains and whether each is on the public post-quantum ready list (and why not)."""
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="read", resource_type="organization", resource_id="*")
     from services import pq_ready
 
@@ -27931,7 +28170,7 @@ class _PqReadyChoice(BaseModel):
 @app.put("/instrument/pq-ready/{domain}", include_in_schema=False)
 def instrument_pq_ready_choose(domain: str, choice: _PqReadyChoice, request: Request):
     """An admin lists or unlists one of the organisation's verified domains. Unlisting is immediate."""
-    _require_role(request, ["admin", "owner"], action="update", resource_type="pq_ready_listing", resource_id=domain)
+    _require_role(request, ["admin"], action="update", resource_type="pq_ready_listing", resource_id=domain)
     from services import domain_verification, pq_ready
 
     actor = str(_actor_from_request(request).get("actor_id") or "")
@@ -27956,7 +28195,7 @@ class _NotReadyReply(BaseModel):
 @app.get("/instrument/replies", include_in_schema=False)
 def instrument_replies_mine(request: Request):
     """Your organisation's replies on the "Not yet post-quantum" list."""
-    _require_role(request, ["viewer", "analyst", "admin", "owner"],
+    _require_role(request, ["viewer", "operator", "admin"],
                   action="read", resource_type="organization", resource_id="*")
     from services import not_ready
 
@@ -27967,7 +28206,7 @@ def instrument_replies_mine(request: Request):
 @app.put("/instrument/replies/{domain}", include_in_schema=False)
 def instrument_reply_set(domain: str, reply: _NotReadyReply, request: Request):
     """Right of reply: one dated plain-text statement on a domain the organisation has verified."""
-    _require_role(request, ["admin", "owner"], action="update", resource_type="not_ready_reply", resource_id=domain)
+    _require_role(request, ["admin"], action="update", resource_type="not_ready_reply", resource_id=domain)
     from services import domain_verification, not_ready
 
     try:
@@ -27984,7 +28223,7 @@ def instrument_reply_set(domain: str, reply: _NotReadyReply, request: Request):
 
 @app.delete("/instrument/replies/{domain}", include_in_schema=False)
 def instrument_reply_delete(domain: str, request: Request):
-    _require_role(request, ["admin", "owner"], action="delete", resource_type="not_ready_reply", resource_id=domain)
+    _require_role(request, ["admin"], action="delete", resource_type="not_ready_reply", resource_id=domain)
     from services import domain_verification, not_ready
 
     try:

@@ -174,7 +174,7 @@ def create_cbom_ingest_router(
     @router.get("/v1/cbom/webhook/ingests")
     @router.get("/cbom/webhook/ingests")
     def api_cbomwh_list(request: Request, limit: int = Query(20, ge=1, le=200)):
-        require_role(request, allowed_roles=["viewer", "analyst", "operator", "admin", "owner"],
+        require_role(request, allowed_roles=["viewer", "operator", "admin"],
                      action="cbom.webhook.ingests", resource_type="cbom", resource_id="")
         with db() as conn:
             cbom_webhook.init_tables(conn)

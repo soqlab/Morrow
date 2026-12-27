@@ -115,6 +115,13 @@ If you already run a load balancer or proxy with TLS, you can drop the `caddy` s
 your proxy at the `morrow` container on port 8000, and have it pass `X-Forwarded-For` and
 `X-Forwarded-Proto`. Publish the port by adding `ports: ["8000:8000"]` to the `morrow` service.
 
+Morrow counts request limits and its security journal by the caller's address, and it only reads
+that address from where you tell it to. In `morrow.env`, either name the one header your proxy
+sets itself on every request (`MORROW_CLIENT_IP_HEADER=x-real-ip` is what the bundled Caddy uses),
+or, if it only appends to `X-Forwarded-For`, say how many proxies are in front
+(`MORROW_TRUSTED_PROXY_HOPS=1` for one). Have the proxy overwrite the header it sets: a header it
+passes through from the caller is the caller's own choice of address.
+
 ## Building the bundle
 
 On a machine with internet and Docker, from the repository:

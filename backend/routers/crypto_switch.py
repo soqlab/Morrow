@@ -17,7 +17,7 @@ from services import crypto_switch, pq_rollout
 
 RequireRole = Callable[..., Dict[str, Any]]
 
-VIEW = ["viewer", "analyst", "operator", "admin"]
+VIEW = ["viewer", "operator", "admin"]
 OPERATE = ["operator", "admin"]
 ADMIN = ["admin"]
 

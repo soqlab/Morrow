@@ -16,8 +16,8 @@ from services import fire_drill
 
 RequireRole = Callable[..., Dict[str, Any]]
 
-VIEW = ["viewer", "analyst", "operator", "admin", "owner"]
-ADMIN = ["admin", "owner"]
+VIEW = ["viewer", "operator", "admin"]
+ADMIN = ["admin"]
 
 
 class DrillRequest(BaseModel):

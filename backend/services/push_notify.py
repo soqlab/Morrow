@@ -81,11 +81,22 @@ def delete_webhook(db, webhook_id: int, org_id: str) -> bool:
 
 # ── Push subscription storage ──────────────────────────────────────────────
 
+class SubscriptionTaken(Exception):
+    """The endpoint is already registered to another organization, by someone else."""
+
+
 def store_subscription(db, org_id: str, user_id: Optional[str], sub: dict) -> dict:
-    endpoint = sub.get("endpoint", "")
+    endpoint = str(sub.get("endpoint", "") or "")
     existing = db.execute(
-        "SELECT id FROM push_subscriptions WHERE endpoint=?", (endpoint,)
+        "SELECT id, org_id, user_id FROM push_subscriptions WHERE endpoint=?", (endpoint,)
     ).fetchone()
+    if existing and str(existing[1] or "") != str(org_id or ""):
+        # One browser, one row. A row another organization holds moves only with the person it
+        # belongs to (the same account, registering the same browser after switching organization).
+        # Anyone else naming that endpoint would otherwise take the registration out of the other
+        # organization and into their own.
+        if not user_id or str(existing[2] or "") != str(user_id):
+            raise SubscriptionTaken(endpoint[:60])
     if existing:
         db.execute(
             "UPDATE push_subscriptions SET sub_json=?, org_id=?, user_id=? WHERE id=?",

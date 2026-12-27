@@ -336,8 +336,8 @@ def create_vendor_console_router(deps: Any) -> APIRouter:
     actor_id(request) -> str, audit(request, action, resource_type, resource_id, details), client_ip.
     """
     router = APIRouter(prefix="/instrument/vendor-checks", include_in_schema=False)
-    readers = ["viewer", "analyst", "admin", "owner"]
-    writers = ["analyst", "admin", "owner"]
+    readers = ["viewer", "operator", "admin"]
+    writers = ["admin"]
 
     @router.get("")
     def vendor_lists(request: Request):

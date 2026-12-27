@@ -52,6 +52,9 @@ x-api-env: &api-env
   MORROW_AUTH_USER_ID_CLAIM: "${MORROW_AUTH_USER_ID_CLAIM:-sub}"
   MORROW_AUTH_ROLE_CLAIM: "${MORROW_AUTH_ROLE_CLAIM:-role}"
   MORROW_AUTH_ORG_ID_CLAIM: "${MORROW_AUTH_ORG_ID_CLAIM:-org_id}"
+  # 1: a verified token that names no organization is refused. 0: it works in the default
+  # organization (one organization, an identity provider that sends no organization claim).
+  MORROW_AUTH_REQUIRE_ORG_CLAIM: "${MORROW_AUTH_REQUIRE_ORG_CLAIM:-}"
   MORROW_AUTH_CLOCK_SKEW_SECONDS: "${MORROW_AUTH_CLOCK_SKEW_SECONDS:-60}"
   MORROW_AUTH_ISSUER_ENABLED: "${MORROW_AUTH_ISSUER_ENABLED:-0}"
   # Signing key for tokens this server issues (built-in password sign-in, refresh tokens). It was
@@ -111,6 +114,10 @@ x-api-env: &api-env
   MORROW_TRAFFIC_EVENTS_MAX: "${MORROW_TRAFFIC_EVENTS_MAX:-5000}"
   MORROW_TRAFFIC_IP_MAX: "${MORROW_TRAFFIC_IP_MAX:-2000}"
   MORROW_TRUST_PROXY_HEADERS: "${MORROW_TRUST_PROXY_HEADERS:-0}"
+  # Behind a proxy: the one header it writes the caller's address into, or how many proxies are in
+  # front (the entry that many from the right of X-Forwarded-For). See backend/services/client_address.py.
+  MORROW_CLIENT_IP_HEADER: "${MORROW_CLIENT_IP_HEADER:-}"
+  MORROW_TRUSTED_PROXY_HOPS: "${MORROW_TRUSTED_PROXY_HOPS:-}"
   MORROW_AUTH_LOG_RETENTION_DAYS: "${MORROW_AUTH_LOG_RETENTION_DAYS:-90}"
   MORROW_TRAFFIC_RETENTION_DAYS: "${MORROW_TRAFFIC_RETENTION_DAYS:-7}"
   MORROW_TOKEN_REVOCATION_CACHE_SECONDS: "${MORROW_TOKEN_REVOCATION_CACHE_SECONDS:-10}"

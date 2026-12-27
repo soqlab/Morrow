@@ -100,7 +100,7 @@ def create_discovery_router(
 
         Accepts the document as a multipart upload (field "file") or as the raw JSON request body.
         """
-        require_role(request, ["analyst", "admin", "owner"], action="cbom.import", resource_type="sbom")
+        require_role(request, ["admin"], action="cbom.import", resource_type="sbom")
         if source not in _CBOM_SOURCES:
             raise HTTPException(status_code=400, detail=f"source must be one of {', '.join(_CBOM_SOURCES)}")
         org_id = org_of(request)
@@ -148,7 +148,7 @@ def create_discovery_router(
         asset_type: str = Query("", description="algorithm, protocol, certificate, related-crypto-material, library"),
         limit: int = Query(500, ge=1, le=5000),
     ):
-        require_role(request, ["viewer", "analyst", "admin", "owner"], action="sbom.read", resource_type="sbom")
+        require_role(request, ["viewer", "operator", "admin"], action="sbom.read", resource_type="sbom")
         if source and source not in _INVENTORY_SOURCES:
             raise HTTPException(status_code=400, detail=f"source must be one of {', '.join(_INVENTORY_SOURCES)}")
         if asset_type and asset_type not in _INVENTORY_TYPES:

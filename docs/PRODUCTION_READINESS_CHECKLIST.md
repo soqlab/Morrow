@@ -26,7 +26,7 @@ Status: pre-production until every required item is complete.
 - [ ] Verify platform admin roles: `owner`/`operator` can write, `support`/`auditor` remain read-only.
 - [ ] Verify `/platform/traffic/export.ndjson` and `/platform/traffic/otel` can be ingested by SIEM/OpenTelemetry.
 - [ ] Set `MORROW_TRAFFIC_PERSIST_TO_DB=1` in production.
-- [ ] Keep traffic/IP monitoring behind SSO/VPN or an identity-aware proxy; set `MORROW_TRUST_PROXY_HEADERS=1` only behind a trusted proxy.
+- [ ] Keep traffic/IP monitoring behind SSO/VPN or an identity-aware proxy; set `MORROW_TRUST_PROXY_HEADERS=1` only behind a trusted proxy, and with it name the header that proxy sets (`MORROW_CLIENT_IP_HEADER`) or the number of proxies in front (`MORROW_TRUSTED_PROXY_HOPS`).
 - [ ] Review `/platform/state/coverage`; keep `MORROW_API_REPLICA_COUNT=1` until auxiliary SQLite tables are empty/archived and endpoint-level migration is complete.
 - [ ] Set `MORROW_AIRLOCK_SIGNING_KEY` and `MORROW_AIRLOCK_REQUIRE_AGENT_SIGNATURE=1` before accepting customer collector evidence.
 - [ ] Confirm `MORROW_ALLOW_PLATFORM_KEY_QUERY=0`; admin keys must only be accepted via `x-platform-key`.

@@ -92,7 +92,7 @@ def create_gateway_router(require_role: Callable) -> APIRouter:
 
     def invoke(request, response, action, fn, *args, write=False, admin=False):
         response.headers["Cache-Control"] = "no-store"
-        roles = ["admin", "owner"] if admin else ["operator", "admin", "owner"] if write else ["viewer", "operator", "admin", "owner"]
+        roles = ["admin"] if admin else ["operator", "admin"] if write else ["viewer", "operator", "admin"]
         # The create argument is an unvalidated URL and may contain accidentally pasted credentials.
         resource_id = str(args[0]) if args and action != "create" else ""
         actor = require_role(request, allowed_roles=roles, action="gateway." + action, resource_type="gateway", resource_id=resource_id)

@@ -18,8 +18,8 @@ from services import migration_milestones as store
 
 RequireRole = Callable[..., Dict[str, Any]]
 
-READ_ROLES = ["viewer", "analyst", "operator", "admin", "owner"]
-ADMIN_ROLES = ["admin", "owner"]
+READ_ROLES = ["viewer", "operator", "admin"]
+ADMIN_ROLES = ["admin"]
 
 
 class MilestoneIn(BaseModel):

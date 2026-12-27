@@ -31,9 +31,9 @@ class ScheduleBody(BaseModel):
 
 def create_cert_inventory_router(require_role: Callable) -> APIRouter:
     router = APIRouter(tags=["Certificate and KMS inventory"])
-    readers = ["viewer", "operator", "admin", "owner"]
-    operators = ["operator", "admin", "owner"]
-    admins = ["admin", "owner"]
+    readers = ["viewer", "operator", "admin"]
+    operators = ["operator", "admin"]
+    admins = ["admin"]
 
     def org(request: Request) -> str:
         return str(getattr(request.state, "org_id", None) or current_organization_id())

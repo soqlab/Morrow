@@ -79,7 +79,9 @@ def create_make_safe_router(deps: Any) -> APIRouter:
         return str(request.client.host if request.client else "")
 
     def _origin(request: Request) -> str:
-        return (_public_config.public_base_url() or str(request.base_url)).rstrip("/")
+        # The origin goes into the signed proof and onto its page: never one read from a Host
+        # header nobody checked (services/public_config.signed_origin).
+        return _public_config.signed_origin(request)
 
     def _host(domain: str) -> str:
         host = _grade.normalize(domain)

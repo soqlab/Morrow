@@ -23,7 +23,7 @@ from db import current_organization_id
 from services import display_links
 
 RequireRole = Callable[..., Dict[str, Any]]
-ADMIN = ["admin", "owner"]
+ADMIN = ["admin"]
 TOKEN_HEADER = "x-display-token"
 
 #: Sent with every wall response. no-store: a screen's data never sits in a shared cache.

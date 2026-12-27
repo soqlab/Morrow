@@ -60,7 +60,7 @@ Traffic persistence is awaited off the event loop, without an unbounded delivery
 
 1. Apply migrations with the migration role, then start with the restricted runtime role. Inspect `/platform/logging/health` using a header-carried platform credential; never put it in a URL.
 2. Exercise a successful and rejected login on a dedicated test account in staging. Confirm distinct event types, trusted identity, no credential/query leakage and accurate UTC timestamps.
-3. Refresh and log out that session. Confirm refresh stops working; verify the separate access-token expiry/IdP revocation policy.
+3. Refresh and log out that session. Confirm refresh stops working and that the access token the session held is refused as well (built-in sign-in); for tokens from an identity provider, verify its own expiry and revocation policy.
 4. Generate requests, select retained database history and restart the service. Confirm those requests survive. Inspect storage failure counters and backup/restore behavior.
 5. Validate trusted-proxy configuration and client IP handling behind the actual ingress. Never enable forwarding-header trust on an Internet-reachable untrusted backend.
 6. Review the go-live gate and complete independent security review, session/SSO, backup/restore, load and incident-response acceptance. A passing journal check is not approval for all other platform features.
