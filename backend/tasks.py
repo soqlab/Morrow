@@ -161,6 +161,16 @@ try:
         "args": (),
     }
 
+    # Automatic changes (services/code_autofix.py): evaluates the automatic rollouts and refreshes the
+    # kill-switch incidents of the organizations whose admin switched changing on, and forgets old
+    # webhook delivery ids. Visits nobody until an admin switches it on. Without a worker:
+    # python -m services.code_autofix --tick.
+    _beat["code-auto-tick-every-5m"] = {
+        "task": "morrow.code_auto_tick",
+        "schedule": 300.0,
+        "args": (),
+    }
+
     # Optional: daily GitHub repo sync
     _gh_cred = _env_str("GITHUB_SYNC_CREDENTIAL_ID")
     if _gh_cred:
@@ -394,6 +404,32 @@ def fire_drill_due_task() -> Dict[str, Any]:
         return fire_drill.run_due()
     except Exception as exc:
         capture_exception(exc, {"task": "morrow.fire_drill_due"})
+        raise
+
+
+@celery_app.task(name="morrow.code_watch_run")
+def code_watch_run_task(run_id: str, organization_id: str) -> Dict[str, Any]:
+    """Read one pull request or push a webhook accepted, scan it and write the result back
+    (services/code_watch.py). Runs once: a failure is stored on the run and is not retried."""
+    from services import code_watch
+
+    try:
+        return code_watch.process_run(str(run_id), str(organization_id))
+    except Exception as exc:
+        capture_exception(exc, {"task": "morrow.code_watch_run", "organization_id": organization_id})
+        return {"ok": False, "error": exc.__class__.__name__}
+
+
+@celery_app.task(name="morrow.code_auto_tick")
+def code_auto_tick_task() -> Dict[str, Any]:
+    """The scheduled pass of automatic changes (services/code_autofix.py). Opens nothing for an
+    organization that did not switch changing on; never merges."""
+    from services import code_autofix
+
+    try:
+        return code_autofix.tick()
+    except Exception as exc:
+        capture_exception(exc, {"task": "morrow.code_auto_tick"})
         raise
 
 

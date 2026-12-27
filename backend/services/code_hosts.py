@@ -18,11 +18,18 @@ Tokens are encrypted with the platform vault key (vault_crypto) and never return
 self-hosted base URL must be HTTPS on a public address, so a connection cannot be used to reach
 the platform's own network. Each connection belongs to one organization (org_id) and is only
 read through that organization.
+
+Every request opened here is written down (code_change_requests): who or what asked for it, where
+it went, and whether it is still open. list_change_requests() is that list. A request Morrow opens
+by itself (services/code_autofix.py) is reserved in the same table first, one per finding, so the
+same finding seen twice never opens two. Nothing in this module merges a request, and there is no
+call here that could.
 """
 
 from __future__ import annotations
 
 import base64
+import contextvars
 import json
 import re
 import secrets
@@ -30,10 +37,11 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from db_feature_store import atomic, feature_conn
+from db_feature_store import INTEGRITY_ERRORS, atomic, feature_conn
 
 TIMEOUT_S = 20
 MAX_FILES = 50
@@ -54,6 +62,42 @@ SCHEMA = """
         last_used_at TEXT
     )
 """
+
+# The requests opened through this module, and the automatic ones that were tried. open_key is the
+# finding while its request is open (so a second one for the same finding cannot be reserved) and
+# the row's own id otherwise; attempt_key is "what was asked to open it" for an automatic request
+# (one automatic try per remediation, ever) and the row's own id otherwise.
+SCHEMA_REQUESTS = """
+    CREATE TABLE IF NOT EXISTS code_change_requests (
+        id TEXT PRIMARY KEY,
+        org_id TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT '',
+        connection_id TEXT NOT NULL DEFAULT '',
+        repository TEXT NOT NULL DEFAULT '',
+        base_branch TEXT NOT NULL DEFAULT '',
+        branch TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL DEFAULT '',
+        number TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        source_id TEXT NOT NULL DEFAULT '',
+        finding_key TEXT NOT NULL DEFAULT '',
+        open_key TEXT NOT NULL,
+        attempt_key TEXT NOT NULL,
+        automatic INTEGER NOT NULL DEFAULT 0,
+        actor TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (org_id, open_key),
+        UNIQUE (org_id, attempt_key)
+    )
+"""
+
+#: The branch of a request Morrow opened by itself starts with this, so it can be told apart (and
+#: filtered, or protected) on the host.
+AUTOMATIC_BRANCH_PREFIX = "morrow-auto"
 
 # What the console shows when someone picks a host: where to make the token and what it needs.
 PROVIDERS: Dict[str, Dict[str, Any]] = {
@@ -143,15 +187,22 @@ def _now() -> str:
 
 def _init() -> None:
     global _ready
-    if _ready:
+    from db_feature_store import _sqlite_path, dialect
+
+    # Ready for this database, not for the process: the path changes between test databases.
+    marker = f"{dialect()}:{_sqlite_path() if dialect() == 'sqlite' else ''}"
+    if _ready == marker:
         return
     with _ready_lock:
-        if _ready:
+        if _ready == marker:
             return
         with feature_conn() as conn:
             conn.execute(SCHEMA)
+            conn.execute(SCHEMA_REQUESTS)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_code_change_requests_org ON code_change_requests(org_id, created_at)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_code_change_requests_url ON code_change_requests(url)")
             conn.commit()
-        _ready = True
+        _ready = marker
 
 
 def init_tables() -> None:
@@ -254,9 +305,9 @@ def _safe_path(path: Any) -> str:
     return text
 
 
-def _branch_name(title: str) -> str:
+def _branch_name(title: str, automatic: bool = False) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", str(title or "update").lower()).strip("-")[:40] or "update"
-    return f"morrow/{slug}-{secrets.token_hex(3)}"
+    return f"{AUTOMATIC_BRANCH_PREFIX if automatic else 'morrow'}/{slug}-{secrets.token_hex(3)}"
 
 
 # ── HTTP ────────────────────────────────────────────────────────────────────────────────────────
@@ -676,8 +727,27 @@ def test_connection(org_id: str, connection_id: str) -> Dict[str, Any]:
 def open_change_request(org_id: str, repo: Any, files: Dict[str, str], title: str, body: str = "",
                         base_branch: str = "", connection_id: str = "", branch: str = "") -> Dict[str, Any]:
     """Create a branch, commit files to it and open a pull/merge request. Returns its URL and number."""
-    conn = _load(org_id, connection_id)
+    return _open_with(org_id, _load(org_id, connection_id), repo, files, title, body, base_branch, branch)
+
+
+def open_change_request_with_token(org_id: str, token: str, repo: Any, files: Dict[str, str], title: str,
+                                   body: str = "", base_branch: str = "", branch: str = "", provider: str = "github",
+                                   base_url: str = "https://github.com") -> Dict[str, Any]:
+    """The same, with a token the caller resolved from the organization's own vault credential (a
+    GitHub App installation token, say) in place of a stored connection. The token is used for this
+    one request and is not stored."""
+    info = provider_info(provider)
+    if not str(token or "").strip():
+        raise CodeHostError(400, f"The stored {info['name']} credential gave no token.")
+    conn = {"id": "", "provider": str(provider).strip().lower(), "base_url": normalize_base_url(provider, base_url),
+            "token": str(token).strip()}
+    return _open_with(org_id, conn, repo, files, title, body, base_branch, branch)
+
+
+def _open_with(org_id: str, conn: Dict[str, str], repo: Any, files: Dict[str, str], title: str, body: str,
+               base_branch: str, branch: str) -> Dict[str, Any]:
     provider = conn["provider"]
+    origin = _ORIGIN.get() or {}
     repo_name = normalize_repo(provider, repo)
     if not files:
         raise CodeHostError(400, "There are no file changes to propose.")
@@ -693,22 +763,40 @@ def open_change_request(org_id: str, repo: Any, files: Dict[str, str], title: st
     base = str(base_branch or "").strip()
     if base and not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", base):
         raise CodeHostError(400, "Invalid base branch name.")
-    new_branch = str(branch or "").strip() or _branch_name(title)
+    new_branch = str(branch or "").strip() or _branch_name(title, automatic=bool(origin.get("automatic")))
     if not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", new_branch):
         raise CodeHostError(400, "Invalid branch name.")
     result = _IMPL[provider][1](conn, repo_name, base, new_branch, clean, title, str(body or "")[:60000])
-    with feature_conn() as db:
-        db.execute("UPDATE org_code_connections SET last_used_at = ? WHERE id = ?", (_now(), conn["id"]))
-        db.commit()
+    if conn["id"]:
+        with feature_conn() as db:
+            db.execute("UPDATE org_code_connections SET last_used_at = ? WHERE id = ?", (_now(), conn["id"]))
+            db.commit()
     result.update({"provider": provider, "provider_name": PROVIDERS[provider]["name"],
                    "request_name": PROVIDERS[provider]["request_name"], "repository": repo_name,
                    "connection_id": conn["id"]})
+    try:
+        _record_opened(org_id, result, title, origin)
+    except Exception:  # the request is open; a line that could not be written must not say otherwise
+        import logging
+
+        logging.getLogger(__name__).warning("change request opened but not recorded", exc_info=True)
     return result
 
 
 def read_file(org_id: str, repo: Any, path: Any, ref: str = "", connection_id: str = "") -> Dict[str, Any]:
     """The current text of one file. ref "" means the repository's default branch, returned as "ref"."""
-    conn = _load(org_id, connection_id)
+    return _read_with(_load(org_id, connection_id), repo, path, ref)
+
+
+def read_file_with_token(token: str, repo: Any, path: Any, ref: str = "", provider: str = "github",
+                         base_url: str = "https://github.com") -> Dict[str, Any]:
+    """read_file with a token resolved from the organization's own vault credential."""
+    conn = {"id": "", "provider": str(provider).strip().lower(), "base_url": normalize_base_url(provider, base_url),
+            "token": str(token or "").strip()}
+    return _read_with(conn, repo, path, ref)
+
+
+def _read_with(conn: Dict[str, str], repo: Any, path: Any, ref: str) -> Dict[str, Any]:
     repo_name = normalize_repo(conn["provider"], repo)
     ref = str(ref or "").strip()
     if ref and not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", ref):
@@ -782,3 +870,208 @@ def change_request_state(org_id: str, repo: Any, number: Any, connection_id: str
 
 def providers_public() -> List[Dict[str, Any]]:
     return [{"id": key, **{k: v for k, v in info.items()}} for key, info in PROVIDERS.items()]
+
+
+# ── The list of requests Morrow opened ──────────────────────────────────────────────────────────
+
+_ORIGIN: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar("morrow_change_request_origin", default=None)
+
+OPEN_STATES = ("opening", "open")
+
+
+@contextmanager
+def request_origin(source: str, source_id: Any = "", actor: Any = "", automatic: bool = False,
+                   record_id: str = "") -> Iterator[None]:
+    """Say what a request opened inside this block is for, so the list can say it too.
+
+    ``source`` is the feature (remediation, autopilot, crypto_switch, pq_rollout, manual), ``actor``
+    who asked. ``record_id`` names a row reserved with claim_change_request, which the request then
+    completes in place of adding a second line.
+    """
+    token = _ORIGIN.set({"source": str(source or "")[:40], "source_id": str(source_id or "")[:120],
+                         "actor": str(actor or "")[:200], "automatic": bool(automatic), "record_id": str(record_id or "")})
+    try:
+        yield
+    finally:
+        _ORIGIN.reset(token)
+
+
+def _record_opened(org_id: str, result: Dict[str, Any], title: str, origin: Dict[str, Any]) -> None:
+    _init()
+    now = _now()
+    values = (str(result.get("provider") or ""), str(result.get("connection_id") or ""), str(result.get("repository") or ""),
+              str(result.get("base") or ""), str(result.get("branch") or ""), str(result.get("url") or "")[:500],
+              str(result.get("number") or ""), str(title or "")[:200])
+    with feature_conn() as conn:
+        if origin.get("record_id"):
+            conn.execute("UPDATE code_change_requests SET provider = ?, connection_id = ?, repository = ?, base_branch = ?, "
+                         "branch = ?, url = ?, number = ?, title = ?, state = 'open', detail = '', updated_at = ? "
+                         "WHERE org_id = ? AND id = ?", (*values, now, org_id, origin["record_id"]))
+        else:
+            new_id = "cr_" + secrets.token_hex(12)
+            conn.execute(
+                "INSERT INTO code_change_requests (id, org_id, provider, connection_id, repository, base_branch, branch, url, "
+                "number, title, source, source_id, open_key, attempt_key, automatic, actor, state, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
+                (new_id, org_id, *values, str(origin.get("source") or "manual"), str(origin.get("source_id") or ""),
+                 new_id, new_id, 1 if origin.get("automatic") else 0, str(origin.get("actor") or ""), now, now))
+        conn.commit()
+
+
+def record_change_request(org_id: str, *, url: str, repository: str, branch: str = "", base_branch: str = "",
+                          number: Any = "", title: str = "", source: str = "manual", source_id: Any = "",
+                          actor: str = "", provider: str = "github") -> None:
+    """Write down a request that was opened on the host by another path than open_change_request
+    (the remediation route, with a vault credential), so the list holds it too."""
+    try:
+        _record_opened(org_id, {"provider": provider, "connection_id": "", "repository": repository, "base": base_branch,
+                                "branch": branch, "url": url, "number": number}, title,
+                       {"source": source, "source_id": str(source_id or ""), "actor": actor, "automatic": False})
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).warning("change request opened but not recorded", exc_info=True)
+
+
+def claim_change_request(org_id: str, *, source: str, source_id: Any, finding_key: str, actor: str,
+                         repository: str = "", title: str = "") -> Optional[str]:
+    """Reserve the one automatic request for a finding, before anything is sent to the host.
+
+    Returns the row's id, or None when the finding already has a request that is open (or being
+    opened), or when an automatic request for this ``source``/``source_id`` was tried before: an
+    automatic request is opened once and, when it fails, is not tried again by itself.
+    """
+    _init()
+    new_id = "cr_" + secrets.token_hex(12)
+    now = _now()
+    try:
+        with feature_conn() as conn:
+            with atomic(conn):
+                conn.execute(
+                    "INSERT INTO code_change_requests (id, org_id, repository, title, source, source_id, finding_key, open_key, "
+                    "attempt_key, automatic, actor, state, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'opening', ?, ?)",
+                    (new_id, org_id, str(repository or "")[:300], str(title or "")[:200], str(source)[:40],
+                     str(source_id)[:120], str(finding_key)[:200], "finding:" + str(finding_key)[:200],
+                     f"{str(source)[:40]}:{str(source_id)[:120]}", str(actor or "")[:200], now, now))
+            conn.commit()
+    except INTEGRITY_ERRORS:
+        return None
+    return new_id
+
+
+def finish_change_request(org_id: str, record_id: str, state: str, detail: str = "") -> None:
+    """Close a reserved row that did not become an open request (failed, or there was nothing to change)."""
+    _init()
+    with feature_conn() as conn:
+        conn.execute("UPDATE code_change_requests SET state = ?, detail = ?, open_key = id, updated_at = ? "
+                     "WHERE org_id = ? AND id = ?",
+                     (str(state)[:20], re.sub(r"\s+", " ", str(detail or "")).strip()[:1000], _now(), org_id, record_id))
+        conn.commit()
+
+
+def record_not_opened(org_id: str, *, source: str, source_id: Any, repository: str, detail: str, actor: str) -> None:
+    """Write down, once, why an automatic request was not opened (a gate that did not pass)."""
+    _init()
+    detail = re.sub(r"\s+", " ", str(detail or "")).strip()[:1000]
+    with feature_conn() as conn:
+        seen = conn.execute("SELECT id FROM code_change_requests WHERE org_id = ? AND source = ? AND source_id = ? "
+                            "AND state = 'skipped' AND detail = ?", (org_id, str(source)[:40], str(source_id)[:120], detail)).fetchone()
+        if seen:
+            return
+        new_id = "cr_" + secrets.token_hex(12)
+        now = _now()
+        conn.execute(
+            "INSERT INTO code_change_requests (id, org_id, repository, source, source_id, open_key, attempt_key, automatic, "
+            "actor, state, detail, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'skipped', ?, ?, ?)",
+            (new_id, org_id, str(repository or "")[:300], str(source)[:40], str(source_id)[:120], new_id, new_id,
+             str(actor or "")[:200], detail, now, now))
+        conn.commit()
+
+
+def release_finding(org_id: str, finding_key: str) -> int:
+    """Let a finding be reserved again: its earlier request is no longer open (merged, closed, or the
+    remediation it belonged to is finished)."""
+    _init()
+    with feature_conn() as conn:
+        cur = conn.execute("UPDATE code_change_requests SET open_key = id, updated_at = ? WHERE org_id = ? AND open_key = ?",
+                           (_now(), org_id, "finding:" + str(finding_key)[:200]))
+        conn.commit()
+    return int(cur.rowcount or 0)
+
+
+def open_request_for_finding(org_id: str, finding_key: str) -> Optional[Dict[str, Any]]:
+    _init()
+    with feature_conn() as conn:
+        row = conn.execute("SELECT * FROM code_change_requests WHERE org_id = ? AND open_key = ?",
+                           (org_id, "finding:" + str(finding_key)[:200])).fetchone()
+    return _public_request(row) if row else None
+
+
+def automatic_requests_since(org_id: str, since_iso: str) -> int:
+    """How many automatic requests this organization had opened (or reserved) since ``since_iso``."""
+    _init()
+    with feature_conn() as conn:
+        row = conn.execute("SELECT COUNT(*) AS n FROM code_change_requests WHERE org_id = ? AND automatic = 1 "
+                           "AND state IN ('opening', 'open', 'merged', 'closed') AND created_at >= ?", (org_id, since_iso)).fetchone()
+    return int(row["n"] or 0)
+
+
+def note_change_request_state(url: Any, state: str, org_id: str = "") -> int:
+    """A request was merged or closed on the host (the webhook says so). ``state``: merged, closed or
+    open (reopened). Without ``org_id`` the address alone finds it, in whichever organization."""
+    text = str(url or "").strip()
+    if not text or state not in ("merged", "closed", "open"):
+        return 0
+    _init()
+
+    def apply() -> int:
+        with feature_conn() as conn:
+            where, args = ("url = ? AND org_id = ?", (text, org_id)) if org_id else ("url = ?", (text,))
+            if state == "open":
+                cur = conn.execute(f"UPDATE code_change_requests SET state = 'open', updated_at = ? WHERE {where} "  # nosec B608  # where is one of the two fixed strings above; values are bound
+                                   "AND state = 'closed'", (_now(), *args))
+            else:
+                cur = conn.execute(f"UPDATE code_change_requests SET state = ?, open_key = id, updated_at = ? WHERE {where} "  # nosec B608  # where is one of the two fixed strings above; values are bound
+                                   "AND state IN ('open', 'closed')", (state, _now(), *args))
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+    if org_id:
+        return apply()
+    from services import tenant_scope
+
+    with tenant_scope.platform_scope("code hosts: a request was merged or closed on the host"):
+        return apply()
+
+
+def _public_request(row: Any) -> Dict[str, Any]:
+    d = dict(row)
+    info = PROVIDERS.get(d.get("provider") or "", {})
+    return {"id": d["id"], "provider": d["provider"], "provider_name": info.get("name", d["provider"]),
+            "request_name": info.get("request_name", "pull request"), "connection_id": d["connection_id"],
+            "repository": d["repository"], "base_branch": d["base_branch"], "branch": d["branch"], "url": d["url"],
+            "number": d["number"], "title": d["title"], "source": d["source"], "source_id": d["source_id"],
+            "automatic": bool(int(d["automatic"] or 0)), "actor": d["actor"], "state": d["state"], "detail": d["detail"],
+            "created_at": d["created_at"], "updated_at": d["updated_at"]}
+
+
+def list_change_requests(org_id: str, limit: int = 100, state: str = "", automatic: Optional[bool] = None,
+                         source: str = "") -> List[Dict[str, Any]]:
+    """The requests opened for this organization, newest first, and the automatic ones that were
+    tried and did not open (state failed or skipped, with the reason in ``detail``)."""
+    _init()
+    where, args = ["org_id = ?"], [org_id]
+    if str(state or "").strip():
+        where.append("state = ?")
+        args.append(str(state).strip().lower())
+    if automatic is not None:
+        where.append("automatic = ?")
+        args.append(1 if automatic else 0)
+    if str(source or "").strip():
+        where.append("source = ?")
+        args.append(str(source).strip().lower())
+    with feature_conn() as conn:
+        rows = conn.execute(f"SELECT * FROM code_change_requests WHERE {' AND '.join(where)} "  # nosec B608  # where is built from the fixed fragments above; values are bound
+                            "ORDER BY created_at DESC, id DESC LIMIT ?", (*args, max(1, min(int(limit or 100), 500)))).fetchall()
+    return [_public_request(r) for r in rows]

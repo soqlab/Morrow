@@ -40,6 +40,7 @@ from services.remediation_workflow import (
     build_remediation_pr_body,
     build_remediation_pr_title,
     guardrail_reason,
+    guardrail_reason_for_change,
     pr_readiness,
     resolve_remediation_updated_content,
     split_owner_repo,
@@ -300,7 +301,9 @@ def create_remediations_router(
             raise HTTPException(status_code=400, detail=f"failed to apply suggestion: {e}")
 
         suggested_fix = _app_attr("_unified_diff")(original, updated, file_path)
-        postcheck_reason = guardrail_reason("\n".join([suggested_fix, updated]))
+        # Only what the change adds or removes: an IAM or firewall resource that was already in the
+        # file, untouched, is not a reason to refuse it.
+        postcheck_reason = guardrail_reason_for_change(suggested_fix)
         if postcheck_reason:
             _app_attr("_audit_event")(request, action="remediation.suggest", resource_type="remediation", resource_id=asset_key_in, decision="deny", reason=postcheck_reason, details={"file_path": file_path, "phase": "post_llm"})
             raise HTTPException(status_code=400, detail=postcheck_reason)
@@ -354,7 +357,7 @@ def create_remediations_router(
             complete_idempotency_key(key=str(idem.get("key") or ""), action="remediation.validate", response=response)
         return response
 
-    def _create_pr_via_code_host(remediation_id, req, request, row, latest_validation, repo_name, org_id):
+    def _create_pr_via_code_host(remediation_id, req, request, row, latest_validation, repo_name, org_id, actor_id=""):
         """create-pr through the organization's code-host connection, on whichever host it uses."""
         from services import code_hosts
 
@@ -375,12 +378,13 @@ def create_remediations_router(
             except Exception as e:
                 raise HTTPException(status_code=400, detail=f"failed to resolve remediation content: {e}")
             prefix = (req.branch_prefix or "fix/pq-remediation").strip().rstrip("/")
-            result = code_hosts.open_change_request(
-                org_id, repo_name, {file_path: updated_content},
-                build_remediation_pr_title(row, requested_title=str(req.title or "")),
-                build_remediation_pr_body(row, file_path, int(remediation_id), requested_body=str(req.body or "")),
-                base_branch=current["ref"], connection_id=current["connection_id"],
-                branch=build_remediation_branch_name(prefix, int(remediation_id)))
+            with code_hosts.request_origin("remediation", int(remediation_id), actor=actor_id):
+                result = code_hosts.open_change_request(
+                    org_id, repo_name, {file_path: updated_content},
+                    build_remediation_pr_title(row, requested_title=str(req.title or "")),
+                    build_remediation_pr_body(row, file_path, int(remediation_id), requested_body=str(req.body or "")),
+                    base_branch=current["ref"], connection_id=current["connection_id"],
+                    branch=build_remediation_branch_name(prefix, int(remediation_id)))
         except code_hosts.CodeHostError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
         updated = set_remediation_pr(int(remediation_id), result["url"], status="pr_created", branch=result["branch"],
@@ -413,7 +417,8 @@ def create_remediations_router(
         if "/" not in repo_name:
             raise HTTPException(status_code=400, detail="repository name must be owner/repo")
         if not req.github_credential_id:
-            return _create_pr_via_code_host(remediation_id, req, request, row, latest_validation, repo_name, org_id)
+            return _create_pr_via_code_host(remediation_id, req, request, row, latest_validation, repo_name, org_id,
+                                            actor_id=str(actor.get("actor_id") or ""))
         owner, repo = split_owner_repo(repo_name)
         idem = _app_attr("_reserve_idempotency_or_raise")(request, action="remediation.create_pr", payload={"remediation_id": int(remediation_id), "github_credential_id": int(req.github_credential_id or 0), "branch_prefix": req.branch_prefix, "base_branch": req.base_branch, "title": req.title, "body": req.body, "allow_unvalidated": req.allow_unvalidated})
         if idem.get("replay"):
@@ -457,6 +462,13 @@ def create_remediations_router(
         if not pr.get("ok"):
             raise HTTPException(status_code=502, detail={"error": "failed to create PR", "github": pr})
         updated = set_remediation_pr(int(remediation_id), str((pr.get("json") or {}).get("html_url") or "").strip(), status="pr_created", branch=branch, base_branch=base, github_credential_id=int(req.github_credential_id or 0))
+        from services import code_hosts
+
+        code_hosts.record_change_request(
+            org_id, url=str((pr.get("json") or {}).get("html_url") or "").strip(), repository=repo_name, branch=branch,
+            base_branch=base, number=(pr.get("json") or {}).get("number") or "",
+            title=build_remediation_pr_title(row, requested_title=str(req.title or "")), source="remediation",
+            source_id=int(remediation_id), actor=str(actor.get("actor_id") or ""))
         response = {"ok": True, "remediation": updated, "pr": pr.get("json") or {}}
         if idem.get("enabled"):
             complete_idempotency_key(key=str(idem.get("key") or ""), action="remediation.create_pr", response=response)

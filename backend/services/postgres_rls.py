@@ -67,6 +67,16 @@ ORG_SCOPED_TABLES: List[str] = [
     "org_verified_domains",
     # Code-host connections (services/code_hosts.py): encrypted tokens a tenant uses to open PRs.
     "org_code_connections",
+    # The requests Morrow opened through a code host, and the automatic ones it tried (services/code_hosts.py).
+    "code_change_requests",
+    # Watching a tenant's repositories (services/code_watch.py): its switches, the stored credentials
+    # it named with their sealed webhook secrets, the repositories, deliveries and scan results.
+    "code_watch_settings",
+    "code_watch_sources",
+    "code_watch_repos",
+    "code_watch_deliveries",
+    "code_watch_runs",
+    "code_watch_pr_comments",
     # Migration deadlines (services/migration_milestones.py): the milestones a tenant's velocity
     # report is measured against.
     "org_migration_milestones",
@@ -128,6 +138,13 @@ TENANT_COLUMNS: Dict[str, str] = {
     "admin_rate_limits": "org_id",
     "org_verified_domains": "org_id",
     "org_code_connections": "org_id",
+    "code_change_requests": "org_id",
+    "code_watch_settings": "org_id",
+    "code_watch_sources": "org_id",
+    "code_watch_repos": "org_id",
+    "code_watch_deliveries": "org_id",
+    "code_watch_runs": "org_id",
+    "code_watch_pr_comments": "org_id",
     "org_migration_milestones": "org_id",
     "org_cert_sources": "org_id",
     "org_cert_inventory": "org_id",
