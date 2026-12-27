@@ -26,7 +26,7 @@ CONSOLE_SCRIPTS = ("console.js", "console-views.js", "console-boot.js")
 #: could not disagree. Now a script that changes under the same ?v= runs, in its old form, against
 #: the new page. So: change a script, give it a new version in both copies of the page, record both here.
 VERSIONS = {
-    "console.js": ("20261227-session", "ec8dbbc7aee883a9070853553d9ce7e35c0730ff9693efffdf879048c7e1c4df"),
+    "console.js": ("20261227-gate", "c1d33103a795b4c769961eb940a935193196e84494b7b39268c9a8283e0d8358"),
     "console-views.js": ("20261227-watch", "3e275bca0a1301659bc52a7ec5bc8449f144406c06a590268bf3100fb19f4b59"),
     "console-boot.js": ("20261227-csp", "6eb4d9f5776e8f8285e1b2a4baa08dd607258efb14a13e50318ee5fea7bf59d8"),
 }
@@ -94,3 +94,11 @@ def test_console_text_reads_the_scripts_in_place():
     first, views, boot = (text.index(mark) for mark in ("function wire(root)", "VIEWS.overview = async", "DOMContentLoaded\", boot"))
     assert text.index("<body") < first < views < boot < text.index("</body>")
     assert console_text(SOURCE) == text
+
+
+def test_signing_in_at_the_gate_on_a_link_to_a_view_opens_that_view():
+    """The gate is shown before any view is drawn, so there is no route to return to: the view comes
+    from the address, and only an address without one falls back to the overview (inside go)."""
+    text = (STATIC / "console.js").read_text(encoding="utf-8")
+    assert "const retry = () => go(S.route || location.hash.slice(1), { push: false });" in text
+    assert 'if (!id) id = "overview";' in text

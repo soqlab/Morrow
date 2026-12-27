@@ -1237,7 +1237,9 @@ async function go(id, { push = true } = {}) {
   wire(host);
   balanceRows(host);
 }
-const retry = () => go(S.route, { push: false });
+/* Before the first view is drawn (signing in at the gate on a link to a view) there is no route yet:
+ * the address says where the person was going. */
+const retry = () => go(S.route || location.hash.slice(1), { push: false });
 
 /* Two-column rows hold a hole open whenever one card is much shorter than its
  * partner. CSS cannot measure that, so do it once after a view renders.
