@@ -3439,6 +3439,7 @@ VIEWS.remediation = async (host) => {
     </div>
 
     <div data-pane="rm" data-key="queue">
+      <div id="codeWatchEntry"></div>
       ${bind(rem, () => `${R.length ? `<div class="g g-3-2" style="margin-bottom:14px">
         ${card("Pipeline", barChart(Object.entries(byStatus).map(([k, v]) => ({ k, v, c: TONE(k) === "ok" ? "var(--ok)" : TONE(k) === "warn" ? "var(--warn)" : "var(--brand)" })), { horizontal: true }), { icon: I.chart })}
         ${card("Branch cleanup", bind(drift, (d) => autoKV(d, { limit: 12 }), "/remediations/branches/cleanup/status"),
@@ -3553,6 +3554,7 @@ VIEWS.remediation = async (host) => {
     </div>`;
 
   if (window.fireDrillMount) fireDrillMount($("#fireDrill"));  /* fire-drill.js: the quantum fire drill */
+  if (window.codeWatchEntry) codeWatchEntry($("#codeWatchEntry"), "remediation");  /* code-watch.js: what Morrow opened by itself */
   const sel = $("#cgTarget");
   if (sel) {
     const t = await safe("/pq-codegen/targets");
@@ -3563,9 +3565,30 @@ VIEWS.remediation = async (host) => {
   }
   navBadge("remediation", R.filter(x => /pending|proposed|review/i.test(x.status || "")).length || "");
 };
+/* A suggestion is for one file in one synced repository, read with a stored GitHub credential. */
 ACTIONS.remSuggest = async () => {
-  const r = await safe("/remediations/suggest", { method: "POST", body: S.scan.id ? { scan_id: S.scan.id } : {} });
-  r.ok ? (ok(`${NUM(rows(r.data).length || r.data.count || 0)} remediations suggested`), retry()) : err(r.err);
+  const [creds, repos] = await Promise.all([ghCreds(GH_ANY), safe("/repositories")]);
+  const names = repos.ok ? rows(repos.data, "items").map(x => String(x.name || "")).filter(n => n.includes("/")) : [];
+  modal("Suggest a remediation", `<div class="col">
+    <p style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin:0">Morrow reads one file with the credential you choose and proposes the change. Nothing is opened in the repository until a person approves it.</p>
+    ${names.length ? `<div class="field"><label for="rsRepo">Repository</label><select class="inp mono" id="rsRepo">${names.map(n => `<option value="${H(n)}">${H(n)}</option>`).join("")}</select></div>`
+      : `<div class="banner warn">${I.alert}<div><b>No repository is synced yet</b><span class="bx">${H(repos.ok ? "Sync repositories under Integrations, Source control, then come back." : String(repos.err || "").replace(/^\d{3} · /, ""))}</span></div></div>`}
+    <div class="field"><label for="rsFile">File in the repository</label><input class="inp mono" id="rsFile" maxlength="400" placeholder="nginx/nginx.conf"></div>
+    <div class="field"><label for="rsAsset">Asset it serves</label><input class="inp mono" id="rsAsset" maxlength="300" placeholder="api.example.com:443"></div>
+    <div class="field"><label for="rsVuln">What is wrong</label><input class="inp" id="rsVuln" maxlength="300" placeholder="Key exchange is classical only (X25519)"></div>
+    ${ghCredField("rsCred", creds)}
+    <div class="field"><label for="rsRef">Branch or commit (optional)</label><input class="inp mono" id="rsRef" maxlength="200" placeholder="empty: the default branch"></div>
+  </div>`, ghCredFoot("remSuggestGo", "Suggest", names.length ? creds : { ok: true, list: [] }));
+};
+ACTIONS.remSuggestGo = async () => {
+  const body = { repository: $("#rsRepo")?.value || "", file_path: $("#rsFile").value.trim(), asset_key: $("#rsAsset").value.trim(),
+    vulnerability: $("#rsVuln").value.trim(), github_credential_id: ghCredId("rsCred"), ref: $("#rsRef").value.trim() };
+  const missing = [["repository", "the repository"], ["file_path", "the file"], ["asset_key", "the asset"], ["vulnerability", "what is wrong"],
+    ["github_credential_id", "the GitHub credential"]].filter(([k]) => !body[k]).map(([, label]) => label);
+  if (missing.length) return notSent(`Still needed: ${missing.join(", ")}.`);
+  const r = await safe("/remediations/suggest", { method: "POST", body });
+  if (!r.ok) return err(r.err);
+  $("#overlay").innerHTML = ""; ok("Remediation suggested"); retry();
 };
 ACTIONS.remCleanup = async () => {
   const r = await safe("/remediations/branches/cleanup", { method: "POST", body: {} });
@@ -3573,7 +3596,8 @@ ACTIONS.remCleanup = async () => {
 };
 ACTIONS.remOpen = async (b) => {
   const id = b.dataset.id;
-  const [one, val, sync] = await all([`/remediations/${encodeURIComponent(id)}`, `/remediations/${encodeURIComponent(id)}/validate`, `/remediations/${encodeURIComponent(id)}/ticket-sync`]);
+  // pr-readiness is the read for a fix's validation: /validate is POST only, and it starts one.
+  const [one, val, sync] = await all([`/remediations/${encodeURIComponent(id)}`, `/remediations/${encodeURIComponent(id)}/pr-readiness`, `/remediations/${encodeURIComponent(id)}/ticket-sync`]);
   const d = one.ok ? one.data : { id };
   const tix = sync.ok ? rows(sync.data, "tickets") : [];
   drawer(String(id).slice(0, 26), "Remediation detail", `
@@ -3589,7 +3613,13 @@ ACTIONS.remOpen = async (b) => {
       ${actBtn("Ack drift", "remAct", { cls: "btn sm ghost", data: { id, op: "drift/acknowledge" } })}
       ${actBtn("Cleanup branch", "remAct", { cls: "btn sm ghost", data: { id, op: "branch/cleanup" } })}
     </div>`, { icon: I.wrench, lift: false })}
-    ${val.ok ? `<div style="height:14px"></div>${card("Validation", autoKV(val.data, { limit: 24 }), { icon: I.check, lift: false })}` : ""}
+    ${val.ok ? `<div style="height:14px"></div>${card(val.data.ready ? "Ready for a pull request" : "Not ready for a pull request yet", `
+      ${(val.data.blockers || []).length ? `<ul style="margin:0 0 12px;padding-left:18px;font-size:12.5px;line-height:1.7">${val.data.blockers.map(x => `<li>${H(x)}</li>`).join("")}</ul>` : ""}
+      ${(val.data.warnings || []).length ? `<p style="font-size:12px;color:var(--ink3);line-height:1.6;margin:0 0 12px">${val.data.warnings.map(H).join(" ")}</p>` : ""}
+      ${kvList([["Next step", val.data.next_action ? H(TITLE(val.data.next_action)) : ""],
+        ["Latest validation", val.data.validation?.status ? pill(val.data.validation.status) : `<span class="pill">Never run</span>`],
+        ["Validated", val.data.validation?.finished_at || val.data.validation?.created_at ? H(AGO(val.data.validation.finished_at || val.data.validation.created_at)) : ""],
+        ["Branch or commit", val.data.validation?.ref ? `<span class="mono">${H(val.data.validation.ref)}</span>` : ""]])}`, { icon: I.check, lift: false })}` : ""}
     ${tix.length ? `<div style="height:14px"></div>${card("Ticket sync", table([
       { h: "Ticket", f: t => `<b class="m">${SAFEURL(t.ticket_url) ? `<a href="${H(SAFEURL(t.ticket_url))}" target="_blank" rel="noopener">${H(t.ticket_id)}</a>` : H(t.ticket_id)}</b><span class="sub">${H(TITLE(t.provider))}</span>` },
       { h: "Ticket status", f: t => t.external_status ? rawPill(t.external_status) : `<span class="pill">—</span>` },
@@ -3618,8 +3648,26 @@ ACTIONS.remProof = async (b) => {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
   ok("Proof downloaded");
 };
+/* Validation reads the repository with a stored GitHub credential: it asks which one. */
+ACTIONS.remValidate = async (b) => {
+  const creds = await ghCreds(GH_ANY);
+  modal("Validate this fix", `<div class="col">
+    <p style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin:0">Morrow checks the proposed change against the file as it stands in the repository, read with the credential you choose.</p>
+    ${ghCredField("rvCred", creds)}
+    <div class="field"><label for="rvRef">Branch or commit (optional)</label><input class="inp mono" id="rvRef" maxlength="200" placeholder="empty: the default branch"></div>
+  </div>`, ghCredFoot("remValidateGo", "Validate", creds, { id: b.dataset.id }));
+};
+ACTIONS.remValidateGo = async (b) => {
+  const github_credential_id = ghCredId("rvCred");
+  if (!github_credential_id) return notSent("Choose the GitHub credential to read the repository with.");
+  const r = await safe(`/remediations/${encodeURIComponent(b.dataset.id)}/validate`, { method: "POST", body: { github_credential_id, ref: $("#rvRef").value.trim() } });
+  if (!r.ok) return err(r.err);
+  ok(r.data?.status ? `Validation ${String(r.data.status).replace(/_/g, " ")}` : "Validation started");
+  $("#overlay").innerHTML = ""; retry();
+};
 ACTIONS.remAct = async (b) => {
   const { id, op } = b.dataset;
+  if (op === "validate") return ACTIONS.remValidate(b);
   const r = await safe(`/remediations/${encodeURIComponent(id)}/${op}`, { method: "POST", body: {} });
   if (!r.ok) {
     if (op === "create-pr" && /Connect a code host/.test(r.err || "")) {
@@ -5310,6 +5358,7 @@ VIEWS.integrations = async (host) => {
     </div>
 
     <div data-pane="ig" data-key="git">
+      <div id="codeWatchEntry"></div>
       <div class="g g2">
         ${card("GitHub (token)", kvList([
             ["Connection", connected[0][1] ? `<span class="pill ok">Connected</span>` : `<span class="pill">Not connected</span>`],
@@ -5337,7 +5386,8 @@ VIEWS.integrations = async (host) => {
           <div class="row" style="margin-top:12px">
             ${actBtn("Preview review", "prPreview", { cls: "btn sm" })}
             ${actBtn("Post review", "prReview", { cls: "btn sm pri" })}
-          </div>`, { icon: I.eye, sub: "Automated crypto review comments on PRs" })}
+          </div>
+          <p style="font-size:11.5px;color:var(--ink3);line-height:1.55;margin:12px 0 0">Read with your organization's connected GitHub. Preview posts nothing.</p>`, { icon: I.eye, sub: "Automated crypto review comments on PRs" })}
         ${card("Status checks", `
           <p style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin:0 0 14px">
             Publish a commit status so pull requests introducing classical-only crypto can be blocked at merge time.</p>
@@ -5491,6 +5541,7 @@ VIEWS.integrations = async (host) => {
         act: actBtn("Edit", "setEdit", { cls: "btn sm" }) }), "/integrations/settings")}
     </div>`;
   ACTIONS.vbLoad();
+  if (window.codeWatchEntry) codeWatchEntry($("#codeWatchEntry"), "integrations");  /* code-watch.js: the two switches, and the way in */
   navBadge("integrations", hookFail.ok ? rows(hookFail.data, "failures").length || "" : "");
 };
 const igOut = (sel, r, path, title, icon = I.plug) => {
@@ -5517,14 +5568,118 @@ ACTIONS.ghTokenGo = async () => {
   if (!r.ok) return err(r.err);
   $("#overlay").innerHTML = ""; ok("GitHub connected"); retry();
 };
-ACTIONS.ghSync     = async () => igOut("#gitOut", await safe("/integrations/github/sync", { method: "POST", body: {} }), "/integrations/github/sync", "Repository sync", I.git);
+/* Several routes here are told which stored GitHub credential to use (credential_id). Each asks
+   for it first, from the organization's vault: a token ("github") or a GitHub App ("github_app"). */
+const GH_TOKEN = ["github"], GH_APP = ["github_app"], GH_ANY = ["github", "github_app"];
+async function ghCreds(kinds) {
+  const r = await safe("/vault/credentials");
+  if (!r.ok) return { ok: false, list: [], err: String(r.err || "").replace(/^\d{3} · /, "") };
+  return { ok: true, list: rows(r.data, "items", "credentials").filter(c => kinds.includes(String(c.provider || "").toLowerCase())) };
+}
+function ghCredField(id, creds, what = "GitHub credential") {
+  if (!creds.ok) return `<div class="banner warn">${I.alert}<div><b>The stored credentials cannot be listed</b>
+    <span class="bx">${H(creds.err || "No answer from the vault.")}</span></div></div>`;
+  if (!creds.list.length) return `<div class="banner warn">${I.alert}<div><b>No ${H(what)} is stored yet</b>
+    <span class="bx">Store one first: Connect token on this page, or New credential under Secrets backend.</span></div></div>`;
+  return `<div class="field"><label for="${id}">${H(what)}</label><select class="inp" id="${id}">${creds.list.map(c =>
+    `<option value="${H(c.id)}">${H(c.name || "credential " + c.id)} · ${String(c.provider).toLowerCase() === "github_app" ? "GitHub App" : "GitHub token"}</option>`).join("")}</select></div>`;
+}
+const ghCredId = (id) => Number($("#" + id)?.value || 0);
+const ghCredFoot = (act, label, creds, data = {}) => `<button class="btn" data-close type="button">Cancel</button>
+  <button class="btn pri" data-act="${act}" type="button" ${Object.entries(data).map(([k, v]) => `data-${k}="${H(v)}"`).join(" ")} ${creds.list.length ? "" : "disabled"}>${H(label)}</button>`;
+const REPO_NAME_RX = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+const notSent = (m) => err(m, "Nothing was sent");
+
+ACTIONS.ghSync = async () => {
+  const creds = await ghCreds(GH_TOKEN);
+  modal("Sync repositories", `<div class="col">
+    ${ghCredField("gsCred", creds, "GitHub token")}
+    <div class="field"><label for="gsOrg">GitHub organization (optional)</label><input class="inp mono" id="gsOrg" maxlength="100" placeholder="empty: everything the token can see"></div>
+    <div class="field"><label for="gsVis">Repositories</label><select class="inp" id="gsVis">
+      <option value="all">Public and private</option><option value="private">Private only</option><option value="public">Public only</option></select></div>
+  </div>`, ghCredFoot("ghSyncGo", "Sync repositories", creds));
+};
+ACTIONS.ghSyncGo = async () => {
+  const credential_id = ghCredId("gsCred");
+  if (!credential_id) return notSent("Choose the GitHub token to sync with.");
+  const r = await safe("/integrations/github/sync", { method: "POST", body: { credential_id, org: $("#gsOrg").value.trim(), visibility: $("#gsVis").value } });
+  $("#overlay").innerHTML = "";
+  igOut("#gitOut", r, "/integrations/github/sync", "Repository sync", I.git);
+};
 ACTIONS.ghPrEvents = async () => igOut("#gitOut", await safe("/integrations/github/pr-events"), "/integrations/github/pr-events", "Pull request events", I.git);
-ACTIONS.ghaSync    = async (b) => igOut("#gitOut", await safe(`/integrations/github-app/${b.dataset.p}`, { method: "POST", body: {} }), `/integrations/github-app/${b.dataset.p}`, TITLE(b.dataset.p), I.git);
-ACTIONS.ghaDiag    = async () => igOut("#gitOut", await safe("/integrations/github-app/repo-diagnostics", { method: "POST", body: {} }), "/integrations/github-app/repo-diagnostics", "Repository diagnostics", I.git);
+ACTIONS.ghaSync = async (b) => {
+  const repos = b.dataset.p === "sync-repositories";
+  const [creds, inst] = await Promise.all([ghCreds(GH_APP), repos ? safe("/integrations/github-app/installations") : null]);
+  const known = inst?.ok ? rows(inst.data, "items") : [];
+  const pick = !repos ? "" : known.length
+    ? `<div class="field"><label for="gaInst">Installation</label><select class="inp" id="gaInst">${known.map(x =>
+        `<option value="${H(x.installation_id)}">${H(x.account_login || "installation")} · ${H(x.installation_id)}</option>`).join("")}</select></div>`
+    : `<div class="banner info">${I.info}<div><b>No installation is known yet</b><span class="bx">${H(inst?.ok ? "Run Sync installations first, then come back." : String(inst?.err || "").replace(/^\d{3} · /, ""))}</span></div></div>`;
+  modal(repos ? "Sync the App's repositories" : "Sync the App's installations", `<div class="col">
+    ${ghCredField("gaCred", creds, "GitHub App credential")}${pick}</div>`,
+    ghCredFoot("ghaSyncGo", TITLE(b.dataset.p), repos && !known.length ? { ok: true, list: [] } : creds, { p: b.dataset.p }));
+};
+ACTIONS.ghaSyncGo = async (b) => {
+  const body = { credential_id: ghCredId("gaCred") };
+  if (!body.credential_id) return notSent("Choose the GitHub App credential.");
+  if (b.dataset.p === "sync-repositories") {
+    body.installation_id = Number($("#gaInst")?.value || 0);
+    if (!body.installation_id) return notSent("Choose the installation whose repositories to sync.");
+  }
+  const r = await safe(`/integrations/github-app/${b.dataset.p}`, { method: "POST", body });
+  $("#overlay").innerHTML = "";
+  igOut("#gitOut", r, `/integrations/github-app/${b.dataset.p}`, TITLE(b.dataset.p), I.git);
+};
+ACTIONS.ghaDiag = async () => {
+  const creds = await ghCreds(GH_APP);
+  modal("Repository diagnostics", `<div class="col">
+    ${ghCredField("gdCred", creds, "GitHub App credential")}
+    <div class="field"><label for="gdRepo">Repository (owner/name)</label><input class="inp mono" id="gdRepo" maxlength="201" placeholder="acme/payments-api"></div>
+    <label class="row" style="gap:8px;font-size:12.5px"><input type="checkbox" id="gdLive"> Ask GitHub now, as well as reading what is stored</label>
+  </div>`, ghCredFoot("ghaDiagGo", "Run diagnostics", creds));
+};
+ACTIONS.ghaDiagGo = async () => {
+  const body = { credential_id: ghCredId("gdCred"), repository: $("#gdRepo").value.trim(), check_live_repo: $("#gdLive").checked };
+  if (!body.credential_id) return notSent("Choose the GitHub App credential.");
+  if (!REPO_NAME_RX.test(body.repository)) return notSent("Name the repository as owner/name, for example acme/payments-api.");
+  const r = await safe("/integrations/github-app/repo-diagnostics", { method: "POST", body });
+  $("#overlay").innerHTML = "";
+  igOut("#gitOut", r, "/integrations/github-app/repo-diagnostics", "Repository diagnostics", I.git);
+};
 ACTIONS.ghaInst    = async () => igOut("#gitOut", await safe("/integrations/github-app/installations"), "/integrations/github-app/installations", "App installations", I.git);
-ACTIONS.prPreview  = async () => igOut("#gitOut", await safe("/github-pr-review/preview", { method: "POST", body: { repo: $("#prRepo").value, pr_number: Number($("#prNum").value) } }), "/github-pr-review/preview", "Review preview", I.eye);
-ACTIONS.prReview   = async () => igOut("#gitOut", await safe("/github-pr-review/review", { method: "POST", body: { repo: $("#prRepo").value, pr_number: Number($("#prNum").value) } }), "/github-pr-review/review", "Review posted", I.eye);
-ACTIONS.ciStatus   = async () => igOut("#gitOut", await safe("/integrations/ci/status-check", { method: "POST", body: {} }), "/integrations/ci/status-check", "Status check", I.check);
+/* The review reads the pull request with the organization's connected GitHub (Code hosts); the
+   two fields are all it needs. head_sha is left out: the server looks the current head up. */
+const prTarget = () => {
+  const repo = $("#prRepo").value.trim(), pr_number = Number($("#prNum").value);
+  if (!REPO_NAME_RX.test(repo)) { notSent("Name the repository as owner/name, for example acme/payments-api."); return null; }
+  if (!Number.isInteger(pr_number) || pr_number < 1) { notSent("Enter the pull request's number."); return null; }
+  return { repo, pr_number };
+};
+ACTIONS.prPreview  = async () => { const body = prTarget(); if (body) igOut("#gitOut", await safe("/github-pr-review/preview", { method: "POST", body }), "/github-pr-review/preview", "Review preview", I.eye); };
+ACTIONS.prReview   = async () => { const body = prTarget(); if (body) igOut("#gitOut", await safe("/github-pr-review/review", { method: "POST", body }), "/github-pr-review/review", "Review posted", I.eye); };
+ACTIONS.ciStatus = async () => {
+  const creds = await ghCreds(GH_ANY);
+  modal("Status check", `<div class="col">
+    <div class="field"><label for="csRepo">Repository (owner/name)</label><input class="inp mono" id="csRepo" maxlength="201" placeholder="acme/payments-api"></div>
+    <div class="field"><label for="csRef">Commit or branch</label><input class="inp mono" id="csRef" maxlength="200" placeholder="needed only to publish"></div>
+    <label class="row" style="gap:8px;font-size:12.5px"><input type="checkbox" id="csPub" ${creds.list.length ? "" : "disabled"}> Publish the decision on that commit in GitHub</label>
+    ${creds.list.length ? ghCredField("csCred", creds, "Publish with") : `<p style="font-size:12px;color:var(--ink3);line-height:1.55;margin:0">
+      ${H(creds.ok ? "Publishing needs a stored GitHub credential, and none is stored yet." : "Publishing needs a stored GitHub credential: " + (creds.err || "the vault did not answer."))}
+      The decision itself is worked out without one.</p>`}
+  </div>`, `<button class="btn" data-close type="button">Cancel</button><button class="btn pri" data-act="ciStatusGo" type="button">Evaluate</button>`);
+};
+ACTIONS.ciStatusGo = async () => {
+  const body = { repo: $("#csRepo").value.trim(), ref: $("#csRef").value.trim() };
+  if (!REPO_NAME_RX.test(body.repo)) return notSent("Name the repository as owner/name, for example acme/payments-api.");
+  if ($("#csPub").checked) {
+    if (!body.ref) return notSent("Name the commit or branch to publish the decision on.");
+    Object.assign(body, { publish_to_github: true, github_credential_id: ghCredId("csCred") });
+    if (!body.github_credential_id) return notSent("Choose the GitHub credential to publish with.");
+  }
+  const r = await safe("/integrations/ci/status-check", { method: "POST", body });
+  $("#overlay").innerHTML = "";
+  igOut("#gitOut", r, "/integrations/ci/status-check", "Status check", I.check);
+};
 ACTIONS.ciHistory  = async () => igOut("#gitOut", await safe("/integrations/github/status-publishes"), "/integrations/github/status-publishes", "Status publish history", I.clock);
 ACTIONS.cfConnect  = () => modal("Connect Cloudflare", `
   <div class="field"><label for="cfTok">API token</label><input class="inp mono" id="cfTok" type="password" placeholder="Cloudflare API token"></div>
