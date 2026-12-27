@@ -46,7 +46,7 @@
           <div class="field"><label for="wlMetric">Number</label><select class="inp" id="wlMetric">${numbers.map(n =>
             `<option value="${H(n.id)}">${H(n.label)}</option>`).join("")}</select></div>
           <div class="field"><label for="wlExpiry">Expires after</label><select class="inp" id="wlExpiry">${(v.expiry_days || [0]).map(n =>
-            `<option value="${n}">${H(expiryLabel(n))}</option>`).join("")}</select></div>
+            `<option value="${H(n)}">${H(expiryLabel(n))}</option>`).join("")}</select></div>
           <div class="field"><label for="wlTheme">Screen</label><select class="inp" id="wlTheme"><option value="dark">Dark</option><option value="light">Light</option></select></div>
           <button type="submit" class="btn sm pri" id="wlCreate">Make display link</button>
         </form>

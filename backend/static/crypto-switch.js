@@ -8,6 +8,8 @@
 
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[ch]));
+  // A link target taken from data: only an http(s) address is ever put in href.
+  const web = value => /^https?:\/\//i.test(String(value ?? "").trim()) ? String(value).trim() : "";
   const store = {
     get: key => { try { return localStorage.getItem(key) || ""; } catch { return ""; } },
     set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } },
@@ -104,7 +106,7 @@
       const cells = (inc.items || []).map(i => `<span class="sw-cell" data-state="${esc(i.state)}" title="${esc(i.asset_key)}: ${esc(LABEL[i.state] || i.state)}"></span>`).join("");
       const rows = (inc.items || []).map(i => `<tr><td>${esc(i.asset_key)}</td><td>${esc(i.owner || "unassigned")}</td><td>${esc(i.server_type)} · batch ${esc(i.batch)}</td>
         <td>${pill(i.state)}${i.note ? `<div class="sw-note">${esc(i.note)}</div>` : ""}</td>
-        <td>${i.pr_url ? `<a href="${esc(i.pr_url)}" target="_blank" rel="noopener">request &#8599;</a>` : ""}</td></tr>`).join("");
+        <td>${web(i.pr_url) ? `<a href="${esc(web(i.pr_url))}" target="_blank" rel="noopener">request &#8599;</a>` : ""}</td></tr>`).join("");
       const out = inc.batch_result ? `<p class="sw-note">Batch ${esc(inc.batch_result.batch)}: ${(inc.batch_result.requests || []).map(r => `${esc(r.asset_key)} ${esc(r.outcome)}`).join(", ")}</p>` : "";
       body = `<div class="sw-map" aria-label="Assets by state">${cells}</div>${out}
         <table class="sw-table"><thead><tr><th>Asset</th><th>Owner</th><th>Stack</th><th>State</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -184,7 +186,7 @@
       <div class="sw-stages">${stages}</div>
       ${ro.rollback_reason ? `<p class="sw-error">Rolled back: ${esc(ro.rollback_reason)}. ${esc(ro.rollback_metric)}</p>` : ""}
       ${gate ? `<p class="sw-note">${gate}</p>` : ""}
-      ${ro.pr_url ? `<p class="sw-note"><a href="${esc(ro.pr_url)}" target="_blank" rel="noopener">Current stage request &#8599;</a>${ro.rollback_pr_url ? ` · <a href="${esc(ro.rollback_pr_url)}" target="_blank" rel="noopener">Rollback request &#8599;</a>` : ""}</p>` : ""}
+      ${web(ro.pr_url) ? `<p class="sw-note"><a href="${esc(web(ro.pr_url))}" target="_blank" rel="noopener">Current stage request &#8599;</a>${web(ro.rollback_pr_url) ? ` · <a href="${esc(web(ro.rollback_pr_url))}" target="_blank" rel="noopener">Rollback request &#8599;</a>` : ""}</p>` : ""}
       <div class="sw-actions">${acts.map(([a, l]) => `<button class="btn small" type="button" data-ro="${a}" data-id="${esc(ro.id)}">${esc(l)}</button>`).join("")}</div>
       <div data-ro-out="${esc(ro.id)}"></div></div>`;
   }

@@ -1249,6 +1249,10 @@ body.supportMode [data-support-locked] { opacity: .45; cursor: not-allowed }
 const $  = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const H  = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+/* A link target taken from data: only an http(s) address is ever put in href or opened. */
+const SAFEURL = (u) => /^https?:\/\//i.test(String(u ?? "").trim()) ? String(u).trim() : "";
+/* A colour taken from data: a plain hex colour, or nothing. */
+const HEXCOLOR = (c) => /^#[0-9a-f]{3,8}$/i.test(String(c ?? "")) ? String(c) : "";
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 
@@ -3293,7 +3297,7 @@ ACTIONS.passkeys = async () => {
     <div class="col" style="gap:6px">
       <b>Recovery codes</b>
       <span style="font-size:12.5px;line-height:1.6">${rec.recovery_codes.total
-        ? `${rec.recovery_codes.remaining} of ${rec.recovery_codes.total} unused. Each one lets you create a new passkey once if you lose yours.`
+        ? `${NUM(rec.recovery_codes.remaining)} of ${NUM(rec.recovery_codes.total)} unused. Each one lets you create a new passkey once if you lose yours.`
         : "You have none yet. Make a set and keep it somewhere safe: it's how you get back in without email if you lose your passkeys."}</span>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="recoveryCodesNew" data-had="${rec.recovery_codes.total ? "1" : ""}" type="button">${rec.recovery_codes.total ? "Make new codes" : "Make recovery codes"}</button>
       ${rec.recovery_codes.total ? `<span style="font-size:11.5px;color:var(--ink3)">Making new codes cancels the old ones.</span>` : ""}</div>
@@ -4061,7 +4065,7 @@ function velocityMilestones(list) {
       facts.push(`projected ${H(m.projected_completion_date)}${margin == null ? ""
         : margin >= 0 ? ` · ${NUM(margin)} days early` : ` · ${NUM(-margin)} days late`}`);
     }
-    const src = m.source_url ? `<a href="${H(m.source_url)}" target="_blank" rel="noopener noreferrer">${H(m.source || "source")} ↗</a>` : H(m.source || "");
+    const src = SAFEURL(m.source_url) ? `<a href="${H(SAFEURL(m.source_url))}" target="_blank" rel="noopener noreferrer">${H(m.source || "source")} ↗</a>` : H(m.source || "");
     return `<div class="lrow"><i class="mark" style="background:${tone ? `var(--${tone})` : "var(--ink3)"}"></i>
       <div class="grow"><b style="font-size:12.5px">${H(m.name)}</b>
         <div style="font-size:11.5px;color:var(--ink3);line-height:1.45">${facts.join(" · ")}</div>
@@ -5328,7 +5332,7 @@ const scanRow = (s) => {
       ${s.targets?.length > 1 ? `<span class="pill mono">+${s.targets.length - 1}</span>` : ""}</span>
       <span style="font-size:10.5px;color:var(--ink3);flex:none">${H(AGO(s.created_at))}</span></div>
     <div class="mono" style="font-size:10px;color:var(--ink3);margin-top:4px">${H(String(id).slice(0, 30))}
-      ${p.total ? ` · ${p.done}/${p.total}` : ""}</div></button>`;
+      ${p.total ? ` · ${NUM(p.done)}/${NUM(p.total)}` : ""}</div></button>`;
 };
 /** The editorial header a working view opens with. It carries no ground of its
  *  own, so the live cloth behind the workspace shows through it. Facts are
@@ -5558,7 +5562,7 @@ async function paintRisk(root) {
     if (!document.body.contains(box)) return;
     say.textContent = r.sentence;
     const d = r.data, c = r.choices || {}, est = r.estimate || {};
-    const why = `${H(r.assumption)} The quantum year is an estimate from the <a href="${H(est.source_url || "")}" target="_blank" rel="noopener">Global Risk Institute expert survey</a>, not a date.`;
+    const why = `${H(r.assumption)} The quantum year is an estimate from the <a href="${H(SAFEURL(est.source_url))}" target="_blank" rel="noopener">Global Risk Institute expert survey</a>, not a date.`;
     if (!d || !(c.categories || []).length) { as.innerHTML = `<p class="riskWhy">${why}</p>`; return; }
     if (!built) {
       const id = `rk${Math.random().toString(36).slice(2, 8)}`;
@@ -5602,8 +5606,8 @@ function scanResultBlocks(d, diff, id) {
       ${kpi("Critical", NUM(sev.critical || 0), { icon: I.fire, tone: "var(--bad)", sub: `${NUM(sev.high || 0)} high` })}
       ${kpi("Classical dependency", NUM(classical), { icon: I.key, tone: "var(--warn)",
         sub: classical ? "quantum-vulnerable public key" : "none detected" })}
-      ${kpi("Status", TITLE(d.status || "—"), { icon: I.check, tone: TONE(d.status) === "ok" ? "var(--ok)" : "var(--accent)",
-        sub: `${d.progress?.done ?? 0}/${d.progress?.total ?? 0} complete${expiring ? ` · ${NUM(expiring)} cert expiring` : ""}` })}
+      ${kpi("Status", H(TITLE(d.status || "—")), { icon: I.check, tone: TONE(d.status) === "ok" ? "var(--ok)" : "var(--accent)",
+        sub: `${NUM(d.progress?.done ?? 0)}/${NUM(d.progress?.total ?? 0)} complete${expiring ? ` · ${NUM(expiring)} cert expiring` : ""}` })}
     </div>
     <div class="row" style="margin:14px 0">
       <div class="tabs" data-tabs="sc">
@@ -5771,7 +5775,7 @@ function decryptCell(w) {
 }
 function decryptDetail(w) {
   if (!w) return "";
-  const src = w.source_url ? ` <a href="${H(w.source_url)}" target="_blank" rel="noopener">source</a>` : "";
+  const src = SAFEURL(w.source_url) ? ` <a href="${H(SAFEURL(w.source_url))}" target="_blank" rel="noopener">source</a>` : "";
   const now = new Date().getUTCFullYear();
   const life = w.status === "at_risk" && w.readable_from
     ? `<div style="font-size:11.5px;color:var(--ink2);margin-top:4px">Anything sent to this endpoint that must stay secret past ${H(w.readable_from)} (${H(w.readable_from - now)} years from now) is already exposed to recording.</div>` : "";
@@ -5911,7 +5915,7 @@ VIEWS.assets = async (host) => {
       ${card("Tags", bind(tags, (d) => {
         const t = rows(d);
         return t.length ? `<div class="chipRow">${t.map(x => `<span class="chip">${H(x.name || x.tag || x)}
-          ${x.count != null ? `<b class="mono" style="font-size:10px">${x.count}</b>` : ""}</span>`).join("")}</div>`
+          ${x.count != null ? `<b class="mono" style="font-size:10px">${NUM(x.count)}</b>` : ""}</span>`).join("")}</div>`
           : emptyBox("No tags defined yet.", I.flag, "No tags");
       }, "/tags"), { icon: I.flag })}
       ${card("Repositories", bind(repos, (d) => {
@@ -5919,7 +5923,7 @@ VIEWS.assets = async (host) => {
         return r.length ? `<div class="stack">${r.slice(0, 10).map(x => `<div class="lrow">
           <div class="grow"><b style="font-size:12.5px">${H(x.full_name || x.name || x.id)}</b>
           <div style="font-size:11px;color:var(--ink3)">${H(x.owner || x.team || "")} ${x.default_branch ? `· ${H(x.default_branch)}` : ""}</div></div>
-          ${x.html_url ? `<a class="btn xs ghost" href="${H(x.html_url)}" target="_blank" rel="noopener">Open</a>` : ""}</div>`).join("")}</div>`
+          ${SAFEURL(x.html_url) ? `<a class="btn xs ghost" href="${H(SAFEURL(x.html_url))}" target="_blank" rel="noopener">Open</a>` : ""}</div>`).join("")}</div>`
           : emptyBox("Connect GitHub to sync repositories.", I.git, "No repositories");
       }, "/repositories"), { icon: I.git, act: actBtn("Integrations", "nav", { cls: "btn xs ghost", data: { to: "integrations" } }) })}
     </div>`)}
@@ -7293,7 +7297,7 @@ VIEWS.remediation = async (host) => {
         { h: "Status", f: r => pill(r.status) },
         { h: "Type", f: r => r.remediation_type || r.type ? pill(r.remediation_type || r.type) : "—" },
         { h: "Summary", f: r => `<span style="font-size:11.5px">${H(String(r.summary || r.title || r.description || "").slice(0, 90))}</span>` },
-        { h: "PR", f: r => r.pr_url ? `<a href="${H(r.pr_url)}" target="_blank" rel="noopener">#${H(r.pr_number || "PR")}</a>` : (r.branch_name ? `<span class="m">${H(r.branch_name)}</span>` : "—") },
+        { h: "PR", f: r => SAFEURL(r.pr_url) ? `<a href="${H(SAFEURL(r.pr_url))}" target="_blank" rel="noopener">#${H(r.pr_number || "PR")}</a>` : (r.branch_name ? `<span class="m">${H(r.branch_name)}</span>` : "—") },
         { h: "Created", f: r => `<span style="font-size:11px;color:var(--ink3)">${H(AGO(r.created_at))}</span>` },
         { h: "", w: "1%", f: r => `<div class="row tight">
             ${actBtn("Open", "remOpen", { cls: "btn xs ghost", data: { id: r.id || r.remediation_id } })}</div>` },
@@ -7435,7 +7439,7 @@ ACTIONS.remOpen = async (b) => {
     </div>`, { icon: I.wrench, lift: false })}
     ${val.ok ? `<div style="height:14px"></div>${card("Validation", autoKV(val.data, { limit: 24 }), { icon: I.check, lift: false })}` : ""}
     ${tix.length ? `<div style="height:14px"></div>${card("Ticket sync", table([
-      { h: "Ticket", f: t => `<b class="m">${t.ticket_url ? `<a href="${H(t.ticket_url)}" target="_blank" rel="noopener">${H(t.ticket_id)}</a>` : H(t.ticket_id)}</b><span class="sub">${H(TITLE(t.provider))}</span>` },
+      { h: "Ticket", f: t => `<b class="m">${SAFEURL(t.ticket_url) ? `<a href="${H(SAFEURL(t.ticket_url))}" target="_blank" rel="noopener">${H(t.ticket_id)}</a>` : H(t.ticket_id)}</b><span class="sub">${H(TITLE(t.provider))}</span>` },
       { h: "Ticket status", f: t => t.external_status ? rawPill(t.external_status) : `<span class="pill">—</span>` },
       { h: "Sync", f: t => `${pill(t.last_outcome)}${t.verification_scan_id ? `<span class="sub mono">rescan ${H(String(t.verification_scan_id).slice(0, 8))}</span>` : ""}` },
       { h: "Last update", f: t => `<span class="m">${H(t.last_synced_at ? AGO(t.last_synced_at) : "never")}</span><span class="sub">${H(t.last_source || "")}</span>` },
@@ -7474,7 +7478,7 @@ ACTIONS.remAct = async (b) => {
   }
   if (op === "create-pr" && r.data?.pr?.html_url) {
     ok(`${TITLE(r.data.pr.request_name || "pull request")} opened`);
-    window.open(r.data.pr.html_url, "_blank", "noopener");
+    if (SAFEURL(r.data.pr.html_url)) window.open(SAFEURL(r.data.pr.html_url), "_blank", "noopener");
     $("#overlay").innerHTML = ""; retry();
     return;
   }
@@ -7598,7 +7602,7 @@ ACTIONS.autoDeploy = async () => {
     if (!r.ok) return err(r.err);
     const box = $("#autoOut");
     if (box) {
-      box.innerHTML = `<p style="font-size:13px;margin:0">${H(TITLE(r.data.request_name || "pull request"))} opened on ${H(r.data.provider_name || "your code host")}: <a href="${H(r.data.pr_url)}" target="_blank" rel="noopener">${H(r.data.pr_url)}</a></p>`;
+      box.innerHTML = `<p style="font-size:13px;margin:0">${H(TITLE(r.data.request_name || "pull request"))} opened on ${H(r.data.provider_name || "your code host")}: ${SAFEURL(r.data.pr_url) ? `<a href="${H(SAFEURL(r.data.pr_url))}" target="_blank" rel="noopener">${H(r.data.pr_url)}</a>` : H(r.data.pr_url)}</p>`;
     }
     ok(`${TITLE(r.data.request_name || "pull request")} opened`);
   });
@@ -7942,7 +7946,7 @@ VIEWS.operations = async (host) => {
 
   host.innerHTML = `
     <div class="g g6">
-      ${kpi("Observatory", TITLE(O?.health || "—"), { icon: I.eye, tone: TONE(O?.health) === "ok" ? "var(--ok)" : "var(--accent)", sub: `${NUM(O?.total_monitored_assets ?? 0)} assets` })}
+      ${kpi("Observatory", H(TITLE(O?.health || "—")), { icon: I.eye, tone: TONE(O?.health) === "ok" ? "var(--ok)" : "var(--accent)", sub: `${NUM(O?.total_monitored_assets ?? 0)} assets` })}
       ${kpi("Scans 24h", NUM(O?.scans_last_24h ?? 0), { icon: I.radar, tone: "var(--brand)" })}
       ${kpi("Drift events 24h", NUM(O?.drift_events_24h ?? (drift.ok ? drift.data.drift_events_24h ?? 0 : 0)), { icon: I.activity, tone: "var(--warn)" })}
       ${kpi("Unacked alerts", NUM(O?.unacknowledged_alerts ?? 0), { icon: I.bell, tone: "var(--bad)" })}
@@ -8235,7 +8239,7 @@ VIEWS.governance = async (host) => {
       ${kpi("Regulatory regimes", NUM(RF.length), { icon: I.building, tone: "var(--warn)",
         sub: `${NUM(RF.filter(f => /effective/i.test(f.status || "")).length)} in force` })}
       ${kpi("Evidence packs", NUM(evFrames.ok ? rows(evFrames.data, "frameworks").length : 0), { icon: I.file, tone: "var(--accent)" })}
-      ${kpi("Maturity level", latest?.level ?? "—", { icon: I.gauge, tone: "var(--brand2)",
+      ${kpi("Maturity level", H(latest?.level ?? "—"), { icon: I.gauge, tone: "var(--brand2)",
         sub: latest ? `assessed ${AGO(latest.created_at)}` : "not assessed" })}
     </div>
 
@@ -8386,8 +8390,8 @@ VIEWS.governance = async (host) => {
             <p style="font-size:12.5px;color:var(--ink2);line-height:1.55;margin:0 0 12px">
               Score each domain 1–5. The weighted composite produces your organizational maturity level.</p>
             <div class="col">${MD.map(dm => `<div class="field">
-              <label for="ma_${dm.id}">${H(dm.id)} — ${H(dm.name)}</label>
-              <select class="inp" id="ma_${dm.id}">${[1, 2, 3, 4, 5].map(n => `<option value="${n}">Level ${n}</option>`).join("")}</select>
+              <label for="ma_${H(dm.id)}">${H(dm.id)} — ${H(dm.name)}</label>
+              <select class="inp" id="ma_${H(dm.id)}">${[1, 2, 3, 4, 5].map(n => `<option value="${n}">Level ${n}</option>`).join("")}</select>
             </div>`).join("")}</div>
             <div class="row" style="margin-top:12px">${actBtn("Submit assessment", "matAssess", { cls: "btn sm pri block", icon: I.check })}</div>`,
             { icon: I.check })}
@@ -9047,7 +9051,7 @@ ACTIONS.vendDetail = (b) => {
   const dims = vendorDimensions([v]);
   const notes = (items, cls) => `<ul class="vendNotes ${cls}">${items.map(x => `<li>${H(vendorText(x))}</li>`).join("")}</ul>`;
   drawer(v.name, `${v.category_label || v.category || "Vendor"}${v.last_updated ? ` · assessed ${v.last_updated}` : ""}`, `
-    <div style="text-align:center;margin-bottom:16px">${gauge(v.composite_score, { label: v.readiness_tier, max: 100, size: 200, tone: v.tier_color })}</div>
+    <div style="text-align:center;margin-bottom:16px">${gauge(v.composite_score, { label: v.readiness_tier, max: 100, size: 200, tone: HEXCOLOR(v.tier_color) || undefined })}</div>
     ${dims.length ? card("Dimension scores", `<div class="stack">${dims.map(([k, label]) => { const s = vendorScore(v, k); return `
       <div><div class="spread" style="margin-bottom:4px">
         <span style="font-size:12.5px;font-weight:560">${H(label)}</span>
@@ -9056,7 +9060,7 @@ ACTIONS.vendDetail = (b) => {
       { lift: false, icon: I.chart }) : ""}
     ${v.highlights?.length ? `<div style="height:14px"></div>${card("What they have shipped", notes(v.highlights, "good"), { lift: false, icon: I.check })}` : ""}
     ${v.gaps?.length ? `<div style="height:14px"></div>${card("Open gaps", notes(v.gaps, "gap"), { lift: false, icon: I.alert })}` : ""}
-    ${v.website ? `<div class="row" style="margin-top:14px"><a class="btn sm" href="${H(v.website)}" target="_blank" rel="noopener">${I.link}Vendor website</a></div>` : ""}
+    ${SAFEURL(v.website) ? `<div class="row" style="margin-top:14px"><a class="btn sm" href="${H(SAFEURL(v.website))}" target="_blank" rel="noopener">${I.link}Vendor website</a></div>` : ""}
     <details class="vendRaw"><summary>Raw record</summary><pre class="out">${H(JSON.stringify(v, null, 2))}</pre></details>`);
 };
 ACTIONS.vendCompare = async () => {
@@ -9675,7 +9679,7 @@ ACTIONS.kbRead = async (b) => {
     <div style="font-size:13px;line-height:1.7;color:var(--ink2);white-space:pre-wrap">${H(a.body || a.content || a.summary || "No body content.")}</div>
     ${(a.tags || []).length ? `<div class="chipRow" style="margin-top:16px">${a.tags.map(t => `<span class="pill mono">${H(t)}</span>`).join("")}</div>` : ""}
     ${a.references || a.links ? `<div style="height:14px"></div>${card("References", `<div class="stack">${(a.references || a.links).map(l =>
-      `<a href="${H(l.url || l)}" target="_blank" rel="noopener" style="font-size:12px">${H(l.title || l.url || l)}</a>`).join("")}</div>`, { lift: false })}` : ""}`);
+      `<a href="${H(SAFEURL(l.url || l))}" target="_blank" rel="noopener" style="font-size:12px">${H(l.title || l.url || l)}</a>`).join("")}</div>`, { lift: false })}` : ""}`);
 };
 ACTIONS.globalSearch = async () => {
   const q = $("#gq").value.trim();
@@ -9765,9 +9769,9 @@ VIEWS.admin = async (host) => {
     </div></div>
 
     <div class="g g5">
-      ${kpi("Auth mode", TITLE(C.auth_mode || "—"), { icon: I.lock, tone: C.auth_mode === "jwt" ? "var(--ok)" : "var(--warn)",
+      ${kpi("Auth mode", H(TITLE(C.auth_mode || "—")), { icon: I.lock, tone: C.auth_mode === "jwt" ? "var(--ok)" : "var(--warn)",
         sub: C.authenticated ? `<span class="pill ok">authenticated</span>` : `<span class="pill warn">anonymous</span>` })}
-      ${kpi("Your role", TITLE(C.actor_role || "—"), { icon: I.shield, tone: "var(--brand)", sub: H(C.actor_id || "") })}
+      ${kpi("Your role", H(TITLE(C.actor_role || "—")), { icon: I.shield, tone: "var(--brand)", sub: H(C.actor_id || "") })}
       ${kpi("Organizations", NUM(O.length), { icon: I.building, tone: "var(--accent)" })}
       ${kpi("Users", NUM(U.length), { icon: I.users, tone: "var(--brand2)", sub: `${NUM(mem.ok ? rows(mem.data, "memberships").length : 0)} memberships` })}
       ${kpi("Audit entries", NUM(AL.length), { icon: I.file, tone: "var(--ok)", sub: "hash-chained" })}
@@ -11358,12 +11362,12 @@ function autoTable(list) {
 }
 </script>
 <link rel="stylesheet" href="/ui/gateway.css?v=20261113-instrument">
-<script src="/ui/gateway.js?v=20261113-instrument"></script>
+<script src="/ui/gateway.js?v=20261226-escape"></script>
 <link rel="stylesheet" href="/ui/fire-drill.css?v=20261115-drill">
 <script src="/ui/fire-drill.js?v=20261115-drill"></script>
-<script src="/ui/wall-links.js?v=20261116-wall"></script>
+<script src="/ui/wall-links.js?v=20261226-escape"></script>
 <link rel="stylesheet" href="/ui/data-control.css?v=20260925">
-<script src="/ui/data-control.js?v=20260925"></script>
+<script src="/ui/data-control.js?v=20261226-escape"></script>
 <script>document.addEventListener("DOMContentLoaded", boot);</script>
 </body>
 </html>
