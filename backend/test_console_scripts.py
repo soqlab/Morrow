@@ -26,8 +26,8 @@ CONSOLE_SCRIPTS = ("console.js", "console-views.js", "console-boot.js")
 #: could not disagree. Now a script that changes under the same ?v= runs, in its old form, against
 #: the new page. So: change a script, give it a new version in both copies of the page, record both here.
 VERSIONS = {
-    "console.js": ("20261227-csp", "454d0096fb5f138575120eb8a94af992e517042203c4ceb9316d8246aa8ed353"),
-    "console-views.js": ("20261227-csp", "1bad7381d5c86bccbec0d0e751d56f3736ba870974f08f0632665ecf3935746c"),
+    "console.js": ("20261227-cookie", "ee4d493da5863ab0236ce668bfdf7032645b6d1a5b3ab0b8178fb4ad007afc8c"),
+    "console-views.js": ("20261227-session", "0e8daa88ffd1bd66084d8753b1bc951c658acdf1ee213e654e09566c486df2ab"),
     "console-boot.js": ("20261227-csp", "6eb4d9f5776e8f8285e1b2a4baa08dd607258efb14a13e50318ee5fea7bf59d8"),
 }
 

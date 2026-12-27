@@ -453,8 +453,9 @@ the header and keep both tokens in memory, and sign in again after every reload.
 
 **Several tabs.** They share the cookie. Signing out in one tab removes it for all of them; the
 other tabs are told at once, drop the access token they hold and show their signed-out state. A
-sign-in in one tab (as the same or another account) is picked up by the others on their next
-request.
+sign-in in one tab (as the same or another account) is told to the others in the same way: the
+console and the settings pages load again and show the session as it now is, with nothing of the
+earlier one left on the screen.
 
 **Upgrading from a version that kept the tokens in `localStorage`.** Nobody is signed out. The first
 page opened after the upgrade finds the old refresh token (`morrow_refresh`), sends it once to
@@ -462,6 +463,12 @@ page opened after the upgrade finds the old refresh token (`morrow_refresh`), se
 (`morrow_token`, `morrow_refresh`). A token that was pasted into the console, or came from another
 identity provider, has no refresh token to move: it works for the page that finds it and has to be
 supplied again after that.
+
+**A token pasted into the console.** The console's sign-in panel takes an access token as text: one
+copied from a script, one issued by another identity provider, one from SAML single sign-on. No
+refresh token comes with it, so there is nothing to put in a cookie. It is kept in the page's
+memory, is never renewed, and has to be pasted again after a reload. It does not replace a cookie
+session the browser already has: after a reload the console is back on that one.
 
 **Request limit.** Because a page renews its token each time it is loaded, `/auth/refresh` has its
 own limit, `MORROW_RATE_LIMIT_REFRESH` (default `120/minute`, counted per client address as in
@@ -472,9 +479,11 @@ changing emailed recovery and linking SOQLAB ask for a sign-in within `MORROW_PA
 An access token carries the time its holder signed in (`auth_time`), and a token renewed from the
 refresh token keeps that time, so reloading the page does not count as signing in again.
 
-**What is still in `sessionStorage`.** Two things, each for one tab and gone when it closes: the
-platform admin key an operator types into the console, and the read-only token of a support view
-(`#support=` links). Neither is a customer's sign-in.
+**What is in `sessionStorage`.** Three things, each for one tab and gone when it closes: the
+platform admin key an operator types into the console, the read-only token of a support view
+(`#support=` links), and an organization API key typed into the console (`pq_api_key`). The API key
+used to be in `localStorage`; a key found there is moved to the tab that finds it and removed from
+`localStorage`, so another tab asks for it again. None of the three is a person's sign-in.
 
 ## Signing out
 

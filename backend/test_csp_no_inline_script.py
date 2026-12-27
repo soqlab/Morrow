@@ -138,10 +138,10 @@ def test_the_console_loads_every_script_from_a_file_on_this_origin():
     for page in (STATIC / "index.html", FRONTEND_CONSOLE):
         text = page.read_text(encoding="utf-8")
         tags = re.findall(r"<script\b[^>]*>", text)
-        assert len(tags) == 10, tags
+        assert len(tags) == 11, tags   # session.js is the eleventh
         for tag in tags:
             assert re.fullmatch(r'<script src="/ui/[a-z-]+\.js\?v=[0-9a-z-]+"( defer)?>', tag), tag
-        assert text.count("<script") == text.count("</script>") == 10
+        assert text.count("<script") == text.count("</script>") == 11
         assert not re.search(r"\son[a-z]+\s*=", text), "an on...= attribute in the page"
 
 

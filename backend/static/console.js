@@ -168,13 +168,28 @@ const platformSessionKey = () => {
     return sessionStorage.getItem("morrow_platform_admin_key") || "";
   } catch { return ""; }
 };
+/* The organization API key typed into the console is kept for this tab only (sessionStorage). A key
+   an earlier version left in localStorage is moved here once and removed from there. A support view
+   borrows nothing from the operator's own browser, so it leaves the key where it is. */
+const tabApiKey = () => {
+  try {
+    if (/^#support=/.test(location.hash || "") || sessionStorage.getItem("pq_support_view")) return "";
+    const old = localStorage.getItem("pq_api_key");
+    if (old !== null) {
+      localStorage.removeItem("pq_api_key");
+      if (old && !sessionStorage.getItem("pq_api_key")) sessionStorage.setItem("pq_api_key", old);
+    }
+    return sessionStorage.getItem("pq_api_key") || "";
+  } catch { return ""; }
+};
 const S = {
   navToken: 0,             // bumped by go(); a render whose token is stale stops instead of painting
   base:    LS.get("pq_api_base", location.origin).replace(/\/+$/, ""),
-  key:     LS.get("pq_api_key", ""),
+  key:     tabApiKey(),
   platKey: platformSessionKey(),   // Administrative credential is confined to this tab.
-  token:   LS.get("morrow_token", ""),
-  refresh: LS.get("morrow_refresh", ""),
+  token:   "",             // the access token: in memory only. boot() gets it from /ui/session.js
+  refresh: "",             // in memory only, and only when the API is on another origin (no cookie there)
+  pasted:  false,          // the token was pasted in: no session stands behind it, so it is never renewed
   org:     LS.get("pq_org", ""),
   actor:   LS.get("pq_actor", ""),
   role:    LS.get("morrow_role", ""),
@@ -190,10 +205,14 @@ const S = {
 };
 const saveAuth = () => {
   if (SUPPORT.active) return;   // a support view never writes its token or identity to shared storage
-  LS.set("morrow_token", S.token); LS.set("morrow_refresh", S.refresh);
-  LS.set("pq_api_key", S.key); LS.set("pq_org", S.org);
+  /* No sign-in token is written anywhere. The refresh token is in a cookie no script can read, and
+     the access token is in S.token for as long as this page is open (/ui/session.js). */
+  LS.set("pq_org", S.org);
   LS.set("pq_actor", S.actor); LS.set("morrow_role", S.role);
   try {
+    if (S.key) sessionStorage.setItem("pq_api_key", S.key);
+    else sessionStorage.removeItem("pq_api_key");
+    localStorage.removeItem("pq_api_key");
     if (S.platKey) sessionStorage.setItem("morrow_platform_admin_key", S.platKey);
     else sessionStorage.removeItem("morrow_platform_admin_key");
     localStorage.removeItem("morrow_platform_key");
@@ -331,9 +350,16 @@ function supportLock(root) {
 /* Header names must match what the backend actually reads (app.py):
    x-org-id, x-user-id, x-user-role, x-api-key, Authorization: Bearer.
    Sending X-Organization-Id / X-Actor-Role is silently ignored by the server. */
+/** True when this page's session is the server's cookie (/ui/session.js): the console as served by
+    the API it talks to, outside a support view. An API on another origin sets no cookie for this
+    page, and a support view must not touch the operator's own session. */
+function cookieSession() { return !!window.MorrowSession && !SUPPORT.active && !crossOrigin(); }
 function headers(json = false) {
   const h = {};
   if (json)    h["Content-Type"]  = "application/json";
+  /* Says the request comes from the server's own page: a sign-in then puts the refresh token in the
+     cookie and leaves it out of the answer, and /auth/refresh and /auth/logout read the cookie. */
+  if (cookieSession()) h["X-Morrow-Session"] = "cookie";
   if (S.key)   h["x-api-key"]     = S.key;
   if (S.token) h["Authorization"] = "Bearer " + S.token;
   if (S.org)   h["x-org-id"]      = S.org;
@@ -358,17 +384,20 @@ async function rawFetch(path, { method, body, timeout }) {
     });
   } finally { clearTimeout(timer); }
 }
-/** Exchange the refresh token for a new access token. Deduped across concurrent 401s. */
+/** A new access token after a 401, from the session cookie: the page cannot read it, the server
+    answers /auth/refresh from it (/ui/session.js). Deduped across concurrent 401s. A pasted token
+    has no session behind it and is not renewed. */
 function refreshAccess() {
   if (S.refreshing) return S.refreshing;
-  if (!S.refresh) return Promise.resolve(false);
+  if (S.pasted || (!cookieSession() && !S.refresh)) return Promise.resolve(false);
   S.refreshing = (async () => {
     try {
+      if (cookieSession()) { S.token = await MorrowSession.renew(); return !!S.token; }
       const res = await rawFetch("/auth/refresh", { method: "POST", body: { refresh_token: S.refresh }, timeout: 20000 });
       if (!res.ok) return false;
       const d = await res.json().catch(() => null);
       if (!d?.access_token) return false;
-      S.token = d.access_token; saveAuth();
+      S.token = d.access_token;
       return true;
     } catch { return false; }
     finally { S.refreshing = null; }
@@ -420,7 +449,7 @@ function onAuthLost() {
   if (Date.now() - authLostAt < 5000) return;   // don't stack prompts on a burst of 401s
   authLostAt = Date.now();
   const hadSession = !!S.token;   // a first visit has nothing that could have expired
-  S.token = ""; saveAuth();
+  S.token = ""; S.pasted = false; saveAuth();
   if (hadSession && S.demo) toast("Your demo workspace has ended and was deleted. Start a new one to keep exploring.", "info", "Demo ended");
   else if (hadSession) toast("Your session expired or is not valid. Sign in again to continue.", "bad", "Authentication required");
   showAuthGate();
@@ -1502,7 +1531,8 @@ ACTIONS.demoStart = async (b) => {
     if (/^</.test(reason) || reason.length > 200) reason = "The demo is starting up. Try again in a minute.";
     return showLoginError("Demo unavailable", reason || "Could not create a workspace. Try again in a moment.");
   }
-  S.token = r.data.access_token; S.refresh = ""; S.key = ""; S.org = r.data.org_id;
+  S.token = r.data.access_token; S.refresh = ""; S.pasted = false; S.key = ""; S.org = r.data.org_id;
+  if (cookieSession()) await MorrowSession.adopt(r.data);   // the workspace's cookie is set: a reload keeps it
   saveAuth();
   await afterGateAuth();
   await loadNotices();
@@ -1651,7 +1681,7 @@ async function finishPasskeyLogin(challengeId, credential) {
     return reportLoginFailure(r);
   }
   stopPasskeyAutofill();
-  applyLoginResult(r.data, "");
+  await applyLoginResult(r.data, "");
   if (authCfg().soqlab_id_enabled) { try { sessionStorage.setItem("morrow_soqlab_offer", "1"); } catch { /* storage blocked */ } }
   if (gateOpen) await afterGateAuth();
   else { $("#overlay").innerHTML = ""; await afterAuthChange(); }
@@ -1709,7 +1739,7 @@ ACTIONS.gateRecoveryCode = async () => {
   const r = await safe("/auth/passkey/register/finish", { method: "POST",
     body: { challenge_id: begin.data.challenge_id, credential, token, revoke_other_passkeys: !!$("#gCodeRevoke")?.checked } });
   if (!r.ok) return showLoginError("Passkey not saved", (r.err || "").replace(/^\d{3} · /, "") || "The passkey wasn't saved.");
-  applyLoginResult(r.data, redeemed.data.account || "");
+  await applyLoginResult(r.data, redeemed.data.account || "");
   const left = redeemed.data.recovery_codes_remaining;
   ok(`New passkey saved. You have ${left} recovery code${left === 1 ? "" : "s"} left${left < 4 ? ": make new ones under Sign-in & recovery" : ""}.`, "You're back in");
   if (gateOpen) await afterGateAuth(); else { $("#overlay").innerHTML = ""; await afterAuthChange(); }
@@ -1761,7 +1791,7 @@ async function handleSoqlabReturn() {
   if (r.keep?.hash && /^#[A-Za-z0-9_=&.\/-]{1,200}$/.test(r.keep.hash)) history.replaceState(null, "", location.pathname + location.search + r.keep.hash);
   if (!r.ok || !r.data) { S.soqlabNotice = soqlabText(r, "SOQLAB couldn't finish the sign-in. Try again."); if (S.token) toast(S.soqlabNotice, "bad", "SOQLAB"); return; }
   if (r.data.access_token) {
-    applyLoginResult(r.data, "");
+    await applyLoginResult(r.data, "");
     await loadAuth();
     paintIdentity();
     if (r.data.purpose === "recover") ok("You're back in, with a SOQLAB passkey.", "Account recovered");
@@ -1836,7 +1866,7 @@ ACTIONS.pkEnrollGo = async () => {
   $("#overlay").innerHTML = "";
   ok("Passkey saved. Your password was deleted; sign in with the passkey from now on.", "Passkey added");
   if (forced) {
-    applyLoginResult(r.data, data.user?.email || "");
+    await applyLoginResult(r.data, data.user?.email || "");
     if (gateOpen) await afterGateAuth(); else await afterAuthChange();
   }
 };
@@ -1854,14 +1884,14 @@ ACTIONS.gateLogin = async () => {
   const r = await safe("/auth/login", { method: "POST", body: { email, password } });
   if (!r.ok) return reportLoginFailure(r);
   if (r.data.passkey_enrollment_required && !r.data.access_token) return passkeyEnrollModal(r.data);
-  applyLoginResult(r.data, email);
+  await applyLoginResult(r.data, email);
   await afterGateAuth();
   if (r.data.passkey_enrollment_required) passkeyEnrollModal(r.data);
 };
 ACTIONS.gateToken = async () => {
   const tok = $("#gTok")?.value.trim(), key = $("#gKey")?.value.trim();
   if (!tok && !key) return showLoginError("Missing credential", "Paste a bearer token or an API key.");
-  S.token = tok || ""; S.key = key || ""; saveAuth();
+  S.token = tok || ""; S.pasted = !!tok; S.key = key || ""; saveAuth();
   await afterGateAuth();
 };
 ACTIONS.gateConn  = () => openConn();
@@ -1885,14 +1915,18 @@ async function afterGateAuth() {
   const invitePath = inviteReturnPath(true);
   if (invitePath) { location.replace(invitePath); return; }
   hideAuthGate();
-  if (!location.hash.slice(1)) { location.replace("/"); return; }   // home is the instrument
+  /* Home is the instrument. A pasted token lives in this page only and would be lost on the way. */
+  if (!location.hash.slice(1) && !S.pasted) { location.replace("/"); return; }
   paintIdentity();          // reflect the new session immediately, before the slower reloads
   ok("Signed in");
   await afterAuthChange();
   await maybeOfferSoqlab();
 }
-function applyLoginResult(d, email) {
-  S.token = d.access_token || ""; S.refresh = d.refresh_token || "";
+async function applyLoginResult(d, email) {
+  S.token = d.access_token || ""; S.refresh = d.refresh_token || ""; S.pasted = false;
+  /* The server has put the refresh token in the cookie; /ui/session.js takes the access token over
+     so that every other page of this server, and this one after a reload, is signed in too. */
+  if (cookieSession()) await MorrowSession.adopt(d);
   if (d.user?.id) S.actor = d.user.id;
   S.role = "";   // a real token carries the role; stop sending a spoofed header
   saveAuth();
@@ -1994,7 +2028,7 @@ ACTIONS.loginPw = async () => {
   const r = await safe("/auth/login", { method: "POST", body: { email, password } });
   if (!r.ok) return reportLoginFailure(r);
   if (r.data.passkey_enrollment_required && !r.data.access_token) return passkeyEnrollModal(r.data);
-  applyLoginResult(r.data, email);
+  await applyLoginResult(r.data, email);
   $("#overlay").innerHTML = "";
   await afterAuthChange();
   if (r.data.passkey_enrollment_required) passkeyEnrollModal(r.data);
@@ -2004,7 +2038,8 @@ ACTIONS.loginSaml = async () => {
   location.href = url;
 };
 ACTIONS.loginSave = async () => {
-  S.token = $("#lgTok")?.value.trim() ?? S.token;
+  const typed = $("#lgTok")?.value.trim();
+  if (typed !== undefined && typed !== S.token) { S.token = typed; S.pasted = !!typed; }   // pasted: this tab only
   S.key   = $("#lgKey")?.value.trim() ?? S.key;
   if ($("#lgPlat")) S.platKey = $("#lgPlat").value.trim();
   if ($("#lgActor")) S.actor = $("#lgActor").value.trim();
@@ -2017,8 +2052,11 @@ ACTIONS.loginSave = async () => {
 };
 ACTIONS.logout = async () => {
   window.clearDataControlStrip?.();
-  if (S.refresh) await safe("/auth/logout", { method: "POST", body: { refresh_token: S.refresh } });
-  S.token = ""; S.refresh = ""; S.role = ""; saveAuth();
+  if (cookieSession() && ((S.token && !S.pasted) || MorrowSession.claims())) {
+    /* Ends the session on the server and removes the cookie; every other open tab hears of it. */
+    if (!(await MorrowSession.signOut())) return err("The server could not be reached, so this browser is still signed in. Try again.", "Not signed out");
+  } else if (S.refresh) await safe("/auth/logout", { method: "POST", body: { refresh_token: S.refresh } });
+  S.token = ""; S.refresh = ""; S.pasted = false; S.role = ""; saveAuth();
   ok("Signed out");
   await afterAuthChange();
 };
@@ -2434,6 +2472,11 @@ function paintIdentity() {
   ].filter(Boolean).join("\n");
   el.onclick = () => openIdentityMenu();
 }
+/** Where this tab's sign-in is kept, for the identity panels. The page cannot see the cookie itself. */
+function sessionPill() {
+  if (!S.token) return `<span class="pill">none</span>`;
+  return S.pasted || !cookieSession() ? `<span class="pill">this tab only</span>` : `<span class="pill ok">HttpOnly cookie</span>`;
+}
 function openIdentityMenu() {
   const c = S.ctx || {}, cfg = authCfg();
   modal("Identity", `
@@ -2449,7 +2492,7 @@ function openIdentityMenu() {
         ["Provider", cfg.provider_name ? H(cfg.provider_name) : "—"],
         ["Organization", c.organization_id ? `<span class="mono" style="font-size:10.5px">${H(c.organization_id)}</span>` : "—"],
         ["Access token", S.token ? `<span class="pill ok">set</span>` : `<span class="pill">none</span>`],
-        ["Refresh token", S.refresh ? `<span class="pill ok">set</span>` : `<span class="pill">none</span>`],
+        ["Session", sessionPill()],
         ["API key", S.key ? `<span class="pill ok">set</span>` : `<span class="pill">none</span>`],
         ["Allowed actions", (c.allowed_actions || []).map(a => `<span class="pill">${H(a)}</span>`).join(" ") || "—"],
       ])}
@@ -2577,6 +2620,15 @@ function boot() {
      mode, where unauthenticated requests are served normally. The rejection is the ground truth. */
   (async () => {
     if (SUPPORT.active && !(await supportBoot())) return;   // vendor support view: exchange the launch code first
+    if (cookieSession()) {
+      /* The access token is not stored: the session cookie buys this page a new one ("" when nobody
+         is signed in, and then no request is made). A session an earlier version left in
+         localStorage is moved into the cookie on the way. */
+      S.token = await MorrowSession.token();
+      /* Another tab signed out, or signed in, perhaps as somebody else: start again from the
+         session as it is now, with nothing of the earlier one left on the screen. */
+      MorrowSession.onChange(() => { if (!S.pasted) location.reload(); });
+    }
     await loadAuth();
     paintIdentity();
     await handleSoqlabReturn();   // back from id.soqlab.com (only when this tab started a round trip)

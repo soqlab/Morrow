@@ -5981,7 +5981,7 @@ VIEWS.admin = async (host) => {
             ["Allowed actions", (C.allowed_actions || []).map(a => `<span class="pill">${H(a)}</span>`).join(" ") || "—"],
             ["Auth error", C.auth_error ? `<span style="color:var(--bad)">${H(C.auth_error)}</span>` : "none"],
             ["Access token", S.token ? `<span class="pill ok">set</span>` : `<span class="pill">none</span>`],
-            ["Refresh token", S.refresh ? `<span class="pill ok">set</span>` : `<span class="pill">none</span>`],
+            ["Session", sessionPill()],
           ]), { icon: I.key, act: `${actBtn("Identity", "openLogin", { cls: "btn xs pri" })}${actBtn("Connection", "openConn", { cls: "btn xs" })}` })}
           ${bind(cfg, (d) => card("Identity providers", autoKV(d, { limit: 20 }) + `
             <div class="col" style="margin-top:12px">

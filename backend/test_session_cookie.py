@@ -608,8 +608,8 @@ PAGES = {"invite.html": "invite.js", "join.html": "join.js", "signup.html": "sig
 
 
 def test_no_page_script_keeps_a_sign_in_token_in_the_browsers_storage():
-    """The scripts in static/ (the console's own script is still inside index.html and is not one of
-    them). session.js reads the two old keys once, to move a session into the cookie, and removes them."""
+    """Every script in static/, the console's included. session.js reads the two old keys once, to
+    move a session into the cookie, and removes them."""
     for path in sorted(STATIC.glob("*.js")):
         body = path.read_text(encoding="utf-8")
         if path.name != "session.js":
@@ -624,6 +624,35 @@ def test_no_page_script_keeps_a_sign_in_token_in_the_browsers_storage():
     assert "local.set(OLD" not in code and code.count("local.set(") == 1
     assert "local.del(OLD_ACCESS)" in code and "local.del(OLD_REFRESH)" in code
     assert not re.search(r"https?://", code), "session.js must not call another origin"
+
+
+def test_the_console_takes_its_session_from_the_session_file():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert html.count('<script src="/ui/session.js?v=') == 1
+    head = html[:html.index("</head>")]
+    # Deferred, in the head: all three have run by the time console-boot.js starts the console.
+    assert head.index("/ui/session.js") < head.index("/ui/passkey.js") < head.index("/ui/soqlab-id.js")
+    code = (STATIC / "console.js").read_text(encoding="utf-8")
+    views = (STATIC / "console-views.js").read_text(encoding="utf-8")
+    # The access token starts empty and comes from session.js; a pasted one is marked and never renewed.
+    assert re.search(r'\n  token:   "",', code) and "S.token = await MorrowSession.token();" in code
+    assert "S.pasted = !!tok" in code and "S.pasted = !!typed" in code and "if (S.pasted ||" in code
+    # Nothing that signs anybody in is written to storage. The one line left is the support view's
+    # read-only token, which stays in its own tab.
+    writes = re.findall(r"[^\n]*(?:LS\.set|localStorage\.setItem|sessionStorage\.setItem)\([^\n]*", code + views)
+    kept = [line for line in writes if re.search(r"S\.token|S\.refresh|access_token|refresh_token", line)]
+    assert len(kept) == 1 and "SUPPORT_KEY" in kept[0], kept
+    # Sign-in, renewal and sign-out go through the session file, marked as this server's own page.
+    assert 'if (cookieSession()) h["X-Morrow-Session"] = "cookie";' in code
+    assert "!SUPPORT.active && !crossOrigin()" in code   # never in a support view, never to another origin
+    assert "MorrowSession.renew()" in code and "MorrowSession.signOut()" in code
+    assert code.count("await MorrowSession.adopt(") == 2 and code.count("await applyLoginResult(") == 6
+    assert "MorrowSession.onChange(" in code
+    assert "Refresh token" not in code and "Refresh token" not in views and "S.refresh ?" not in code + views
+    # The organization API key: this tab only, and an old one is moved out of localStorage once.
+    assert 'LS.get("pq_api_key"' not in code and 'LS.set("pq_api_key"' not in code
+    assert 'localStorage.setItem("pq_api_key"' not in code + views
+    assert code.count('sessionStorage.setItem("pq_api_key"') == 2 and code.count('localStorage.removeItem("pq_api_key")') == 2
 
 
 def test_every_page_loads_the_session_file_before_the_script_that_uses_it(api):

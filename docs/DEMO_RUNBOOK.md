@@ -28,7 +28,8 @@ Console (Playwright, `deploy/e2e/console-smoke.js`), verified 2026-11-07: Asset 
 Passive discovery lists the shipped Envoy/nginx endpoints including X25519MLKEM768; Scanners › VPN
 (IKEv2) scans `vpn.e2e.morrow.test` from the browser and shows ML_KEM_768; the CBOM view lists the
 CBOMkit import. The kill-switch / rollout page (`/ui/crypto-switch.html`) was not driven: it only
-uses a signed-in bearer session (`morrow_token`), and this stack runs header auth.
+uses a signed-in session (the session cookie, `static/session.js`), and this stack runs header
+auth.
 
 ```sh
 MORROW_E2E_BASE_URL=http://127.0.0.1:18000 MORROW_E2E_ORG=e2e-demo-org PLAYWRIGHT_MODULE=<path to node_modules/playwright> node deploy/e2e/console-smoke.js
