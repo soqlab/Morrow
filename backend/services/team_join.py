@@ -92,7 +92,7 @@ SCHEMA = (
     """,
 )
 
-_ready = False
+_ready = ""   # the database these tables were last created in (_db_identity), "" for none
 _ready_lock = threading.Lock()
 
 
@@ -108,24 +108,33 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _db_identity() -> str:
+    return (f"{os.getenv('MORROW_FEATURE_STORE_BACKEND', '')}|{os.getenv('MORROW_SCANNER_DB', '')}|"
+            f"{os.getenv('DATABASE_URL', '')[:12]}")
+
+
 def _init() -> None:
+    """Create the tables once per database. A per-process flag alone skipped a second database
+    (tests switch databases), and every read there failed with "no such table"."""
     global _ready
-    if _ready:
+    identity = _db_identity()
+    if _ready == identity:
         return
     with _ready_lock:
-        if _ready:
+        if _ready == identity:
             return
         with feature_conn() as conn:
             for ddl in SCHEMA:
                 conn.execute(ddl)
             conn.commit()
-        _ready = True
+        _ready = identity
 
 
 def init_tables() -> None:
     """Create this module's tables now (registered with register_deferred_schema in app.py)."""
+    # Always run the (idempotent) DDL: after another database was prepared, the flag names that one.
     global _ready
-    _ready = False
+    _ready = ""
     _init()
 
 
