@@ -379,3 +379,19 @@ def test_the_settings_are_read_when_the_server_starts(tmp_path):
     console, page, invite = at_startup()
     assert console == page == invite and script_sources(console) == ["'self'"] and "object-src 'none'" in console
     assert at_startup(MORROW_CSP_VALUE=own, MORROW_CSP_VALUE_STRICT=strict) == [own, own, strict]
+
+
+@pytest.mark.parametrize("environment, loopback", [("local", True), ("test", True), ("staging", False), ("preview", False)])
+def test_loopback_addresses_are_in_the_policy_only_on_a_local_environment(tmp_path, environment, loopback):
+    """A hosted server that calls itself staging is not a developer's machine: its pages may talk to
+    this origin and not to whatever listens on the visitor's own localhost."""
+    env = {k: v for k, v in os.environ.items() if k not in ("MORROW_CSP_VALUE", "MORROW_CSP_VALUE_STRICT", "MORROW_CSP_ENABLED")}
+    env.update({"MORROW_SCANNER_DB": str(tmp_path / "csp-loopback.db"), "MORROW_FEATURE_STORE_BACKEND": "sqlite",
+                "MORROW_ENVIRONMENT": environment})
+    code = "import app; print('CSP|' + '|'.join(app._csp_for(p) for p in ('/ui/', '/security', '/invite')))"
+    out = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True, timeout=600)
+    assert out.returncode == 0, out.stderr[-2000:]
+    policies = [line for line in out.stdout.splitlines() if line.startswith("CSP|")][-1].split("|")[1:]
+    for policy in policies:
+        assert ("http://127.0.0.1:*" in policy) is loopback, (environment, policy)
+        assert ("http://localhost:*" in policy) is loopback, (environment, policy)
