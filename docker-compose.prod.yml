@@ -150,6 +150,12 @@ x-api-env: &api-env
   # The secret of the GitHub webhook that reports pull-request merges. POST /integrations/github/webhook
   # answers 503 until it is set.
   GITHUB_WEBHOOK_SECRET: "${GITHUB_WEBHOOK_SECRET:-}"
+  # Watching and changing (docs/CODE_WATCH.md), off until an organization's administrator switches
+  # them on. These bound what one organization can cause; empty means the default.
+  MORROW_CODE_WATCH_MAX_RUNS_PER_HOUR: "${MORROW_CODE_WATCH_MAX_RUNS_PER_HOUR:-}"
+  MORROW_CODE_WATCH_MAX_FILES: "${MORROW_CODE_WATCH_MAX_FILES:-}"
+  MORROW_CODE_WATCH_MAX_DIFF_BYTES: "${MORROW_CODE_WATCH_MAX_DIFF_BYTES:-}"
+  MORROW_CODE_AUTO_MAX_REQUESTS_PER_HOUR: "${MORROW_CODE_AUTO_MAX_REQUESTS_PER_HOUR:-}"
 
 x-logging: &logging
   driver: "json-file"

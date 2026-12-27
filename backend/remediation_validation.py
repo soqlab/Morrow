@@ -378,6 +378,17 @@ def _run_terraform_validation(repo_root: str, file_abspath: str, timeout_s: int)
     }
 
 
+def _after_validation_passed(remediation_id: int, job: Dict[str, Any]) -> None:
+    """Changing (services/code_autofix.py): a validated configuration fix opens its pull request
+    without the button, when the organization switched that on. Off by default; never raises."""
+    try:
+        from services import code_autofix
+
+        code_autofix.after_validation(int(remediation_id), job)
+    except Exception:
+        pass
+
+
 def execute_validation_job(
     validation_job_id: int,
     remediation_id: int,
@@ -503,6 +514,8 @@ def execute_validation_job(
                 )
             except Exception:
                 pass
+        if str(updated.get("status") or "").strip().lower() == "passed":
+            _after_validation_passed(int(remediation_id), updated)
         return updated
     except Exception as e:
         updated = update_validation_job(

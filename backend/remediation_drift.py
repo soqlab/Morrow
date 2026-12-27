@@ -261,6 +261,17 @@ def _create_drift_followup(
     return followup
 
 
+def _after_drift_followup(followup: Dict[str, Any]) -> None:
+    """Changing (services/code_autofix.py): the follow-up that restores validated content opens its
+    pull request by itself, when the organization switched that on. Off by default; never raises."""
+    try:
+        from services import code_autofix
+
+        code_autofix.after_drift_followup(followup)
+    except Exception:
+        pass
+
+
 def check_remediation_drift(remediation_id: int, github_credential_id: int = 0) -> Dict[str, Any]:
     remediation = get_remediation(int(remediation_id)) or {}
     if not remediation:
@@ -318,6 +329,7 @@ def check_remediation_drift(remediation_id: int, github_credential_id: int = 0) 
         followup = _create_drift_followup(remediation, current_content=current_content, expected_content=expected_content, details=details)
         if followup:
             updated = get_remediation(int(remediation_id)) or updated
+            _after_drift_followup(followup)
 
     if drifted and previous_status != "drifted":
         append_audit_log(

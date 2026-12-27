@@ -34,7 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from collections import defaultdict, deque
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from fastapi import FastAPI, HTTPException, Request, Query, UploadFile, File
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -300,6 +300,7 @@ from services.zk_compliance import (
 from services.migration_autopilot import (
     analyze_and_generate_patch as _autopilot_analyze,
     deploy_patch as _autopilot_deploy,
+    SnippetOverwriteRefused as _autopilot_overwrite_refused,
     list_migration_tasks as _autopilot_list_tasks,
     get_migration_dashboard as _autopilot_dashboard,
 )
@@ -451,6 +452,7 @@ from services.digest import (
 from services.github_pr_review import (
     review_pr as _gh_review_pr,
     preview_pr_annotations as _gh_preview_pr,
+    _gh_get as _gh_pr_head,
     get_pr_diff as _gh_get_pr_diff,
 )
 from services.remediation_playbooks import (
@@ -2566,7 +2568,9 @@ def _auth_public_path(path: str) -> bool:
         return True
     if p.startswith("/vendor-attestation/"):
         return True
-    if p == "/integrations/github/webhook":
+    # GitHub deliveries: the server-wide address, and one address per source (services/code_watch).
+    # Each checks the delivery's signature before it reads anything.
+    if _route_paths.under(p, ("/integrations/github/webhook",)):
         return True
     # Jira/ServiceNow status callbacks: each authenticates by the org's signature/token (routers/ticket_sync.py).
     if _route_paths.under(p, ("/integrations/tickets/inbound",)):
@@ -5070,6 +5074,7 @@ def _upsert_platform_feature_flag(organization_id: str, req: PlatformFeatureFlag
         return _json_safe(dict(row))
     now = _platform_now_iso()
     with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row      # the row is returned by column name below
         conn.execute(
             """
             INSERT INTO platform_feature_flags (organization_id, flag_key, enabled, reason, updated_at)
@@ -10264,8 +10269,8 @@ def api_autopilot_deploy(req: AutopilotDeployRequest, request: Request):
     Rollback: close or revert the PR. Verify post-merge with a rescan.
     """
     org_id = str(getattr(request.state, "org_id", current_organization_id()) or DEFAULT_ORG_ID)
-    _require_role(request, allowed_roles=["operator", "admin"],
-                  action="autopilot.deploy", resource_type="organization", resource_id=org_id)
+    actor = _require_role(request, allowed_roles=["operator", "admin"],
+                          action="autopilot.deploy", resource_type="organization", resource_id=org_id)
     if not req.github_token:
         from services import migration_autopilot as _autopilot
 
@@ -10273,8 +10278,9 @@ def api_autopilot_deploy(req: AutopilotDeployRequest, request: Request):
         if not repository:
             raise HTTPException(status_code=400, detail="Choose the repository to open the pull request in.")
         try:
-            return _autopilot.deploy_via_code_host(req.task_id, org_id, repository, req.file_path,
-                                                   req.base_branch, req.connection_id)
+            with _code_hosts.request_origin("autopilot", req.task_id, actor=str(actor.get("actor_id") or "")):
+                return _autopilot.deploy_via_code_host(req.task_id, org_id, repository, req.file_path,
+                                                       req.base_branch, req.connection_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None
         except _code_hosts.CodeHostError as exc:
@@ -10287,12 +10293,16 @@ def api_autopilot_deploy(req: AutopilotDeployRequest, request: Request):
             github_token=req.github_token,
             github_repo=req.repo_full_name or req.repository,
             github_base_branch=req.base_branch or "main",
-            config_file_path=req.file_path or "nginx/nginx.conf",
+            # "" proposes the snippet as a file of its own (morrow/pq-tls/...). The default used to be
+            # nginx/nginx.conf, which replaced the customer's configuration with a fragment.
+            config_file_path=req.file_path or "",
             jira_url=req.jira_url,
             jira_email=req.jira_email,
             jira_token=req.jira_token,
             jira_project=req.jira_project_key,
         )
+    except _autopilot_overwrite_refused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
 
@@ -10715,6 +10725,10 @@ def api_gate_scan_diff(req: CicdGateDiffRequest, request: Request):
     return {"api_version": "v1", "findings": findings, "total": len(findings),
             "critical_count": critical, "high_count": high,
             "passed": critical == 0 and high == 0}
+
+
+#: Where every generated workflow and bundle expects the gate script (the path generate_gate_yaml uses).
+_GATE_SCRIPT_PATH = "scripts/morrow-crypto-gate.py"
 
 
 @app.get("/cicd-gate/generate-yaml")
@@ -17213,37 +17227,22 @@ def api_v1_list_org_vendor_attestations(organization_id: str, request: Request, 
     return {"api_version": "v1", "organization_id": organization_id, "items": items}
 
 
-@app.post("/integrations/github/webhook")
-async def api_github_webhook(request: Request):
-    """
-    Inbound GitHub webhook receiver for PR lifecycle events.
-    When a PR is merged, remediations with matching pr_url are marked as merged.
-
-    The route is public (GitHub has no account here), so the signature is the only thing that says a
-    delivery came from GitHub. Without a secret to check it against, nothing is accepted and nothing
-    is read: the answer is 503 until GITHUB_WEBHOOK_SECRET is set.
-    """
-    secret = str(os.getenv("GITHUB_WEBHOOK_SECRET", "") or "").strip()
-    if not secret:
-        raise HTTPException(status_code=503,
-                            detail="The GitHub webhook is not configured on this server: set GITHUB_WEBHOOK_SECRET.")
-    body = await request.body()
-    event = str(request.headers.get("X-GitHub-Event") or "").strip().lower()
-    delivery = str(request.headers.get("X-GitHub-Delivery") or "").strip()
-
-    got = str(request.headers.get("X-Hub-Signature-256") or "").strip()
-    expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    if not got or not hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
-        raise HTTPException(status_code=401, detail="invalid GitHub webhook signature")
-
+def _note_change_request_state(pr_url: str, state: str, organization_id: str = "") -> None:
+    """Keep the list of change requests (services/code_hosts) in step with what the host says."""
     try:
-        payload = json.loads(body.decode("utf-8")) if body else {}
+        _code_hosts.note_change_request_state(pr_url, state, organization_id)
     except Exception:
-        raise HTTPException(status_code=400, detail="invalid JSON payload")
+        pass
 
-    if event == "ping":
-        return {"ok": True, "event": "ping", "delivery": delivery}
 
+def _github_pr_lifecycle(event: str, delivery: str, payload: Dict[str, Any], organization_id: str = "") -> Dict[str, Any]:
+    """What a signed pull_request delivery changes on the remediations that opened that request.
+
+    ``organization_id`` limits it to one organization: a delivery to a source's own address
+    (services/code_watch) can only touch that organization's records. The server-wide address
+    passes none and matches the request's address wherever it is recorded, as it always has.
+    """
+    scope = {"organization_id": organization_id} if organization_id else {}
     if event != "pull_request":
         return {"ok": True, "ignored": True, "reason": "unsupported_event", "event": event, "delivery": delivery}
 
@@ -17259,7 +17258,9 @@ async def api_github_webhook(request: Request):
             pr_url=pr_url,
             status="pr_closed",
             review_note="GitHub PR closed without merge",
+            **scope,
         )
+        _note_change_request_state(pr_url, "closed", organization_id)
         record_github_pr_event(
             pr_url=pr_url,
             event=event,
@@ -17295,7 +17296,10 @@ async def api_github_webhook(request: Request):
             pr_url=pr_url,
             status=next_status,
             review_note=f"GitHub PR {action}",
+            **scope,
         )
+        if action == "reopened":
+            _note_change_request_state(pr_url, "open", organization_id)
         record_github_pr_event(
             pr_url=pr_url,
             event=event,
@@ -17337,7 +17341,8 @@ async def api_github_webhook(request: Request):
         }
 
     merged_at = str(pr.get("merged_at") or "").strip()
-    stats = mark_remediation_merged_by_pr_url(pr_url=pr_url, merged_at_iso=merged_at)
+    stats = mark_remediation_merged_by_pr_url(pr_url=pr_url, merged_at_iso=merged_at, **scope)
+    _note_change_request_state(pr_url, "merged", organization_id)
     record_github_pr_event(
         pr_url=pr_url,
         event=event,
@@ -17387,6 +17392,137 @@ async def api_github_webhook(request: Request):
         "pr_url": pr_url,
         **stats,
     }
+
+
+def _code_watch_server_intake(event: str, delivery: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Watching, for a delivery that reached the server-wide address.
+
+    That address has one secret for the whole server, so the signature says the delivery is GitHub's
+    and nothing about whose it is. A delivery is acted on only when it carries a GitHub App
+    installation id and exactly one organization registered that repository through that
+    installation, with a credential of its own that GitHub confirmed reaches it. Anything else is
+    answered and ignored. Repositories connected with a personal token use their source's own
+    address and secret (POST /integrations/github/webhook/{source_id}).
+    """
+    if event not in ("pull_request", "push"):
+        return None
+    installation = payload.get("installation") if isinstance(payload.get("installation"), dict) else {}
+    installation_id = str(installation.get("id") or "").strip()
+    facts = _code_watch._delivery_payload(event, payload) if installation_id else None
+    if not facts:
+        return None
+    orgs = _code_watch.orgs_for_installation(installation_id, facts)
+    if len(orgs) != 1:
+        return None
+    with _code_watch.org_context(orgs[0]):
+        outcome = _code_watch.accept_delivery(orgs[0], event, delivery, payload, installation_id=installation_id)
+    return {"organization_id": orgs[0], "code_watch": outcome}
+
+
+def _code_watch_dispatch(outcome: Dict[str, Any], organization_id: str, background_tasks: BackgroundTasks) -> None:
+    """Start the scan of an accepted delivery after the webhook has answered: on a worker when a
+    broker is reachable, otherwise in this server once the response is sent. Either way it runs once."""
+    if not outcome.get("queued"):
+        return
+    run_id = str(outcome.get("run_id") or "")
+    if _broker_reachable():
+        try:
+            from tasks import code_watch_run_task
+
+            code_watch_run_task.delay(run_id, organization_id)
+            outcome["runs_on"] = "worker"
+            return
+        except Exception as exc:  # the broker answered the probe and refused the publish
+            logging.warning("[CODE WATCH] Celery dispatch unavailable (%s); reading the change in this server", exc)
+    background_tasks.add_task(_code_watch.process_run, run_id, organization_id)
+    outcome["runs_on"] = "server"
+
+
+@app.post("/integrations/github/webhook")
+async def api_github_webhook(request: Request, background_tasks: BackgroundTasks):
+    """
+    Inbound GitHub webhook receiver for PR lifecycle events.
+    When a PR is merged, remediations with matching pr_url are marked as merged.
+
+    Watching (services/code_watch): a pull request or a push from a GitHub App installation is also
+    read and checked, for the one organization that registered that repository and switched
+    watching on. Off for everyone until an administrator switches it on.
+
+    The route is public (GitHub has no account here), so the signature is the only thing that says a
+    delivery came from GitHub. Without a secret to check it against, nothing is accepted and nothing
+    is read: the answer is 503 until GITHUB_WEBHOOK_SECRET is set.
+    """
+    secret = str(os.getenv("GITHUB_WEBHOOK_SECRET", "") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503,
+                            detail="The GitHub webhook is not configured on this server: set GITHUB_WEBHOOK_SECRET.")
+    body = await request.body()
+    event = str(request.headers.get("X-GitHub-Event") or "").strip().lower()
+    delivery = str(request.headers.get("X-GitHub-Delivery") or "").strip()
+
+    got = str(request.headers.get("X-Hub-Signature-256") or "").strip()
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    if not got or not hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="invalid GitHub webhook signature")
+
+    try:
+        payload = json.loads(body.decode("utf-8")) if body else {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="invalid JSON payload")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="invalid JSON payload")
+
+    if event == "ping":
+        return {"ok": True, "event": "ping", "delivery": delivery}
+
+    result = _github_pr_lifecycle(event, delivery, payload)
+    watched = await run_in_threadpool(_code_watch_server_intake, event, delivery, payload)
+    if watched:
+        _code_watch_dispatch(watched["code_watch"], watched["organization_id"], background_tasks)
+        result["code_watch"] = watched["code_watch"]
+    return result
+
+
+@app.post("/integrations/github/webhook/{source_id}")
+async def api_github_source_webhook(source_id: str, request: Request, background_tasks: BackgroundTasks):
+    """
+    A source's own webhook address (services/code_watch): one stored credential of one organization,
+    with a secret of its own. This is how a hosted server with many organizations receives
+    deliveries for repositories connected by personal token as well as by GitHub App.
+
+    The signature is checked against that source's secret and nothing else. An address nobody
+    registered answers like a wrong signature. What is accepted acts for that organization only,
+    with that organization's stored credential; the webhook answers at once and the change is read
+    afterwards.
+    """
+    body = await request.body()
+    source = await run_in_threadpool(_code_watch.source_for_hook, source_id)
+    # An unknown address is checked against a throwaway secret, so both refusals take the same path.
+    secret = str(source["secret"]) if source else os.urandom(24).hex()
+    if not _code_watch.signature_ok(secret, body, request.headers.get("X-Hub-Signature-256")) or not source:
+        raise HTTPException(status_code=401, detail="invalid GitHub webhook signature")
+    event = str(request.headers.get("X-GitHub-Event") or "").strip().lower()
+    delivery = str(request.headers.get("X-GitHub-Delivery") or "").strip()
+    try:
+        payload = json.loads(body.decode("utf-8")) if body else {}
+    except Exception:
+        raise HTTPException(status_code=400, detail="invalid JSON payload")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="invalid JSON payload")
+    if event == "ping":
+        return {"ok": True, "event": "ping", "delivery": delivery}
+    organization_id = str(source["org_id"])
+
+    def work() -> Dict[str, Any]:
+        with _code_watch.org_context(organization_id):
+            result = _github_pr_lifecycle(event, delivery, payload, organization_id=organization_id)
+            result["code_watch"] = _code_watch.accept_delivery(organization_id, event, delivery, payload,
+                                                               source_id=str(source["id"]))
+            return result
+
+    result = await run_in_threadpool(work)
+    _code_watch_dispatch(result["code_watch"], organization_id, background_tasks)
+    return result
 
 
 @app.get("/integrations/github/pr-events")
@@ -18158,22 +18294,46 @@ class DigestSendRequest(BaseModel):
     pd_routing_key: str = ""
 
 
-class GhPrReviewRequest(BaseModel):
-    github_token: str
-    owner: str
-    repo: str
-    pr_number: int
-    head_sha: str
+class GhPrPreviewRequest(BaseModel):
+    # Whose credential reads the pull request: a GitHub credential in the organization's vault
+    # (github_credential_id), one of its code-host connections (connection_id), or its default
+    # connection when all three are empty. github_token is still accepted from API callers that
+    # send one; the console never does.
+    github_token: str = Field("", max_length=4000)
+    connection_id: str = Field("", max_length=64)
+    github_credential_id: int = 0
+    owner: str = Field("", max_length=200)
+    repo: str = Field(..., min_length=1, max_length=300, description="name, or owner/name with owner left empty")
+    pr_number: int = Field(..., ge=1)
+
+
+class GhPrReviewRequest(GhPrPreviewRequest):
+    head_sha: str = Field("", max_length=64, description="empty: the pull request's current head commit")
     block_on_critical: bool = True
     post_review_comment: bool = True
-    check_name: str = "Post-Quantum Crypto Gate"
+    check_name: str = Field("Post-Quantum Crypto Gate", max_length=100)
 
 
-class GhPrPreviewRequest(BaseModel):
-    github_token: str
-    owner: str
-    repo: str
-    pr_number: int
+def _pr_review_target(req: GhPrPreviewRequest, request: Request) -> Tuple[str, str, str]:
+    """(token, owner, repo) for a review or its preview, from the organization's stored credential
+    unless the caller sent a token of its own."""
+    owner, repo = str(req.owner or "").strip(), str(req.repo or "").strip()
+    if not owner and "/" in repo:
+        owner, repo = repo.split("/", 1)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", owner) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", repo):
+        raise HTTPException(status_code=400, detail="Name the repository as owner/name.")
+    token = str(req.github_token or "").strip()
+    if token:
+        return token, owner, repo
+    if int(req.github_credential_id or 0) > 0:
+        return _github_repo_token_or_502(int(req.github_credential_id), f"{owner}/{repo}"), owner, repo
+    try:
+        conn = _code_hosts._load(_org(request), str(req.connection_id or "").strip())
+    except _code_hosts.CodeHostError as exc:
+        raise _code_host_error(exc) from None
+    if conn["provider"] != "github" or _code_hosts._gh_api(conn) != "https://api.github.com":
+        raise HTTPException(status_code=400, detail="The pull-request review reads github.com. Choose a GitHub connection.")
+    return conn["token"], owner, repo
 
 
 # ── Wave 7 Pydantic models ────────────────────────────────────────────────────
@@ -18585,12 +18745,22 @@ def api_gh_review_pr(req: GhPrReviewRequest, request: Request):
     """Fetch a PR diff and post inline post-quantum annotations to GitHub Checks API."""
     _require_role(request, allowed_roles=["operator", "admin"],
                   action="github_pr_review.review", resource_type="organization", resource_id="")
+    token, owner, repo = _pr_review_target(req, request)
+    head_sha = str(req.head_sha or "").strip()
+    if not head_sha:
+        try:
+            pull = _gh_pr_head(f"/repos/{owner}/{repo}/pulls/{int(req.pr_number)}", token)
+            head_sha = str(((pull or {}).get("head") or {}).get("sha") or "") if isinstance(pull, dict) else ""
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"The pull request could not be read: {str(exc)[:200]}") from None
+        if not head_sha:
+            raise HTTPException(status_code=502, detail="GitHub did not name the pull request's head commit.")
     result = _gh_review_pr(
-        github_token=req.github_token,
-        owner=req.owner,
-        repo=req.repo,
+        github_token=token,
+        owner=owner,
+        repo=repo,
         pr_number=req.pr_number,
-        head_sha=req.head_sha,
+        head_sha=head_sha,
         block_on_critical=req.block_on_critical,
         post_review_comment=req.post_review_comment,
         check_name=req.check_name,
@@ -18604,10 +18774,11 @@ def api_gh_preview_pr(req: GhPrPreviewRequest, request: Request):
     """Dry-run: show what annotations would be posted for a PR without writing to GitHub."""
     _require_role(request, allowed_roles=["viewer", "operator", "admin"],
                   action="github_pr_review.preview", resource_type="organization", resource_id="")
+    token, owner, repo = _pr_review_target(req, request)
     result = _gh_preview_pr(
-        github_token=req.github_token,
-        owner=req.owner,
-        repo=req.repo,
+        github_token=token,
+        owner=owner,
+        repo=repo,
         pr_number=req.pr_number,
     )
     return {"api_version": "v1", **result}
@@ -23116,17 +23287,28 @@ new file mode 100644
 +  "raw_customer_data_exported": false
 +}}
 """
+    # The gate step runs the script that ships in this bundle (_GATE_SCRIPT_PATH, generated by
+    # services/cicd_gate.generate_gate_script) and fails the job when it finds something. It used to
+    # name a script no bundle contained and end in "|| true", so it could never fail.
     workflow = """name: post-quantum Airlock Remediation Gate
 on: [pull_request]
+permissions:
+  contents: read
 jobs:
   morrow-airlock:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Verify post-quantum policy exists
         run: test -f morrow-airlock-policy.json
       - name: Block quantum-vulnerable crypto regressions
-        run: python tools/pq_crypto_gate.py --diff origin/main...HEAD || true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff "origin/${BASE_REF}...HEAD" > pr.diff
+          python """ + _GATE_SCRIPT_PATH + """ pr.diff
 """
     subject = {
         "repository": body.repository,
@@ -23150,6 +23332,7 @@ jobs:
     }
     if body.include_ci_gate:
         artifacts[".github/workflows/morrow-airlock-remediation-gate.yml"] = workflow
+        artifacts[_GATE_SCRIPT_PATH] = _gate_script()
     if body.include_slsa:
         artifacts["slsa-provenance.intoto.json"] = json.dumps(slsa, indent=2, sort_keys=True)
     if body.include_middleware_policy:
@@ -23280,13 +23463,21 @@ def api_remediation_proof_package(body: RemediationProofPackageRequest, request:
     ci_patch = """# morrow-crypto-gate.yml
 name: post-quantum Crypto Gate
 on: [pull_request]
+permissions:
+  contents: read
 jobs:
   pq-gate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Block quantum-vulnerable crypto
-        run: python tools/pq_crypto_gate.py --diff origin/main...HEAD
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff "origin/${BASE_REF}...HEAD" > pr.diff
+          python """ + _GATE_SCRIPT_PATH + """ pr.diff
 """
     middleware_policy = json.dumps({
         "service": asset,
@@ -23306,6 +23497,7 @@ that a customer can review, approve, and apply from inside their own environment
         "README.md": readme,
         "remediation-policy.json": json.dumps(policy, indent=2, sort_keys=True),
         ".github/workflows/morrow-crypto-gate.yml": ci_patch,
+        _GATE_SCRIPT_PATH: _gate_script(),
         "middleware-policy.json": middleware_policy,
     }
     envelope = _signed_airlock_envelope("proof_carrying_remediation", org_id, policy)
@@ -23410,13 +23602,14 @@ deny[msg] {{
     ci_script = "\n".join([
         "#!/usr/bin/env bash",
         "set -euo pipefail",
-        "git diff --unified=0 origin/main...HEAD | python tools/pq_crypto_gate.py --stdin",
+        f"git diff --unified=0 origin/main...HEAD | python {_GATE_SCRIPT_PATH} -",
     ])
     artifacts = {
         "policy.json": json.dumps(policy, indent=2, sort_keys=True),
         "pq-kill-switch.rego": rego,
         "nginx-pq-kill-switch.conf": nginx,
         "ci-kill-switch.sh": ci_script,
+        _GATE_SCRIPT_PATH: _gate_script(),
     }
     envelope = _signed_airlock_envelope("crypto_kill_switch_policy", org_id, policy)
     return {
@@ -27303,6 +27496,18 @@ def api_remove_domain(domain: str, request: Request):
 
 from services import code_hosts as _code_hosts  # noqa: E402
 
+# Watching and changing (services/code_watch, services/code_autofix): Morrow reads the pull requests
+# and pushes of the repositories an administrator switched on, and opens the fix requests it is
+# allowed to open by itself. Both switches are off until an administrator turns them on.
+from routers.code_watch import create_code_watch_router  # noqa: E402
+from services import code_autofix as _code_autofix  # noqa: E402
+from services import code_watch as _code_watch  # noqa: E402
+_code_watch_router = create_code_watch_router(_require_role, _require_reader, _audit_event)
+app.include_router(_code_watch_router)
+app.include_router(_code_watch_router, prefix="/v1")
+# The rescan a merged kill-switch request asks for, when the scheduled pass runs in this server.
+_code_autofix.RESCAN = lambda targets: _create_scan_and_start(list(targets), source="crypto_switch")["id"]
+
 
 class CodeHostConnectBody(BaseModel):
     provider: str = Field(..., min_length=2, max_length=40)
@@ -27383,11 +27588,12 @@ def api_remove_code_host(connection_id: str, request: Request):
 @limiter.limit("10/minute")
 def api_open_change_request(body: ChangeRequestBody, request: Request):
     """Open a pull request (or GitLab merge request) with these files on the chosen or default connection."""
-    _require_role(request, allowed_roles=["operator", "admin"], action="code_hosts.change_request",
-                  resource_type="repository", resource_id=body.repository[:120])
+    actor = _require_role(request, allowed_roles=["operator", "admin"], action="code_hosts.change_request",
+                          resource_type="repository", resource_id=body.repository[:120])
     try:
-        result = _code_hosts.open_change_request(_org(request), body.repository, body.files, body.title, body.body,
-                                                 body.base_branch, body.connection_id)
+        with _code_hosts.request_origin("manual", actor=str(actor.get("actor_id") or "")):
+            result = _code_hosts.open_change_request(_org(request), body.repository, body.files, body.title, body.body,
+                                                     body.base_branch, body.connection_id)
     except _code_hosts.CodeHostError as exc:
         raise _code_host_error(exc) from None
     return {"api_version": "v1", **result}
@@ -28089,6 +28295,7 @@ from services import tranco as _tranco_schema  # noqa: E402
 register_deferred_schema("not_ready", _not_ready_schema.init_tables)
 register_deferred_schema("tranco", _tranco_schema.init_tables)
 register_deferred_schema("code_hosts", _code_hosts_schema.init_tables)
+register_deferred_schema("code_watch", _code_watch.init_tables)
 register_deferred_schema("migration_milestones", _migration_milestones_schema.init_tables)
 register_deferred_schema("crypto_switch", _crypto_switch_schema.init_tables)
 register_deferred_schema("fire_drill", _fire_drill.init_tables)
