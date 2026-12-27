@@ -1777,12 +1777,14 @@ _CSP_ENABLED = str(os.getenv("MORROW_CSP_ENABLED", "1") or "1").strip().lower() 
 # style-src keeps 'unsafe-inline': the console's markup carries several hundred style="..."
 # attributes. Moving those into classes is a separate piece of work.
 #
-# The loopback connect-src entries exist for local development and are left out in production.
+# The loopback connect-src entries exist for local development: they are in the policy only where
+# MORROW_ENVIRONMENT names a local environment, and nowhere else (staging included).
 #
 # /docs and /redoc are FastAPI's own pages: they fetch their script from a CDN and start it with an
 # inline block. This policy refuses both, as the one before it refused the CDN. They are answered
 # only to a request that carries the API key in a header (require_api_key), which a browser's
 # address bar does not send.
+_CSP_LOOPBACK = MORROW_ENVIRONMENT in {"local", "dev", "development", "test", "testing"}
 _CSP_DEFAULT_VALUE = (
     "default-src 'self'; "
     "base-uri 'self'; "
@@ -1792,8 +1794,8 @@ _CSP_DEFAULT_VALUE = (
     "img-src 'self' data: https:; "
     "style-src 'self' 'unsafe-inline'; "
     "script-src 'self'; "
-    + ("connect-src 'self'" if PRODUCTION_ENVIRONMENT
-       else "connect-src 'self' http://127.0.0.1:* http://localhost:*")
+    + ("connect-src 'self' http://127.0.0.1:* http://localhost:*" if _CSP_LOOPBACK
+       else "connect-src 'self'")
 )
 # MORROW_CSP_VALUE replaces the policy everywhere except under the prefixes below. A deployment
 # that sets it gets exactly what it wrote, 'unsafe-inline' included: _security_warnings() says so.
@@ -1855,7 +1857,7 @@ def _csp_for(path: str) -> str:
         return instrument_csp
     if _CSP_STRICT_VALUE and str(path or "").startswith(_CSP_STRICT_PREFIXES):
         return _CSP_STRICT_VALUE
-    if PRODUCTION_ENVIRONMENT and _CSP_VALUE:
+    if not _CSP_LOOPBACK and _CSP_VALUE:
         return _CSP_VALUE.replace(" http://127.0.0.1:* http://localhost:*", "")
     return _CSP_VALUE
 
