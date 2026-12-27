@@ -1270,6 +1270,8 @@ function wire(root) {
       catch { err("Clipboard blocked by browser"); }
     };
   });
+  /* A field that shows a link to hand over selects its text when it takes focus. */
+  $$("[data-select]", root).forEach(i => { if (!i.__w) { i.__w = 1; i.onfocus = () => i.select(); } });
   $$("[data-download-b64]", root).forEach(b => {
     if (b.__w) return; b.__w = 1;
     b.onclick = () => {

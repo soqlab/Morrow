@@ -24,7 +24,7 @@ auth_user_id_claim = "sub"
 auth_role_claim = "https://morrow.soqlab.com/role"
 auth_org_id_claim = "https://morrow.soqlab.com/org_id"
 cors_origins = "https://YOUR_APP_DOMAIN"
-csp_value = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://YOUR_APP_DOMAIN"
+csp_value = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; object-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://YOUR_APP_DOMAIN"
 sentry_dsn = "https://CHANGE_ME@o0.ingest.sentry.io/0"
 
 api_min_instances     = 0

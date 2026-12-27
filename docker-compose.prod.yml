@@ -103,7 +103,7 @@ x-api-env: &api-env
   MORROW_CORS_ORIGINS: "${MORROW_CORS_ORIGINS}"
   MORROW_ALLOWED_HOSTS: "${MORROW_ALLOWED_HOSTS}"
   MORROW_CSP_ENABLED: "1"
-  MORROW_CSP_VALUE: "${MORROW_CSP_VALUE:-default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'}"
+  MORROW_CSP_VALUE: "${MORROW_CSP_VALUE:-default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; object-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'}"
   MORROW_ALLOW_PLATFORM_KEY_QUERY: "0"
   MORROW_ALLOW_DEMO_IN_PRODUCTION: "0"
   MORROW_AIRLOCK_SIGNING_KEY: "${MORROW_AIRLOCK_SIGNING_KEY}"

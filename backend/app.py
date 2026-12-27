@@ -1761,58 +1761,75 @@ app.add_middleware(
 
 _HSTS_MAX_AGE = int(os.getenv("MORROW_HSTS_MAX_AGE", "63072000"))  # 2 years
 _CSP_ENABLED = str(os.getenv("MORROW_CSP_ENABLED", "1") or "1").strip().lower() in {"1", "true", "yes", "on"}
-_CSP_VALUE = str(
-    os.getenv(
-        "MORROW_CSP_VALUE",
-        "default-src 'self'; "
-        "base-uri 'self'; "
-        "frame-ancestors 'none'; "
-        "form-action 'self'; "
-        "img-src 'self' data: https:; "
-        "style-src 'self' 'unsafe-inline'; "
-        "script-src 'self' 'unsafe-inline'; "
-        "connect-src 'self' http://127.0.0.1:* http://localhost:*",
-    )
-).strip()
 
-# ── The strict policy, for the pages that can already live under it ──────────────────────────────
+# ── One policy for every page: script comes from this origin's files, never from the page ────────
 #
-# script-src 'unsafe-inline' means CSP stops nothing that matters for XSS, and the origin serving
-# /vendor-admin holds the shared platform key in sessionStorage and a readable CSRF cookie. That
-# console, the invitation landing page and the traffic view were checked: every one of their script
-# tags has a src, none of their markup carries an inline event handler, and none of their JavaScript
-# builds a javascript: URL. They need no exception, so they do not get one.
+# script-src 'unsafe-inline' means CSP stops nothing that matters for XSS. No page Morrow serves
+# needs it: every <script> tag has a src, no markup carries an inline event handler, and no link is
+# a javascript: URL. That holds for the customer console at /ui/ (its JavaScript is in
+# static/console.js, console-views.js and console-boot.js), for every other page in static/ and
+# static_admin/, and for the pages built in Python here and in routers/ and services/.
+# test_csp_no_inline_script.py checks each of them, so a new inline script fails a test before it
+# fails in a browser. There is no page left with an exception.
 #
-# The customer console at /ui/ still has inline <script> blocks (including <script id="views">), so
-# it keeps the permissive policy until those move into files. Removing them is a mechanical change
-# to one large HTML file, not a design change; see docs/SECURITY_REVIEW_2026-09.md, "Remediation",
-# finding 8 for the exact steps and why they are not in this change.
+# style-src keeps 'unsafe-inline': the console's markup carries several hundred style="..."
+# attributes. Moving those into classes is a separate piece of work.
 #
-# In production the loopback connect-src entries are dropped too: they exist for local development
-# and have no business in a deployed policy.
-# /check is on the strict list from when it was a page; it is a redirect now and keeps the policy.
-# The checker's companion documents (/public-check/*, /abuse) are on it because they have no inline
-# <script>, no inline event handler, no inline style, every asset from this origin, and they are
-# read by strangers who arrived from a log line or a search result.
+# The loopback connect-src entries exist for local development and are left out in production.
+#
+# /docs and /redoc are FastAPI's own pages: they fetch their script from a CDN and start it with an
+# inline block. This policy refuses both, as the one before it refused the CDN. They are answered
+# only to a request that carries the API key in a header (require_api_key), which a browser's
+# address bar does not send.
+_CSP_DEFAULT_VALUE = (
+    "default-src 'self'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'; "
+    "object-src 'none'; "
+    "img-src 'self' data: https:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self'; "
+    + ("connect-src 'self'" if PRODUCTION_ENVIRONMENT
+       else "connect-src 'self' http://127.0.0.1:* http://localhost:*")
+)
+# MORROW_CSP_VALUE replaces the policy everywhere except under the prefixes below. A deployment
+# that sets it gets exactly what it wrote, 'unsafe-inline' included: _security_warnings() says so.
+_CSP_VALUE = str(os.getenv("MORROW_CSP_VALUE", _CSP_DEFAULT_VALUE)).strip()
+
+# ── The paths MORROW_CSP_VALUE does not reach ────────────────────────────────────────────────────
+#
+# These take MORROW_CSP_VALUE_STRICT (by default the same policy as everything else) and never
+# MORROW_CSP_VALUE, so a policy an operator loosened for the console does not loosen them. The
+# origin serving /vendor-admin holds the shared platform key in sessionStorage and a readable CSRF
+# cookie; the invitation, sign-up and join pages are where an account is made; the checker's
+# companion documents (/public-check/*, /abuse) are read by strangers who arrived from a log line
+# or a search result. /check is on the list from when it was a page; it is a redirect now.
 # "/r/" carries the trailing slash deliberately: this tuple is matched with str.startswith, and a
 # bare "/r" would also claim /repositories, /remediations and /robots.txt.
 _CSP_STRICT_PREFIXES = ("/vendor-admin", "/invite", "/check", "/public-check", "/abuse", "/scanner",
                         "/r/", "/trial", "/join", "/signup", "/legal")   # "/trial" also covers "/trial-request"
-_CSP_STRICT_VALUE = str(
-    os.getenv(
-        "MORROW_CSP_VALUE_STRICT",
-        "default-src 'self'; "
-        "base-uri 'self'; "
-        "frame-ancestors 'none'; "
-        "form-action 'self'; "
-        "object-src 'none'; "
-        "img-src 'self' data: https:; "
-        "style-src 'self' 'unsafe-inline'; "
-        "script-src 'self'; "
-        + ("connect-src 'self'" if PRODUCTION_ENVIRONMENT
-           else "connect-src 'self' http://127.0.0.1:* http://localhost:*"),
-    )
-).strip()
+_CSP_STRICT_VALUE = str(os.getenv("MORROW_CSP_VALUE_STRICT", _CSP_DEFAULT_VALUE)).strip()
+
+
+def _csp_allows_inline_script(policy: str) -> bool:
+    """True when a page served with this policy may run script written into the page itself.
+
+    Read the way a browser reads it: script-src decides, default-src where there is no script-src,
+    and a policy with neither restricts nothing. 'unsafe-inline' counts only where the directive
+    names no nonce, hash or 'strict-dynamic', since a browser ignores it next to any of those.
+    """
+    directives: Dict[str, List[str]] = {}
+    for part in str(policy or "").split(";"):
+        words = part.split()
+        if words:
+            directives.setdefault(words[0].lower(), [w.lower() for w in words[1:]])
+    sources = directives.get("script-src", directives.get("default-src"))
+    if sources is None:
+        return True
+    if any(s.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) or s == "'strict-dynamic'" for s in sources):
+        return False
+    return "'unsafe-inline'" in sources
 
 
 from routers import instrument as _instrument  # noqa: E402
@@ -1828,7 +1845,7 @@ def _instrument_csp_for(path: str) -> str:
 
 
 def _csp_for(path: str) -> str:
-    """The policy for this response. Strict where nothing inline is served."""
+    """The policy for this response: no inline script on any path, unless an operator's own value says otherwise."""
     # The instrument views and their plain twins (routers/instrument.py) get a policy stricter
     # still: this origin only for every kind of resource, nothing inline, no data from elsewhere.
     instrument_csp = _instrument_csp_for(path)
@@ -4020,6 +4037,14 @@ def _security_warnings() -> list[str]:
             "MORROW_ENVIRONMENT=production should not use wildcard allowed hosts. "
             "Set MORROW_ALLOWED_HOSTS to the exact app/admin/API hostnames."
         )
+    if _CSP_ENABLED:
+        for _csp_name, _csp_value in (("MORROW_CSP_VALUE", _CSP_VALUE), ("MORROW_CSP_VALUE_STRICT", _CSP_STRICT_VALUE)):
+            if _csp_value and _csp_allows_inline_script(_csp_value):
+                warnings.append(
+                    f"{_csp_name} lets a page run script written into the page (script-src with "
+                    "'unsafe-inline', or no script-src). No page Morrow serves needs that: take "
+                    f"'unsafe-inline' out of its script-src, or unset {_csp_name} to use the built-in policy."
+                )
     _redis_url = str(os.getenv("CELERY_BROKER_URL") or os.getenv("REDIS_URL") or "").strip()
     if _redis_url and "@" not in _redis_url:
         warnings.append(
@@ -6619,7 +6644,7 @@ def _platform_readiness_result() -> Dict[str, Any]:
         "Browser security headers enabled",
         _CSP_ENABLED and bool(_CSP_VALUE),
         f"MORROW_CSP_ENABLED={int(_CSP_ENABLED)}",
-        "Keep MORROW_CSP_ENABLED=1 and tighten MORROW_CSP_VALUE when inline frontend assets are removed.",
+        "Keep MORROW_CSP_ENABLED=1. Leave MORROW_CSP_VALUE unset to use the built-in policy, or keep 'unsafe-inline' out of its script-src.",
     )
     add_check(
         "traffic_monitor",
@@ -17095,7 +17120,7 @@ def _vendor_attestation_portal_html(token: str) -> str:
     vendor = _html_escape(invite.get("vendor_name") or "Vendor")
     status = _html_escape(invite.get("status") or "open")
     expires = _html_escape(invite.get("expires_at") or "")
-    token_js = json.dumps(str(token or ""))
+    token_attr = _html_escape(str(token or ""))
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -17114,7 +17139,7 @@ def _vendor_attestation_portal_html(token: str) -> str:
       <div class="meta"><span class="pill">Status: {status}</span><span class="pill">Expires: {expires}</span><span class="pill">Scope: public systems and governance evidence</span></div>
     </section>
     <section class="grid">
-      <form id="attestForm" class="card">
+      <form id="attestForm" class="card" data-token="{token_attr}">
         <h2>Signed submission</h2>
         <p class="cardSub">The signer is recorded with the attestation and shared with the requesting customer.</p>
         <label for="submitted_by">Signer name / email</label>
@@ -17143,53 +17168,7 @@ def _vendor_attestation_portal_html(token: str) -> str:
     </section>
     <footer class="foot">Morrow &middot; this invite-scoped portal collects only what is shown above. No credentials, source code, or private keys are requested.</footer>
   </main>
-  <script>
-    const token = {token_js};
-    const checks = [...document.querySelectorAll('.q')];
-    const scoreEl = document.getElementById('score');
-    function score() {{
-      const checked = checks.filter(x => x.checked).length;
-      const value = Math.round((checked / Math.max(1, checks.length)) * 100);
-      scoreEl.textContent = String(value);
-      return value;
-    }}
-    checks.forEach(x => x.addEventListener('change', score));
-    document.getElementById('attestForm').addEventListener('submit', async (ev) => {{
-      ev.preventDefault();
-      const btn = document.getElementById('submitBtn');
-      const msg = document.getElementById('msg');
-      btn.disabled = true;
-      msg.className = 'msg';
-      msg.textContent = 'Submitting attestation...';
-      const domains = document.getElementById('domains').value.split(/\\r?\\n|,/).map(x => x.trim()).filter(Boolean);
-      const evidenceLines = document.getElementById('evidence').value.split(/\\r?\\n/).map(x => x.trim()).filter(Boolean);
-      const payload = {{
-        submitted_by: document.getElementById('submitted_by').value.trim(),
-        signer_title: document.getElementById('signer_title').value.trim(),
-        domains,
-        readiness_score: score(),
-        answers: Object.fromEntries(checks.map(x => [x.id.replace(/^q_/, ''), x.checked])),
-        evidence_refs: {{ notes: evidenceLines }}
-      }};
-      try {{
-        const res = await fetch(`/vendor-attestation/${{encodeURIComponent(token)}}/submit`, {{
-          method:'POST',
-          headers: {{'Content-Type':'application/json'}},
-          body: JSON.stringify(payload)
-        }});
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'submission failed');
-        msg.className = 'msg ok';
-        msg.textContent = `Submitted. Attestation id: ${{data.submission && data.submission.id ? data.submission.id : 'recorded'}}`;
-      }} catch (e) {{
-        msg.className = 'msg bad';
-        msg.textContent = e.message || String(e);
-      }} finally {{
-        btn.disabled = false;
-      }}
-    }});
-    score();
-  </script>
+  <script src="/ui/vendor-attestation.js?v=20261227-csp"></script>
 </body>
 </html>"""
 
@@ -20110,23 +20089,15 @@ def _gh_callback_page(success: bool, message: str, login: str = "", avatar: str 
   </style>
 </head>
 <body>
-  <div class="box">
+  <div class="box" id="ghResult" data-connected="{str(success).lower()}" data-login="{_html_escape(login)}">
     {avatar_html}
     <div class="icon" aria-hidden="true">{icon}</div>
     <h1>{heading}</h1>
     {login_html}
     <p>{_html_escape(message)}</p>
-    <button type="button" onclick="window.close()">{action}</button>
+    <button type="button" id="ghClose">{action}</button>
   </div>
-  <script>
-    if ({str(success).lower()}) {{
-      // Notify the opener that GitHub is now connected
-      if (window.opener) {{
-        window.opener.postMessage({{type:'github_connected',login:'{login}'}}, '*');
-      }}
-      setTimeout(() => window.close(), 2000);
-    }}
-  </script>
+  <script src="/ui/github-connected.js?v=20261227-csp"></script>
 </body>
 </html>"""
 

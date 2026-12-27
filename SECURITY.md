@@ -209,8 +209,9 @@ Stated plainly, because finding these again is not a good use of your time:
 
 - There is **no security certification** — no SOC 2, no ISO 27001, and no third-party penetration
   test has been performed.
-- The customer console at `/ui/` is served with a CSP that permits inline script. Tightening it
-  requires restructuring a large single-file SPA and is tracked.
+- The Content-Security-Policy still permits inline styles (`style-src 'unsafe-inline'`): the
+  customer console's markup carries several hundred `style` attributes. Script is another matter:
+  every page is served with `script-src 'self'`, and no page has script written into it.
 - Some analytics endpoints have documented scale ceilings on large estates.
 
 If you find something in those areas that is worse than described, that is still worth reporting.

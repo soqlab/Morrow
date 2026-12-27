@@ -118,15 +118,18 @@ def test_access_policy_matches_landing_route():
         assert path in paths, path
 
 
-def test_the_checker_documents_are_reachable_without_authentication():
+def test_the_checker_documents_are_reachable_without_authentication(monkeypatch):
     import app as module
 
     for path in CHECKER_DOCUMENTS:
         assert module._auth_public_path(path), path
     # No inline script, no inline handler, no off-origin asset on any of them, so they belong on
-    # the strict Content-Security-Policy with /check rather than the permissive one.
+    # the strict Content-Security-Policy with /check, which an operator's MORROW_CSP_VALUE does not
+    # replace. The two are the same text unless one is set: tell them apart to see which a path takes.
+    monkeypatch.setattr(module, "_CSP_VALUE", "default-src 'self'; script-src 'self'; connect-src 'none'")
     for path in CHECKER_DOCUMENTS:
         assert module._csp_for(path) == module._CSP_STRICT_VALUE, path
+    assert module._csp_for("/security") != module._CSP_STRICT_VALUE
 
 
 def test_the_retired_pages_redirect_and_never_404():
@@ -389,7 +392,7 @@ def test_enterprise_admin_answers_but_asks_not_to_be_indexed(monkeypatch):
     assert client.get("/airlock-deployment").status_code == 200
 
 
-def test_legal_index_links_every_policy():
+def test_legal_index_links_every_policy(monkeypatch):
     client = TestClient(app)
     page = client.get("/legal")
     assert page.status_code == 200
@@ -400,7 +403,8 @@ def test_legal_index_links_every_policy():
     import app as module
 
     assert module._auth_public_path("/legal")
-    assert module._csp_for("/legal") == module._CSP_STRICT_VALUE
+    monkeypatch.setattr(module, "_CSP_VALUE", "default-src 'self'; script-src 'self'; connect-src 'none'")
+    assert module._csp_for("/legal") == module._CSP_STRICT_VALUE != module._csp_for("/security")
     # The instrument's own footer and every record page point at it too.
     assert 'href="/legal"' in client.get("/").text
     # Every page's footer is services/site_chrome.py's now, the record pages' included.

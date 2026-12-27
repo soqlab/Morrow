@@ -6332,7 +6332,7 @@ ACTIONS.userSetupGo = async () => {
   const days = Math.round((r.data.expires_in || 0) / 86400);
   modal("Setup link", `<div class="col">
     <p style="margin:0;line-height:1.6">Give this link to <b>${H(r.data.user?.full_name || "the person")}</b>. It works once${days ? ` and expires in ${days} day${days === 1 ? "" : "s"}` : ""}. Anyone who has it can set up this account, so send it privately.</p>
-    <input class="inp mono" readonly value="${H(r.data.setup_link)}" onfocus="this.select()">
+    <input class="inp mono" readonly value="${H(r.data.setup_link)}" data-select>
   </div>`, `<button class="btn" data-copy="${H(r.data.setup_link)}" type="button">Copy link</button><span style="flex:1"></span><button class="btn pri" data-close type="button">Done</button>`);
   retry();
 };
@@ -6351,7 +6351,7 @@ ACTIONS.inviteLink = async () => {
   const days = Math.round((r.data.expires_in || 0) / 86400);
   modal("Invite link", `<div class="col">
     <p style="margin:0;line-height:1.6">Give this link to the person who should join. It works once${days ? ` and expires in ${days} day${days === 1 ? "" : "s"}` : ""}. They create a passkey when they open it and join as a <b>viewer</b>; change their role here afterwards. Morrow sends nothing, so send it privately.</p>
-    <input class="inp mono" readonly value="${H(r.data.invite_link)}" onfocus="this.select()">
+    <input class="inp mono" readonly value="${H(r.data.invite_link)}" data-select>
     <b style="font-size:12px;margin-top:6px">Other open invite links</b>
     <div id="inviteLinkList">${inviteLinkRows(others)}</div>
   </div>`, `<button class="btn" data-copy="${H(r.data.invite_link)}" type="button">Copy link</button><span style="flex:1"></span><button class="btn pri" data-close type="button">Done</button>`);
@@ -6370,7 +6370,7 @@ ACTIONS.userRecover = async (b) => {
   const mins = Math.round((r.data.expires_in || 0) / 60);
   modal("Recovery link", `<div class="col">
     <p style="margin:0;line-height:1.6">Give this link to <b>${H(b.dataset.name || r.data.user?.full_name || "the person")}</b>, and only after you've checked it's really them. It works once${mins ? ` and expires in ${mins} minutes` : ""}: they create a new passkey, and every other session of the account is signed out. Morrow sends nothing.</p>
-    <input class="inp mono" readonly value="${H(r.data.recovery_link)}" onfocus="this.select()">
+    <input class="inp mono" readonly value="${H(r.data.recovery_link)}" data-select>
   </div>`, `<button class="btn" data-copy="${H(r.data.recovery_link)}" type="button">Copy link</button><span style="flex:1"></span><button class="btn pri" data-close type="button">Done</button>`);
 };
 ACTIONS.userNew = () => modal("Register a user", `<div class="col">

@@ -425,9 +425,11 @@ def test_robots_allows_the_registry_and_its_stylesheet(client):
     assert "Allow: /ui/*.css" in body
 
 
-def test_strict_csp_covers_the_registry_but_not_lookalike_paths():
+def test_strict_csp_covers_the_registry_but_not_lookalike_paths(monkeypatch):
     import app as app_module
 
+    # The two policies are the same text unless an operator sets one: tell them apart to see which a path takes.
+    monkeypatch.setattr(app_module, "_CSP_VALUE", "default-src 'self'; script-src 'self'; connect-src 'none'")
     assert app_module._csp_for("/r/example.test") == app_module._CSP_STRICT_VALUE
     for path in ("/robots.txt", "/repositories", "/remediations"):
         assert app_module._csp_for(path) != app_module._CSP_STRICT_VALUE, path

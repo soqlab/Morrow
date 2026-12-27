@@ -6,6 +6,7 @@ JavaScript call console_text(): the page with those three files where their tags
 assertion written against the page still reads what the browser runs.
 """
 
+import hashlib
 import pathlib
 import re
 
@@ -18,6 +19,17 @@ SOURCE = BACKEND.parent / "frontend" / "index.html"
 
 #: The console's own script files, in the order the page runs them.
 CONSOLE_SCRIPTS = ("console.js", "console-views.js", "console-boot.js")
+
+#: The version the page asks for each script under, and the SHA-256 of the script that version
+#: names (with LF line endings). A browser, and a cache in front of the server, keep a script until
+#: its address changes; the page is fetched again sooner. While the code was inside the page the two
+#: could not disagree. Now a script that changes under the same ?v= runs, in its old form, against
+#: the new page. So: change a script, give it a new version in both copies of the page, record both here.
+VERSIONS = {
+    "console.js": ("20261227-csp", "454d0096fb5f138575120eb8a94af992e517042203c4ceb9316d8246aa8ed353"),
+    "console-views.js": ("20261227-csp", "1bad7381d5c86bccbec0d0e751d56f3736ba870974f08f0632665ecf3935746c"),
+    "console-boot.js": ("20261227-csp", "6eb4d9f5776e8f8285e1b2a4baa08dd607258efb14a13e50318ee5fea7bf59d8"),
+}
 
 
 def _tag(name):
@@ -58,6 +70,17 @@ def test_each_script_is_a_file_the_page_asks_for_by_version(name):
     for page in (SERVED, SOURCE):
         versions = _tag(name).findall(page.read_text(encoding="utf-8"))
         assert len(versions) == 1 and re.fullmatch(r"\d{8}-[a-z0-9-]+", versions[0]), (page.name, versions)
+
+
+@pytest.mark.parametrize("name", CONSOLE_SCRIPTS)
+def test_a_script_that_changed_is_asked_for_under_a_new_version(name):
+    version, digest = VERSIONS[name]
+    asked = _tag(name).findall(SERVED.read_text(encoding="utf-8"))
+    assert asked == [version], f"index.html asks for {name} under {asked}: record that version and the script's SHA-256 in VERSIONS"
+    now = hashlib.sha256((STATIC / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert now == digest, (
+        f"{name} changed. Give it a new ?v= in backend/static/index.html and frontend/index.html, "
+        f"then record that version and this SHA-256 in VERSIONS: {now}")
 
 
 def test_the_two_large_scripts_are_strict_on_their_own():
