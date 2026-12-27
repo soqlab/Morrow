@@ -287,7 +287,10 @@ def _cleanup_loop() -> None:
         time.sleep(120)
 
 
-def create_workspace() -> dict:
+def create_workspace(with_refresh_token: bool = False) -> dict:
+    """A new workspace and its account: {access_token, org_id, expires_at}. For a browser page
+    (services/session_cookie.py) also a refresh token, which the caller puts in the session cookie
+    so the page can keep its access token in memory and still survive a reload."""
     import db as dbmod
     from services import auth_issuer
     from services import demo_estate as E
@@ -305,7 +308,11 @@ def create_workspace() -> dict:
     except Exception:
         purge_workspace(org_id)
         raise
-    return {"access_token": token, "token_type": "bearer", "org_id": org_id, "expires_at": expires_at(org_id)}
+    out = {"access_token": token, "token_type": "bearer", "org_id": org_id, "expires_at": expires_at(org_id)}
+    if with_refresh_token:
+        with closing(dbmod.get_connection()) as conn:
+            out["refresh_token"] = auth_issuer.issue_refresh_token(conn, user["id"])
+    return out
 
 
 def _seed(org_id: str, token: str) -> None:
@@ -423,6 +430,8 @@ def attach(app) -> None:
     from fastapi.responses import JSONResponse, RedirectResponse
     from starlette.concurrency import run_in_threadpool
 
+    from services import session_cookie
+
     @app.middleware("http")
     async def _demo_gate(request, call_next):
         path, method = request.url.path.rstrip("/") or "/", request.method.upper()
@@ -440,6 +449,11 @@ def attach(app) -> None:
         if path == "/demo/start":
             if method != "POST":
                 return JSONResponse({"detail": "Use POST"}, status_code=405)
+            # One of this server's own pages gets its session as a cookie, like any sign-in.
+            refusal = session_cookie.refusal(request)
+            if refusal:
+                return JSONResponse({"detail": refusal}, status_code=403)
+            cookie = session_cookie.requested(request)
             if _rate_limited(_client_ip(request)):
                 return JSONResponse({"detail": "Too many demo workspaces from your network. Try again in an hour."},
                                     status_code=429)
@@ -448,12 +462,17 @@ def attach(app) -> None:
                 return JSONResponse({"detail": "The demo is busy right now. Try again in a few minutes."},
                                     status_code=503)
             try:
-                out = await run_in_threadpool(create_workspace)
+                out = await run_in_threadpool(create_workspace, cookie)
             except Exception:
                 log.exception("[Morrow DEMO] could not create a workspace")
                 return JSONResponse({"detail": "Could not create a demo workspace. Try again shortly."},
                                     status_code=500)
-            return JSONResponse(out, headers={"Cache-Control": "no-store"})
+            refresh_token = out.pop("refresh_token", None)
+            response = JSONResponse(out, headers={"Cache-Control": "no-store"})
+            if refresh_token:
+                # The cookie ends with the workspace; the account it renews is deleted then anyway.
+                session_cookie.set_cookie(response, request, refresh_token, TTL_SECONDS)
+            return response
 
         # Only tokens for a live demo workspace are accepted: after a restart or expiry the
         # visitor is sent back to "Start demo workspace" instead of an empty console.

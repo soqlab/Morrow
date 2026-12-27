@@ -101,7 +101,9 @@
     list.unshift({ kind: kind, id: id, label: label, at: new Date().toISOString() });
     LS.set("morrow_recent", JSON.stringify(list.slice(0, 8)));
   }
-  var token = LS.get("morrow_token", "");
+  /* The signed-in account's access token, "" for a visitor. It comes from /ui/session.js before
+     anything is drawn (start, at the end of this file) and is kept in memory only. */
+  var token = "";
 
   /* ── the recognizer: one input, many meanings ──────────────────────────── */
   var DOMAIN_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
@@ -144,7 +146,7 @@
   try { enterpriseOn = localStorage.getItem("morrow_enterprise") === "1"; } catch (e) { enterpriseOn = false; }
   (enterpriseOn ? CONSOLE_PLACES.concat(ENTERPRISE_PLACES) : CONSOLE_PLACES).forEach(function (p) { PLACES.push({ t: p[1], h: "/ui/#" + p[0], k: p[0] + " " + p[2] + " console", g: "Console", hint: p[2] }); });
 
-  /* The signed-in workspace, if this browser has one: the console's own token, same origin. */
+  /* The signed-in workspace, if this browser has one: the console's own session, same origin. */
   var wsP = null;
   function workspace() {
     if (!wsP) wsP = getJSON("/scans?limit=100", { auth: token, cache: "no-store" })
@@ -153,7 +155,6 @@
     return wsP;
   }
   var WS = null, CONN = null;
-  workspace().then(function (w) { WS = w; });
 
   function scanCommand(q) {
     var m = /^(?:scan|rescan)\s+(.+)$/i.exec(q);
@@ -1943,9 +1944,19 @@
     token: token, workspace: workspace, main: main, connection: connection, connLine: connLine, homeSignedIn: homeSignedIn };
 
   /* ── start ─────────────────────────────────────────────────────────────── */
-  dial();
-  paintConnStrip();
-  footer();
-  var cb = $("#i-cmd-btn"); if (cb) cb.addEventListener("click", openPalette);
-  route();
+  function start(accessToken) {
+    token = accessToken || "";
+    window.MorrowIns.token = token;
+    workspace().then(function (w) { WS = w; });
+    dial();
+    paintConnStrip();
+    footer();
+    var cb = $("#i-cmd-btn"); if (cb) cb.addEventListener("click", openPalette);
+    route();
+  }
+  /* A visitor is answered at once, without a request. Someone signed in waits for one refresh,
+     so every view is drawn once, as them. */
+  var session = window.MorrowSession;
+  if (session) session.token().then(start, function () { start(""); });
+  else start("");
 })();

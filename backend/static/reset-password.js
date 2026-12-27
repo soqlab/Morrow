@@ -9,7 +9,8 @@
      registers a new passkey (POST /auth/passkey/register/begin and /finish, kind "recover", through
      /ui/passkey.js) and can remove the others. The token arrives in the URL fragment, which never
      reaches a server log or a Referer header; it is kept in sessionStorage for this tab and removed
-     from the address bar. No third-party requests.
+     from the address bar. A recovery or setup that ends signed in hands the session to
+     /ui/session.js (an HttpOnly cookie and memory, never storage). No third-party requests.
 
      Without email: "I have a recovery code" trades one recovery code (POST /auth/recovery-codes/redeem)
      for the same kind of short-lived recovery ticket, then runs the same passkey ceremony. And
@@ -63,7 +64,8 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" });
+      // MorrowSession.headers: a sign-in answered to this page sets the session cookie.
+      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...MorrowSession.headers }, body: JSON.stringify(body), signal: controller.signal, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" });
       let data = null;
       try { data = await res.json(); } catch { data = null; }
       return { ok: res.ok, status: res.status, data };
@@ -196,7 +198,8 @@
     const r = await request("/auth/password-reset/confirm", { token, password });
     if (r.ok) {
       store.del(TOKEN_KEY);
-      try { localStorage.removeItem("morrow_token"); localStorage.removeItem("morrow_refresh"); } catch { /* ignore */ }
+      // The server signed every session of the account out; this browser lets go of its own too.
+      await MorrowSession.signOut();
       return state({ title: "Password changed.", lead: "Sign in with your new password.", tone: "ok",
         actions: [{ label: "Sign in", primary: true, href: "/ui/" }] });
     }
@@ -238,10 +241,7 @@
     if (r.ok && r.data && r.data.access_token) {
       store.del(RECOVER_KEY);
       recoverToken = "";
-      try {
-        localStorage.setItem("morrow_token", r.data.access_token);
-        if (r.data.refresh_token) localStorage.setItem("morrow_refresh", r.data.refresh_token);
-      } catch { /* storage blocked: sign in with SOQLAB */ }
+      await MorrowSession.adopt(r.data);
       return state({ title: "You're back in.", tone: "ok",
         lead: r.data.other_passkeys_removed ? "Your SOQLAB passkey is linked, and your Morrow passkeys were removed." : "Your SOQLAB passkey is linked. Sign in with SOQLAB from now on.",
         actions: [{ label: "Open the console", primary: true, href: "/ui/" }] });
@@ -275,10 +275,7 @@
     if (r.ok && r.data && r.data.access_token) {
       store.del(RECOVER_KEY);
       recoverToken = "";
-      try {
-        localStorage.setItem("morrow_token", r.data.access_token);
-        if (r.data.refresh_token) localStorage.setItem("morrow_refresh", r.data.refresh_token);
-      } catch { /* storage blocked: sign in with the new passkey */ }
+      await MorrowSession.adopt(r.data);
       return state({ title: "You're back in.", lead: r.data.other_passkeys_removed ? "Your other passkeys were removed." : "Your new passkey is ready.", tone: "ok",
         actions: [{ label: "Open the console", primary: true, href: "/ui/" }] });
     }
@@ -317,10 +314,7 @@
     const r = await request("/auth/passkey/register/finish", { challenge_id: begin.data.challenge_id, credential, token: setupToken });
     if (r.ok && r.data && r.data.access_token) {
       store.del(SETUP_KEY);
-      try {
-        localStorage.setItem("morrow_token", r.data.access_token);
-        if (r.data.refresh_token) localStorage.setItem("morrow_refresh", r.data.refresh_token);
-      } catch { /* storage blocked: sign in with the new passkey */ }
+      await MorrowSession.adopt(r.data);
       return state({ title: "You're in.", lead: "Your passkey is ready. Next, make recovery codes (under Sign-in & recovery in the console) so you can get back in if you lose it.", tone: "ok",
         actions: [{ label: "Open the console", primary: true, href: "/ui/" }] });
     }

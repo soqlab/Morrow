@@ -378,6 +378,104 @@ bundled Caddy configurations (`deploy/internal`, `deploy/single-host`) overwrite
   an administrator also sees them in `/health/deep` and in Integrations, unless sign-up is open to
   the public.
 
+## Where a browser keeps the session
+
+A sign-in with the built-in issuer gives two things: an access token (a signed token, good for 24
+hours, sent as `Authorization: Bearer` on every request) and a refresh token (a random value stored
+on the server, good for 7 days, which buys new access tokens). Neither is kept in the browser's
+storage, where any script running in the page could read it.
+
+| | Where it is | Who can read it |
+|---|---|---|
+| Refresh token | A cookie set by the server | The browser sends it; no script can read it (`HttpOnly`) |
+| Access token | The page's memory (`static/session.js`) | The page, until it is closed or reloaded |
+
+A page that is loaded again has no access token, so it asks for one: `POST /auth/refresh`, answered
+from the cookie. That is one request per page load for someone signed in, and none for a visitor.
+`static/session.js` does this for every page (the console, the front page, `/invite`, `/join`,
+`/signup`, `/reset-password`, and the Domains, Code hosts, Certificate sources and Crypto switch
+pages): it hands out the access token, renews it once after a 401, takes over the answer of a
+sign-in, and signs out. It keeps one key in `localStorage`, `morrow_session`, which is not a secret:
+it only says that this browser has a session cookie, so that a visitor's page does not ask for a
+refresh it cannot get, and so that other open tabs hear about a sign-in or a sign-out.
+
+**How the server knows a browser page from an API client.** A page marks its requests with the
+header `X-Morrow-Session: cookie`. With it, every route that starts a session (`/auth/login`,
+`/auth/invite/register`, `/auth/passkey/login/finish`, `/auth/passkey/register/finish`,
+`/auth/soqlab/callback`, and `/demo/start` in the public demo) sets the refresh token as the cookie
+and leaves `refresh_token` out of the JSON. Without it, every answer is what it always was: the
+refresh token is in the JSON, and `/auth/refresh` and `/auth/logout` take it from the request body.
+API clients and scripts need no change.
+
+**The cookie.** `HttpOnly`, `SameSite=Strict`, `Path=/`, no `Domain` (so it belongs to this host
+alone), and `Max-Age` equal to what is left of the refresh token's lifetime.
+
+| Case | Name | `Secure` |
+|---|---|---|
+| https | `__Host-morrow_refresh` | yes |
+| plain http (the quick start on localhost) | `morrow_refresh` | no |
+
+A browser accepts a `__Host-` name only from a secure origin, with `Path=/` and without a `Domain`,
+so a page on a sibling subdomain cannot plant one. Each case reads only its own name. The server
+decides which case a request is in, in this order (`services/session_cookie.py`):
+
+1. `MORROW_SESSION_COOKIE_SECURE=1` (https) or `=0` (plain), when set.
+2. The request arrived over https, or the proxy in front says so (`X-Forwarded-Proto: https`): https.
+3. The request is to `localhost`, `127.0.0.1` or `::1`: plain.
+4. `MORROW_PUBLIC_BASE_URL` is an https address: https.
+5. Otherwise: plain.
+
+Behind a proxy that ends TLS, make sure one of 2 and 4 holds: the proxy sends `X-Forwarded-Proto`
+(Render, Caddy, and nginx with `proxy_set_header X-Forwarded-Proto $scheme` do), or
+`MORROW_PUBLIC_BASE_URL` is set to the https address. A server reached over plain http by a name
+other than localhost works, with the plain cookie; set `MORROW_PUBLIC_BASE_URL` to its http address
+or leave it unset.
+
+**What the cookie can do.** Only `POST /auth/refresh` and `POST /auth/logout` read it, and only for
+a request that carries the header and comes from this server's own pages. No other route looks at
+it: every other request needs `Authorization: Bearer`, so the cookie alone signs nobody in and no
+general cross-site request protection is needed.
+
+**Other sites.** `SameSite=Strict` keeps the cookie out of requests from other sites, but a sibling
+subdomain is the same site. So a request that carries the header must also come from this origin:
+when the browser sends `Sec-Fetch-Site` (every current browser does, over https and on localhost)
+it must say `same-origin`; when it does not, the `Origin` header must be this server's own origin
+(the `Host` header with the scheme of the case above, or the origin of `MORROW_PUBLIC_BASE_URL`).
+Anything else is answered 403 before any work is done, sign-in included, so another origin cannot
+swap the cookie for one of its own either. The header is not among the CORS allowed headers, so a
+page on an origin in `MORROW_CORS_ORIGINS` cannot send it; such a page can still call the API with
+a bearer token it holds, as before.
+
+**A page on a different origin than the API** is not a supported way to run the console: the
+console is served by the API at `/ui/`, and the production content security policy allows
+connections to this origin only. A page elsewhere gets no cookie; it would have to sign in without
+the header and keep both tokens in memory, and sign in again after every reload.
+
+**Several tabs.** They share the cookie. Signing out in one tab removes it for all of them; the
+other tabs are told at once, drop the access token they hold and show their signed-out state. A
+sign-in in one tab (as the same or another account) is picked up by the others on their next
+request.
+
+**Upgrading from a version that kept the tokens in `localStorage`.** Nobody is signed out. The first
+page opened after the upgrade finds the old refresh token (`morrow_refresh`), sends it once to
+`/auth/refresh` with the header, gets it back as the cookie, and removes both old keys
+(`morrow_token`, `morrow_refresh`). A token that was pasted into the console, or came from another
+identity provider, has no refresh token to move: it works for the page that finds it and has to be
+supplied again after that.
+
+**Request limit.** Because a page renews its token each time it is loaded, `/auth/refresh` has its
+own limit, `MORROW_RATE_LIMIT_REFRESH` (default `120/minute`, counted per client address as in
+"Proxy Header Rule"). The other `/auth` routes keep `MORROW_RATE_LIMIT_AUTH`.
+
+**A recent sign-in.** Adding a passkey to an account that has one, making new recovery codes,
+changing emailed recovery and linking SOQLAB ask for a sign-in within `MORROW_PASSKEY_REAUTH_SECONDS`.
+An access token carries the time its holder signed in (`auth_time`), and a token renewed from the
+refresh token keeps that time, so reloading the page does not count as signing in again.
+
+**What is still in `sessionStorage`.** Two things, each for one tab and gone when it closes: the
+platform admin key an operator types into the console, and the read-only token of a support view
+(`#support=` links). Neither is a customer's sign-in.
+
 ## Signing out
 
 `POST /auth/logout` removes the refresh token and cuts off every access token the account already
@@ -385,6 +483,10 @@ holds (`services/session_revocation.py`), so the token left in a browser stops w
 instead of at the end of its 24 hours. Another device the person is signed in on keeps its own
 refresh token and fetches a new access token on its next request. A script that signed in with a
 password and kept the access token is cut off too: scripts should use an organization API key.
+
+A browser page signs out with its cookie: the request has no token in its body, and the answer
+removes the cookie. Every open tab of that browser is signed out with it (see above). A script
+sends the refresh token in the body, as before.
 
 ## Roles on read routes
 

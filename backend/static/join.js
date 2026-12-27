@@ -13,7 +13,8 @@
      ask an admin for an invite link instead.
 
      Tokens arrive in the URL fragment, which never reaches a server log or a Referer header; they are
-     kept in sessionStorage for this tab and removed from the address bar. No third-party requests. */
+     kept in sessionStorage for this tab and removed from the address bar. The session a join ends in
+     is handed to /ui/session.js (an HttpOnly cookie and memory, never storage). No third-party requests. */
 
   const TOKEN_KEY = "pq_join_token";
   const INVITE_KEY = "pq_invite_link";
@@ -51,7 +52,8 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" });
+      // MorrowSession.headers: a sign-in answered to this page sets the session cookie.
+      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...MorrowSession.headers }, body: JSON.stringify(body), signal: controller.signal, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" });
       let data = null;
       try { data = await res.json(); } catch { data = null; }
       return { ok: res.ok, status: res.status, data };
@@ -170,8 +172,7 @@
     catch (e) { error.textContent = MorrowPasskey.message(e) || "No passkey was created. Press the button to try again."; return; }
     const r = await request("/auth/passkey/register/finish", { challenge_id: begin.data.challenge_id, credential, token });
     if (r.ok && r.data && r.data.access_token) {
-      store.set("localStorage", "morrow_token", r.data.access_token);
-      if (r.data.refresh_token) store.set("localStorage", "morrow_refresh", r.data.refresh_token);
+      await MorrowSession.adopt(r.data);
       store.del("sessionStorage", TOKEN_KEY);
       store.set("sessionStorage", FLASH_KEY, JSON.stringify({ title: "Welcome to Morrow", message: `You joined ${preview.organization_name}.`, kind: "ok" }));
       state({ title: "You're in.", lead: "Opening the console.", tone: "ok" });
@@ -226,8 +227,7 @@
     catch (e) { error.textContent = MorrowPasskey.message(e) || "No passkey was created. Press the button to try again."; return; }
     const r = await request("/auth/passkey/register/finish", { challenge_id: begin.data.challenge_id, credential, token: invite });
     if (r.ok && r.data && r.data.access_token) {
-      store.set("localStorage", "morrow_token", r.data.access_token);
-      if (r.data.refresh_token) store.set("localStorage", "morrow_refresh", r.data.refresh_token);
+      await MorrowSession.adopt(r.data);
       store.del("sessionStorage", INVITE_KEY);
       store.set("sessionStorage", FLASH_KEY, JSON.stringify({ title: "Welcome to Morrow", message: `You joined ${preview.organization_name}. Next, make recovery codes under Sign-in & recovery, so you can get back in if you lose your passkey.`, kind: "ok" }));
       state({ title: "You're in.", lead: "Opening the console.", tone: "ok" });

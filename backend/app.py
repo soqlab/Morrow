@@ -25643,11 +25643,51 @@ async def _auth_input(request: Request, failure_event: str, method="password"):
         raise HTTPException(status, "Invalid authentication request") from None
 
 
+# ── The browser's refresh token lives in an HttpOnly cookie (services/session_cookie.py) ────────
+#
+# A page this server serves marks its requests with X-Morrow-Session: cookie. Every sign-in below
+# then answers with the refresh token in a cookie and leaves it out of the JSON; /auth/refresh and
+# /auth/logout take it from that cookie when the body has none. Without the marker each answer is
+# what it always was, so API clients and scripts see no change. No other route reads the cookie.
+
+from services import auth_issuer as _auth_issuer_module  # noqa: E402
+from services import session_cookie as _session_cookie  # noqa: E402
+
+# A page keeps its access token in memory only, so it asks for a new one each time it is loaded.
+# That is far more often than the sign-in routes are called, and it proves nothing a guess could
+# reach (the token is 48 random bytes), so refresh has its own limit, counted per client address.
+_RATE_REFRESH = os.getenv("MORROW_RATE_LIMIT_REFRESH", "120/minute").strip()
+
+
+def _refresh_rate_key(request: Request) -> str:
+    return _client_ip_for_monitoring(request)
+
+
+def _browser_session(request: Request) -> bool:
+    """Whether the request is marked by one of this server's own pages, which gets the refresh token
+    as a cookie. A marked request from anywhere else is refused before anything is done for it."""
+    reason = _session_cookie.refusal(request)
+    if reason:
+        raise HTTPException(403, reason)
+    return _session_cookie.requested(request)
+
+
+def _session_answer(request: Request, result: Dict[str, Any], cookie: bool, headers: Dict[str, str]) -> JSONResponse:
+    """The answer of a sign-in. For a browser page the refresh token goes into the cookie, not the body."""
+    token = result.get("refresh_token") if isinstance(result, dict) else None
+    if not cookie or not token:
+        return JSONResponse(result, headers=headers)
+    response = JSONResponse({k: v for k, v in result.items() if k != "refresh_token"}, headers=headers)
+    _session_cookie.set_cookie(response, request, str(token), int(_auth_issuer_module._REFRESH_TTL))
+    return response
+
+
 @app.post("/auth/login")
 @limiter.limit(_RATE_AUTH)
 async def auth_login(request: Request):
     """Issue credentials only after the actual login outcome is durably recorded."""
     _require_auth_issuer_enabled()
+    cookie = _browser_session(request)
     body = await _auth_input(request, "login.invalid_request")
     email, password = body.get("email"), body.get("password")
     try:
@@ -25694,7 +25734,7 @@ async def auth_login(request: Request):
             _auth_journal(request, "login.unavailable", subject=email, status_code=503, required=False)
             raise HTTPException(503, "Authentication is temporarily unavailable; check server configuration and storage") from None
     result = await run_in_threadpool(authenticate)
-    return JSONResponse(result, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+    return _session_answer(request, result, cookie, {"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 @app.post("/auth/register")
@@ -25750,6 +25790,7 @@ async def auth_invite_register(body: InviteRegisterRequest, request: Request):
     and an address that already has an account is sent to sign in instead.
     """
     _require_auth_issuer_enabled()
+    cookie = _browser_session(request)
     if _passkeys_only():
         raise HTTPException(403, "This server uses passkeys only. Open the invitation link again to create a passkey.")
 
@@ -25788,7 +25829,7 @@ async def auth_invite_register(body: InviteRegisterRequest, request: Request):
             return result
 
     result = await run_in_threadpool(register)
-    return JSONResponse(result, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+    return _session_answer(request, result, cookie, {"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 from services import password_reset as _password_reset  # noqa: E402
@@ -26048,6 +26089,7 @@ async def auth_passkey_login_begin(body: PasskeyLoginBeginBody, request: Request
 async def auth_passkey_login_finish(body: PasskeyFinishBody, request: Request):
     """Verify the passkey's signature and sign in. Same answer shape as /auth/login."""
     _require_auth_issuer_enabled()
+    cookie = _browser_session(request)
     _check_credential_size(body.credential)
 
     def work():
@@ -26064,7 +26106,7 @@ async def auth_passkey_login_finish(body: PasskeyFinishBody, request: Request):
                 raise HTTPException(401, "This account is not active.")
             return _session_or_revoke(db, request, user)
     result = await run_in_threadpool(work)
-    return JSONResponse(result, headers=_NO_STORE)
+    return _session_answer(request, result, cookie, _NO_STORE)
 
 
 def _registration_target(db, request: Request, body: PasskeyRegisterBeginBody) -> Dict[str, Any]:
@@ -26079,7 +26121,7 @@ def _registration_target(db, request: Request, body: PasskeyRegisterBeginBody) -
             raise HTTPException(401, "Sign in again.")
         # A stolen access token must not be enough to plant a passkey on an account that already has
         # one: adding another needs a recent sign-in. The first passkey (moving off a password) doesn't.
-        if _passkeys.count_passkeys(db, user["id"]) > 0 and int(time.time()) - int(payload.get("iat") or 0) > _passkeys.reauth_seconds():
+        if _passkeys.count_passkeys(db, user["id"]) > 0 and not _recent_sign_in(payload):
             raise HTTPException(401, "For your security, sign in again with a passkey, then add the new one.")
         return {"user_id": user["id"], "email": user["email"], "name": user.get("full_name") or "",
                 "context": {"kind": "account"}}
@@ -26251,6 +26293,7 @@ def _finish_invite_link(db, request: Request, user_id: str, context: Dict[str, A
 async def auth_passkey_register_finish(body: PasskeyRegisterFinishBody, request: Request):
     """Verify and store the new passkey, then finish what it was for. The first passkey deletes the password."""
     _require_auth_issuer_enabled()
+    cookie = _browser_session(request)
     _check_credential_size(body.credential)
 
     def work():
@@ -26347,7 +26390,7 @@ async def auth_passkey_register_finish(body: PasskeyRegisterFinishBody, request:
                                                                   "role": _team_join.DEFAULT_ROLE}}
             except _passkeys.PasskeyError as exc:
                 raise _passkey_error(exc) from None
-    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+    return _session_answer(request, await run_in_threadpool(work), cookie, _NO_STORE)
 
 
 @app.get("/auth/passkeys")
@@ -26455,7 +26498,7 @@ def _recent_bearer(db, request: Request) -> Dict[str, Any]:
     user = _issuer_get_user(db, str(payload.get("sub") or ""))
     if not user or not user.get("is_active"):
         raise HTTPException(401, "Sign in again.")
-    if int(time.time()) - int(payload.get("iat") or 0) > _passkeys.reauth_seconds():
+    if not _recent_sign_in(payload):
         raise HTTPException(401, "For your security, sign in again, then link SOQLAB.")
     return user
 
@@ -26579,6 +26622,7 @@ def _finish_soqlab_signup(db, request: Request, user_id: str, context: Dict[str,
 async def auth_soqlab_callback(body: SoqlabCallbackBody, request: Request):
     """Finish a round trip: check it, exchange the code, then sign in, link, recover or sign up."""
     _require_soqlab_id()
+    cookie = _browser_session(request)
 
     def refused(status: int, detail: str):
         _auth_journal(request, "soqlab.refused", method="soqlab", status_code=status, required=False)
@@ -26631,7 +26675,7 @@ async def auth_soqlab_callback(body: SoqlabCallbackBody, request: Request):
                 raise refused(exc.status_code, exc.detail) from None
             except _passkeys.PasskeyError as exc:
                 raise _passkey_error(exc) from None
-    return JSONResponse(await run_in_threadpool(work), headers=_NO_STORE)
+    return _session_answer(request, await run_in_threadpool(work), cookie, _NO_STORE)
 
 
 @app.get("/auth/soqlab/link")
@@ -26689,7 +26733,10 @@ def _recovery_code_error(exc: "_recovery_codes.RecoveryCodeError") -> HTTPExcept
 
 
 def _recent_sign_in(payload: Dict[str, Any]) -> bool:
-    return int(time.time()) - int(payload.get("iat") or 0) <= _passkeys.reauth_seconds()
+    """Whether the person signed in within the re-authentication window. A token renewed from a
+    refresh token keeps the time of the sign-in (auth_time), so loading a page, which renews the
+    token, does not count as signing in again."""
+    return int(time.time()) - _auth_issuer_module.signed_in_at(payload) <= _passkeys.reauth_seconds()
 
 
 def _signed_in_user(db, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -27522,7 +27569,8 @@ async def auth_switch_organization(req: SwitchOrganizationRequest, request: Requ
         if not user or not user.get("is_active"):
             raise HTTPException(status_code=403, detail="This account is not active.")
         return _issuer_access_token({"id": user["id"], "email": user["email"], "role": user["role"],
-                                     "org_id": user["org_id"], "full_name": user.get("full_name") or ""})
+                                     "org_id": user["org_id"], "full_name": user.get("full_name") or ""},
+                                    auth_time=_auth_issuer_module.signed_in_at(payload) or None)
 
     access = await run_in_threadpool(switch)
     await run_in_threadpool(_audit_event, request, action="auth.switch_organization",
@@ -27531,32 +27579,73 @@ async def auth_switch_organization(req: SwitchOrganizationRequest, request: Requ
                         headers={"Cache-Control": "no-store"})
 
 
-@app.post("/auth/refresh")
-@limiter.limit(_RATE_AUTH)
-async def auth_refresh(request: Request):
-    """Record refresh separately from login; do not expose tokens to any logger."""
-    _require_auth_issuer_enabled()
-    body = await _auth_input(request, "refresh.failure", "refresh_token")
+async def _refresh_token_input(request: Request, failure_event: str) -> tuple[str, bool, bool]:
+    """(refresh token, the request is from a browser page, the token came from its cookie).
+
+    The body is read as before. A browser page that sends none is answered from its cookie; a
+    request that is not marked as one never is, so a cookie alone does nothing here either.
+    """
+    try:
+        cookie = _browser_session(request)
+    except HTTPException as exc:
+        await run_in_threadpool(_auth_journal, request, failure_event, method="refresh_token",
+                                status_code=exc.status_code, required=False)
+        raise
+    body = await _auth_input(request, failure_event, "refresh_token")
     token = body.get("refresh_token")
+    from_cookie = False
+    if cookie and token is None:
+        token, from_cookie = _session_cookie.read(request), True
+    if from_cookie and not token:
+        return "", True, True
     if not isinstance(token, str) or not token or len(token) > 512:
-        await run_in_threadpool(_auth_journal, request, "refresh.failure", method="refresh_token", status_code=400, required=False)
+        await run_in_threadpool(_auth_journal, request, failure_event, method="refresh_token", status_code=400, required=False)
         raise HTTPException(400, "refresh_token required")
+    return token, cookie, from_cookie
+
+
+@app.post("/auth/refresh")
+@limiter.limit(_RATE_REFRESH, key_func=_refresh_rate_key)
+async def auth_refresh(request: Request):
+    """Record refresh separately from login; do not expose tokens to any logger.
+
+    The refresh token comes from the body, or from a browser page's cookie when the body has none.
+    A browser page that still sends one in the body (a session from before the cookie) gets it back
+    as the cookie, which is how such a session moves over without a new sign-in.
+    """
+    _require_auth_issuer_enabled()
+    token, cookie, from_cookie = await _refresh_token_input(request, "refresh.failure")
     def refresh():
         from services.auth_issuer import refresh_token_owner
+        user, access, seconds_left = None, None, 0
         try:
-            with _db() as db:
-                user = refresh_token_owner(db, token)
-                access = _issuer_refresh(db, token) if user else None
+            if token:
+                with _db() as db:
+                    user = refresh_token_owner(db, token)
+                    access = _issuer_refresh(db, token) if user else None
+                    if access and cookie and not from_cookie:
+                        seconds_left = _auth_issuer_module.refresh_token_seconds_left(db, token)
         except Exception:
             _auth_journal(request, "refresh.failure", method="refresh_token", status_code=503, required=False)
             raise HTTPException(503, "Authentication storage is temporarily unavailable") from None
         if not access:
             _auth_journal(request, "refresh.failure", method="refresh_token", status_code=401, required=False)
+            if from_cookie:
+                return None, 0   # answered below, with the cookie removed
             raise HTTPException(401, "Invalid or expired refresh token")
         _auth_journal(request, "refresh.success", method="refresh_token", user=user)
-        return access
-    access = await run_in_threadpool(refresh)
-    return JSONResponse({"access_token": access, "token_type": "Bearer"}, headers={"Cache-Control": "no-store"})
+        return access, seconds_left
+    access, seconds_left = await run_in_threadpool(refresh)
+    if not access:
+        # A browser page whose cookie is missing or no longer works: the same 401, and the cookie goes.
+        response = JSONResponse({"detail": "Invalid or expired refresh token"}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
+        _session_cookie.clear(response, request)
+        return response
+    response = JSONResponse({"access_token": access, "token_type": "Bearer"}, headers={"Cache-Control": "no-store"})
+    if seconds_left > 0:
+        _session_cookie.set_cookie(response, request, token, seconds_left)
+    return response
 
 
 @app.post("/auth/logout")
@@ -27569,19 +27658,19 @@ async def auth_logout(request: Request):
     for the account (services/session_revocation.py): every access token issued to it before this
     moment is refused. Another device the person is signed in on keeps its own refresh token and
     simply fetches a new access token on its next request.
+
+    A browser page signs out with its cookie (the body has no token) and the answer removes the
+    cookie. With no cookie left there is nothing to revoke, and the answer says so.
     """
     _require_auth_issuer_enabled()
-    body = await _auth_input(request, "logout.no_session", "refresh_token")
-    token = body.get("refresh_token")
-    if not isinstance(token, str) or not token or len(token) > 512:
-        await run_in_threadpool(_auth_journal, request, "logout.no_session", method="refresh_token", status_code=400, required=False)
-        raise HTTPException(400, "refresh_token required")
+    token, cookie, _from_cookie = await _refresh_token_input(request, "logout.no_session")
     def logout():
         from services.auth_issuer import refresh_token_owner
         try:
             with _db() as db:
-                user = refresh_token_owner(db, token)
-                _issuer_revoke(db, token)
+                user = refresh_token_owner(db, token) if token else None
+                if token:
+                    _issuer_revoke(db, token)
             cut_off = False
             if user and str(user.get("id") or "").strip():
                 _session_revocation.revoke("user", str(user["id"]), revoked_by=str(user["id"]), reason="signed out")
@@ -27593,7 +27682,10 @@ async def auth_logout(request: Request):
         recorded = _auth_journal(request, "logout.revoked" if user else "logout.no_session",
                                  method="refresh_token", user=user, required=False)
         return {"ok": True, "refresh_token_revoked": bool(user), "access_tokens_revoked": cut_off, "audit_recorded": bool(recorded)}
-    return JSONResponse(await run_in_threadpool(logout), headers={"Cache-Control": "no-store"})
+    response = JSONResponse(await run_in_threadpool(logout), headers={"Cache-Control": "no-store"})
+    if cookie:
+        _session_cookie.clear(response, request)
+    return response
 
 
 def _require_issuer_admin(request: Request) -> tuple[Dict[str, Any], str]:

@@ -5,7 +5,7 @@
      The token arrives in the URL fragment, which never reaches a server log or a Referer header.
      It is moved into sessionStorage for this tab and removed from the address bar. The page:
        1. previews the invitation (POST /auth/invite/preview, masked summary only);
-       2. reads the console session from localStorage (morrow_token / morrow_refresh, the console's keys);
+       2. reads the console's session through /ui/session.js (an HttpOnly cookie and memory, never storage);
        3. offers account creation for the invited address: with passkeys (POST /auth/passkey/register/begin
           and /finish, kind "invite", through /ui/passkey.js), or with a password (POST /auth/invite/register)
           only where the server has no passkeys; either also accepts the invitation and returns a session.
@@ -47,14 +47,15 @@
   const token = readToken();
 
   async function request(path, { method = "GET", body, auth = false, timeout = 20000 } = {}) {
-    const headers = {};
+    // MorrowSession.headers: a sign-in answered to this page sets the session cookie.
+    const headers = { ...MorrowSession.headers };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const bearer = store.get("localStorage", "morrow_token");
-    if (auth && bearer) headers.Authorization = "Bearer " + bearer;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" });
+      const init = { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" };
+      // As the signed-in account: the access token is added, and renewed once if it is refused.
+      const res = await (auth ? MorrowSession.fetch(path, init) : fetch(path, init));
       let data = null;
       try { data = await res.json(); } catch { data = null; }
       return { ok: res.ok, status: res.status, data };
@@ -65,30 +66,9 @@
   const detail = r => (r.data && typeof r.data.detail === "string" ? r.data.detail : "");
 
   // ---------- identity (the console's session) ----------
-  function claims(jwt) {
-    try {
-      const part = String(jwt || "").split(".")[1];
-      if (!part) return null;
-      const json = decodeURIComponent(atob(part.replace(/-/g, "+").replace(/_/g, "/")).split("").map(c => "%" + c.charCodeAt(0).toString(16).padStart(2, "0")).join(""));
-      return JSON.parse(json);
-    } catch { return null; }
-  }
   async function identity() {
-    let jwt = store.get("localStorage", "morrow_token");
-    let payload = claims(jwt);
-    const expired = payload && payload.exp && payload.exp * 1000 < Date.now() + 5000;
-    if ((!payload || expired) && store.get("localStorage", "morrow_refresh")) {
-      const r = await request("/auth/refresh", { method: "POST", body: { refresh_token: store.get("localStorage", "morrow_refresh") } });
-      if (r.ok && r.data && r.data.access_token) {
-        store.set("localStorage", "morrow_token", r.data.access_token);
-        jwt = r.data.access_token;
-        payload = claims(jwt);
-      } else if (r.status === 401) {
-        store.del("localStorage", "morrow_token");
-        return null;
-      }
-    }
-    if (!payload || (payload.exp && payload.exp * 1000 < Date.now())) return null;
+    const payload = (await MorrowSession.token()) ? MorrowSession.claims() : null;
+    if (!payload) return null;
     const email = String(payload.email || (String(payload.sub || "").includes("@") ? payload.sub : "") || "").trim().toLowerCase();
     return { email, subject: String(payload.sub || "") };
   }
@@ -224,9 +204,8 @@
       actions: [{ label: "Accept invitation", primary: true, run: accept }, { label: "Sign out", run: signOut }] });
   }
 
-  function signedUp(data) {
-    store.set("localStorage", "morrow_token", data.access_token);
-    if (data.refresh_token) store.set("localStorage", "morrow_refresh", data.refresh_token);
+  async function signedUp(data) {
+    await MorrowSession.adopt(data);
     store.del("sessionStorage", TOKEN_KEY);
     store.del("sessionStorage", RETURN_KEY);
     store.set("sessionStorage", FLASH_KEY, JSON.stringify({ title: "Welcome to Morrow", message: `You joined ${preview.organization_name}.`, kind: "ok" }));
@@ -273,10 +252,10 @@
     location.assign("/ui/?signin=invite");
   }
   async function signOut() {
-    const refresh = store.get("localStorage", "morrow_refresh");
-    if (refresh) await request("/auth/logout", { method: "POST", body: { refresh_token: refresh } });
-    store.del("localStorage", "morrow_token");
-    store.del("localStorage", "morrow_refresh");
+    if (!(await MorrowSession.signOut())) {
+      return state({ title: "We couldn't sign you out.", lead: "The server didn't answer. You are still signed in.", tone: "bad",
+        actions: [{ label: "Try again", primary: true, run: signOut }] });
+    }
     await render();
   }
   async function accept() {
@@ -294,7 +273,6 @@
         actions: [{ label: "Try again", primary: true, run: accept }] });
     }
     if (r.status === 401) {
-      store.del("localStorage", "morrow_token");
       return state({ title: "Your session has ended.", lead: "Sign in again to accept.", tone: "bad", actions: [{ label: "Sign in to accept", primary: true, run: signIn }] });
     }
     if (r.status === 403) {
@@ -311,5 +289,7 @@
       actions: [{ label: "Try again", primary: true, run: accept }] });
   }
 
+  // Signed in or out in another tab: say who is signed in now.
+  MorrowSession.onChange(() => { if (preview && preview.status === "valid") render(); });
   load();
 })();

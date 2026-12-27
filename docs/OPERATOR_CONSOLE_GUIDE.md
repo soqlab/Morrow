@@ -209,7 +209,7 @@ With none of these, the organization is not limited per organization; per-IP lim
 - Windows slide: the last 60 seconds for API calls, the last hour for scans. A scan request counts toward both limits, even if the scan is then rejected for bad input.
 - Over the limit: HTTP 429 with `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining: 0` and a message naming the limit. Allowed responses to a limited organization carry `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
 - One organization hitting its limit never affects another.
-- **Exempt**: `/platform` and `/vendor-admin`, health and status checks, the web UI and static files, API docs, public pages, all `/auth` routes (they have their own limit, `MORROW_RATE_LIMIT_AUTH`, default 10/minute) and anonymous requests.
+- **Exempt**: `/platform` and `/vendor-admin`, health and status checks, the web UI and static files, API docs, public pages, all `/auth` routes (they have their own limits: `MORROW_RATE_LIMIT_AUTH`, default 10/minute, and `MORROW_RATE_LIMIT_REFRESH`, default 120/minute, for `/auth/refresh`) and anonymous requests.
 - A saved change applies at once on the server that saved it and within 15 seconds elsewhere (`MORROW_ORG_RATE_LIMIT_CACHE_SECONDS`).
 
 ### Redis
@@ -441,6 +441,7 @@ Names and defaults as read by the code; `.env.prod.example` carries a commented 
 | `MORROW_ORG_DEFAULT_SCANS_PER_HOUR` | `0` | Default hourly scan limit (0 = none) |
 | `REDIS_URL` / `CELERY_BROKER_URL` | none | Shared rate-limit counters across servers |
 | `MORROW_RATE_LIMIT_AUTH` | `10/minute` | Sign-in and invite lookups |
+| `MORROW_RATE_LIMIT_REFRESH` | `120/minute` | Renewing an access token (`/auth/refresh`), which a page does each time it is loaded |
 
 ### Support sessions
 

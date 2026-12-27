@@ -6,15 +6,14 @@
      (POST /auth/passkey/register/begin and /finish, kind "signup", through /ui/passkey.js) creates
      the organization, its admin account and the passkey, and answers with a session and ten recovery
      codes. The codes are shown here once and kept nowhere: not in storage, not in the address bar.
+     The session is handed to /ui/session.js: the refresh token arrives as an HttpOnly cookie, the
+     access token stays in memory, and nothing that signs in is written to the browser's storage.
      Then, from a domain page: ?watch= starts watching that domain (PUT /instrument/watch/<domain>)
      and ?claim= starts its DNS claim (POST /instrument/claims/<domain>), and the visitor lands back on
      /<domain>. Without either, the console (/ui/). No email anywhere; no third-party requests. */
 
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[ch]));
-  const store = {
-    set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* storage blocked */ } }
-  };
   const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
   const params = new URLSearchParams(location.search);
   const pick = name => {
@@ -29,7 +28,8 @@
   async function request(method, path, body, token) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
-    const headers = { Accept: "application/json" };
+    // MorrowSession.headers: a sign-in answered to this page sets the session cookie.
+    const headers = { Accept: "application/json", ...MorrowSession.headers };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (token) headers.Authorization = "Bearer " + token;
     try {
@@ -129,8 +129,7 @@
     claim = !watch && DOMAIN.test(String(keep.claim || "")) ? keep.claim : "";
     if (!r.ok || !r.data || !r.data.access_token) return ask(r.detail || "Your account wasn't created. Try again.");
     session = r.data;
-    store.set("morrow_token", session.access_token);
-    if (session.refresh_token) store.set("morrow_refresh", session.refresh_token);
+    await MorrowSession.adopt(session);
     showCodes(session.recovery_codes || []);
   }
 
@@ -153,8 +152,7 @@
       return;
     }
     session = r.data;
-    store.set("morrow_token", session.access_token);
-    if (session.refresh_token) store.set("morrow_refresh", session.refresh_token);
+    await MorrowSession.adopt(session);
     showCodes(session.recovery_codes || []);
   }
 
@@ -190,7 +188,7 @@
   // ---------- where to go next ----------
   async function next() {
     if (!$("signupSaved").checked) { $("signupError").textContent = "Tick the box once you've saved the codes. You can't see them again."; return; }
-    const token = session && session.access_token;
+    const token = await MorrowSession.token();
     if (watch) {
       // If this fails the domain page says so and offers Watch again; the account is made either way.
       await request("PUT", `/instrument/watch/${encodeURIComponent(watch)}`, undefined, token);

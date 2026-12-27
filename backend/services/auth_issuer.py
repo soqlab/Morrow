@@ -386,7 +386,11 @@ def _require_secret() -> str:
     return _SECRET
 
 
-def issue_access_token(user: dict) -> str:
+def issue_access_token(user: dict, auth_time: Optional[int] = None) -> str:
+    """A signed access token. `auth_time` is when the person last signed in: now, for a sign-in, and
+    the time of that sign-in for a token minted from a refresh token or from another token. The
+    routes that need a recent sign-in read it (signed_in_at), so renewing a token does not count as
+    signing in again."""
     secret = _require_secret()
     moment = time.time()
     now = int(moment)
@@ -402,6 +406,7 @@ def issue_access_token(user: dict) -> str:
         # Milliseconds, so a revocation in the same second (services/session_revocation.py) does not
         # catch a token minted after it.
         "iat_ms": int(moment * 1000),
+        "auth_time": int(auth_time) if auth_time else now,
         "exp": now + _TOKEN_TTL,
         "jti": str(uuid.uuid4()),
     }
@@ -426,11 +431,20 @@ def verify_access_token(token: str) -> dict:
     return jwt.decode(token, secret, algorithms=[ALGORITHM], audience=_AUDIENCE, issuer=_ISSUER)
 
 
+def signed_in_at(claims: dict) -> int:
+    """When the holder of this access token last signed in (epoch seconds). A token from before
+    `auth_time` existed has only its issue time."""
+    try:
+        return int(claims.get("auth_time") or claims.get("iat") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def refresh_access_token(db, refresh_token: str) -> Optional[str]:
     token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
     now = int(time.time())
     row = db.execute(
-        "SELECT user_id FROM morrow_refresh_tokens WHERE token_hash=? AND expires_at>?",
+        "SELECT user_id, created_at FROM morrow_refresh_tokens WHERE token_hash=? AND expires_at>?",
         (token_hash, now),
     ).fetchone()
     if not row:
@@ -438,7 +452,15 @@ def refresh_access_token(db, refresh_token: str) -> Optional[str]:
     user = get_user_by_id(db, row[0])
     if not user or not user["is_active"]:
         return None
-    return issue_access_token(user)
+    # The refresh token was created by the sign-in, so its age is the age of that sign-in.
+    return issue_access_token(user, auth_time=row[1])
+
+
+def refresh_token_seconds_left(db, refresh_token: str) -> int:
+    """How long the refresh token is still good for; 0 for one that is unknown or has expired."""
+    token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
+    row = db.execute("SELECT expires_at FROM morrow_refresh_tokens WHERE token_hash=?", (token_hash,)).fetchone()
+    return max(0, int(row[0]) - int(time.time())) if row else 0
 
 
 def revoke_refresh_token(db, refresh_token: str) -> None:

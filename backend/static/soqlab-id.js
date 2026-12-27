@@ -7,7 +7,9 @@
      sessionStorage (never a cookie) and sent back with the code. id.soqlab.com returns to
      /auth/soqlab/callback, which sends the browser back to the page that started, with
      ?soqlab_code=&soqlab_state=&soqlab_iss= (or soqlab_error=). pending() reads and strips those;
-     finish() posts them with the flow secret (POST /auth/soqlab/callback).
+     finish() posts them with the flow secret (POST /auth/soqlab/callback). On a page that has
+     /ui/session.js the requests carry its header, so a sign-in is answered with the session cookie
+     and no refresh token in the JSON; the page hands the answer to MorrowSession.adopt().
 
        MorrowSoqlab.start(purpose, body, { token, keep }) -> Promise<{ ok, status, detail }> (navigates away on success)
        MorrowSoqlab.pending()                             -> { code, state, iss, error, description } | null
@@ -20,7 +22,7 @@
   const clear = () => { try { sessionStorage.removeItem(KEY); } catch { /* storage blocked */ } };
 
   async function post(path, body, token) {
-    const headers = { Accept: "application/json", "Content-Type": "application/json" };
+    const headers = { Accept: "application/json", "Content-Type": "application/json", ...(window.MorrowSession ? window.MorrowSession.headers : {}) };
     if (token) headers.Authorization = "Bearer " + token;
     try {
       const res = await fetch(path, { method: "POST", headers, body: JSON.stringify(body), cache: "no-store",

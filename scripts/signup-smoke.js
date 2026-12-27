@@ -7,8 +7,10 @@
 //   - with passkeys off, /signup says sign-up isn't open and points at sign-in;
 //   - with sign-up open (the hosted /auth/config, mocked) the whole flow runs: nothing to type but an
 //     optional name and organization, one passkey ceremony (the browser half is stubbed: CI has no
-//     relying party), the recovery codes shown once and kept in no storage, "saved" required before
-//     going on, and /signup?watch=<domain> watches that domain and lands back on /<domain>;
+//     relying party), the recovery codes shown once and kept in no storage, the session kept in no
+//     storage either (the page asks for it as a cookie and holds the access token in memory),
+//     "saved" required before going on, and /signup?watch=<domain> watches that domain and lands
+//     back on /<domain>;
 //   - /join without a link on a server that emails nothing asks for an invite link;
 //   - /reset-password with no codes and no mail is "Lost your passkey?" and points at an admin;
 //   - a signed-out visitor's Watch button on /<domain> leads to /signup?watch=<domain>.
@@ -87,16 +89,20 @@ async function main() {
     const hosted = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     const flow = await hosted.newPage();
     watch(flow);
-    const seen = { begin: null, finish: 0, watch: 0 };
+    const seen = { begin: null, finish: 0, watch: 0, marked: "" };
     await flow.route("**/auth/config", (r) => r.fulfill({ json: { mode: "jwt", signup_enabled: true, passkeys_enabled: true, passkeys_only: true } }));
     await flow.route("**/ui/passkey.js*", (r) => r.fulfill({ body: FAKE_PASSKEY, contentType: "text/javascript" }));
     await flow.route("**/auth/passkey/register/begin", async (r) => {
       seen.begin = r.request().postDataJSON();
       await r.fulfill({ json: { challenge_id: "smoke-challenge-0001", options: { rp: { id: "morrow.example", name: "Morrow" }, user: { id: "dQ", name: "x", displayName: "x" }, challenge: "Y2hhbA", pubKeyCredParams: [] } } });
     });
-    await flow.route("**/auth/passkey/register/finish", (r) => { seen.finish += 1; return r.fulfill({ json: {
-      access_token: "smoke-access", refresh_token: "smoke-refresh", token_type: "bearer", recovery_codes: CODES,
+    // A page asks for its session as a cookie (X-Morrow-Session), and the server then leaves the
+    // refresh token out of the answer: only the access token reaches the page.
+    await flow.route("**/auth/passkey/register/finish", (r) => { seen.finish += 1; seen.marked = r.request().headers()["x-morrow-session"] || ""; return r.fulfill({ json: {
+      access_token: "smoke-access", token_type: "bearer", recovery_codes: CODES,
       organization: { id: "org_smoke", name: "Smoke Labs" }, user: { id: "u", org_id: "org_smoke", role: "admin" } } }); });
+    // The domain page the flow ends on asks for a new access token; this server holds no such session.
+    await flow.route("**/auth/refresh", (r) => r.fulfill({ status: 401, json: { detail: "Invalid or expired refresh token" } }));
     await flow.route(`**/instrument/watch/${DOMAIN}`, (r) => {
       if (r.request().method() === "PUT") { seen.watch += 1; assert.equal(r.request().headers().authorization, "Bearer smoke-access"); }
       return r.fulfill({ json: { domain: DOMAIN, watching: true } });
@@ -115,7 +121,9 @@ async function main() {
     assert.equal(await flow.locator("#signupCodes li").first().innerText(), CODES[0]);
     const kept = await flow.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + location.href);
     assert.ok(!kept.includes(CODES[0]), "a recovery code was kept in storage or the address");
-    assert.equal(await flow.evaluate(() => localStorage.getItem("morrow_token")), "smoke-access");
+    assert.equal(seen.marked, "cookie", "the sign-up did not ask for its session as a cookie");
+    assert.ok(!kept.includes("smoke-access"), "the access token was kept in storage or the address");
+    assert.equal(await flow.evaluate(() => localStorage.getItem("morrow_token")), null);
     // Going on needs the box ticked.
     await flow.locator("#signupState button", { hasText: `Continue to ${DOMAIN}` }).click();
     assert.match(await flow.locator("#signupError").innerText(), /Tick the box/);

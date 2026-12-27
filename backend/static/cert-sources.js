@@ -3,53 +3,33 @@
   /* Certificate & KMS inventory page (/ui/cert-sources.html): connect certificate managers and
      cloud KMS read-only, test them, sync now or on a schedule, and see what was found.
 
-     Uses the console's session from localStorage (morrow_token / morrow_refresh) and the
-     organization-scoped API: GET /cert-sources/providers, GET/POST /cert-sources,
+     Uses the console's session (/ui/session.js: nothing that signs in is kept in the browser's
+     storage) and the organization-scoped API: GET /cert-sources/providers, GET/POST /cert-sources,
      POST /cert-sources/{id}/test, POST /cert-sources/{id}/sync, PUT /cert-sources/{id}/schedule,
      DELETE /cert-sources/{id}, GET /cert-inventory. Credentials are sent once, over this origin,
      and never shown again. No third-party requests. */
 
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[ch]));
-  const store = {
-    get: key => { try { return localStorage.getItem(key) || ""; } catch { return ""; } },
-    set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* ignore */ } },
-    del: key => { try { localStorage.removeItem(key); } catch { /* ignore */ } }
-  };
   const SCHEDULES = [[0, "Off"], [6, "Every 6 hours"], [12, "Every 12 hours"], [24, "Daily"], [168, "Weekly"]];
   let providers = [];
   let connections = [];
   let picked = "";
 
-  function expired(jwt) {
-    try {
-      const part = String(jwt || "").split(".")[1];
-      const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
-      return !payload.exp || payload.exp * 1000 < Date.now() + 5000;
-    } catch { return true; }
-  }
-  async function bearer() {
-    let token = store.get("morrow_token");
-    if ((!token || expired(token)) && store.get("morrow_refresh")) {
-      const r = await fetch("/auth/refresh", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: store.get("morrow_refresh") }), cache: "no-store" }).catch(() => null);
-      if (r && r.ok) { const d = await r.json().catch(() => ({})); if (d.access_token) { store.set("morrow_token", d.access_token); token = d.access_token; } }
-      else if (r && r.status === 401) { store.del("morrow_token"); token = ""; }
-    }
-    return token && !expired(token) ? token : "";
-  }
+  /* MorrowSession.fetch adds the access token, which it keeps in memory and renews from the session
+     cookie, and repeats a request once after a 401. Signed out, it answers 401 itself. */
   async function api(path, { method = "GET", body } = {}) {
-    const token = await bearer();
-    if (!token) return { ok: false, status: 401, data: null };
-    const headers = { Authorization: "Bearer " + token };
+    const headers = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     try {
-      const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store", credentials: "same-origin" });
+      const res = await MorrowSession.fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
       let data = null;
       try { data = await res.json(); } catch { data = null; }
       return { ok: res.ok, status: res.status, data };
     } catch { return { ok: false, status: 0, data: null }; }
   }
+  // Signed in or out in another tab: show this page as whoever is signed in now.
+  MorrowSession.onChange(() => location.reload());
   const detail = r => {
     const d = r.data && r.data.detail;
     if (typeof d === "string") return d;
