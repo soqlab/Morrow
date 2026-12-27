@@ -28,6 +28,44 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 
+# ── Text from a pull request, written into Markdown ───────────────────────────
+#
+# A file name, a branch name and a line of code are whatever the author of a pull request chose,
+# and a pull request can come from anyone's fork. Before any of it goes into a comment or a check
+# summary it passes through one of these two, so it cannot start a link, an image, a mention, a
+# heading or an HTML tag in a comment that carries Morrow's name.
+
+_MD_PUNCTUATION = set("\\`*_{}[]()<>#+-.!|~=^$:/'\"&@%;,?")
+
+
+def md_text(value: Any, limit: int = 200) -> str:
+    """``value`` as plain words in Markdown: every character that could mean something is escaped."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(value if value is not None else ""))[:limit]
+    out = []
+    for ch in text:
+        if ch == "&":
+            out.append("&amp;")
+        elif ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif ch == "@":
+            out.append("&#64;\u200b")       # never a mention: the entity, then a zero-width space
+        elif ch in _MD_PUNCTUATION:
+            out.append("\\" + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def md_code(value: Any, limit: int = 200) -> str:
+    """``value`` as an inline code span. Nothing inside a code span is read as Markdown or HTML, so
+    the only things to take out are the backtick that would end it and anything that is not printable."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(value if value is not None else ""))
+    text = text.replace("`", "'").strip()[:limit]
+    return f"`{text}`" if text else "`?`"
+
+
 # ── GitHub API helpers ─────────────────────────────────────────────────────────
 
 _GH_API = "https://api.github.com"
@@ -212,7 +250,7 @@ def review_pr(
 
     Returns a result dict with {check_run_id, conclusion, findings_count, ...}.
     """
-    from services.cicd_gate import scan_diff
+    from services.cicd_gate import gate_passed as _gate_passed, scan_diff
 
     # 1. Fetch diff
     try:
@@ -224,10 +262,9 @@ def review_pr(
     except Exception as ex:
         return {"ok": False, "error": f"Failed to fetch PR diff: {ex}"}
 
-    # 2. Run gate
-    gate_result = scan_diff(diff_text)
-    findings    = gate_result.get("findings", [])
-    gate_passed = gate_result.get("gate_passed", True)
+    # 2. Run gate. scan_diff returns the list of findings; the gate passes with nothing critical or high.
+    findings    = scan_diff(diff_text)
+    gate_passed = _gate_passed(findings)
 
     # 3. Create Check Run
     check_run_id = 0
@@ -247,8 +284,9 @@ def review_pr(
             "annotation_level": ann_level,
             "title":            f"[{f.get('severity','').upper()}] {f.get('pattern_id','')}",
             "message":          f.get("description","Quantum-vulnerable crypto pattern detected."),
-            "raw_details":      f"Pattern: `{f.get('pattern','')}` matched on line {f.get('line','')}.\n\n"
-                                f"**Fix:** {f.get('fix','Replace with a NIST-approved post-quantum algorithm (ML-KEM-768, ML-DSA-65).')}",
+            # Plain text, not Markdown: GitHub shows raw_details as it is.
+            "raw_details":      f"Pattern {f.get('pattern','')} matched on line {f.get('line','')}.\n\n"
+                                f"Fix: {f.get('fix') or 'Replace with a NIST-approved post-quantum algorithm (ML-KEM-768, ML-DSA-65).'}",
         })
 
     # 5. Determine conclusion
@@ -310,11 +348,12 @@ def _build_summary(findings: List[Dict], gate_passed: bool) -> str:
     if critical:
         body += f"**{len(critical)} critical/high-severity finding(s)** will block this merge:\n\n"
         for f in critical[:5]:
-            body += f"- `{f.get('file','')}:{f.get('line','')}` — **{f.get('pattern_id','')}** ({f.get('severity','').upper()})\n"
+            body += (f"- {md_code(str(f.get('file','')) + ':' + str(f.get('line','')))} — **{f.get('pattern_id','')}** "
+                     f"({f.get('severity','').upper()}). {f.get('fix','')}\n")
     if medium:
         body += f"\n**{len(medium)} medium-severity finding(s):**\n"
         for f in medium[:3]:
-            body += f"- `{f.get('file','')}:{f.get('line','')}` — {f.get('pattern_id','')}\n"
+            body += f"- {md_code(str(f.get('file','')) + ':' + str(f.get('line','')))} — {f.get('pattern_id','')}. {f.get('fix','')}\n"
     if low:
         body += f"\n{len(low)} low-severity finding(s) (see annotations for details).\n"
 
@@ -353,15 +392,15 @@ def preview_pr_annotations(
     Dry-run: fetch + scan the PR but do NOT post anything to GitHub.
     Returns what would have been annotated.
     """
-    from services.cicd_gate import scan_diff
+    from services.cicd_gate import gate_passed as _gate_passed, scan_diff
 
     try:
         diff_text = get_pr_diff(github_token, owner, repo, pr_number)
     except Exception as ex:
         return {"ok": False, "error": str(ex)}
 
-    gate_result = scan_diff(diff_text)
-    findings    = gate_result.get("findings", [])
+    findings    = scan_diff(diff_text)
+    gate_passed = _gate_passed(findings)
 
     return {
         "ok": True,
@@ -369,6 +408,6 @@ def preview_pr_annotations(
         "pr": f"{owner}/{repo}#{pr_number}",
         "findings_count": len(findings),
         "findings": findings[:25],
-        "gate_passed": gate_result.get("gate_passed", True),
-        "summary_preview": _build_summary(findings, gate_result.get("gate_passed", True)),
+        "gate_passed": gate_passed,
+        "summary_preview": _build_summary(findings, gate_passed),
     }
