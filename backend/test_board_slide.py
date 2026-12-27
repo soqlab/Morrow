@@ -327,7 +327,9 @@ def test_the_console_offers_the_slide_and_both_copies_match():
         console = fh.read()
     with open(os.path.join(here, "..", "frontend", "index.html"), "rb") as fh:
         assert fh.read() == console
-    text = console.decode("utf-8")
+    from test_console_scripts import console_text
+
+    text = console_text()
     assert "/board-slide/export.${fmt}" in text and 'data-act="boardSlide" data-fmt="pptx"' in text
     assert 'sec("Why it matters"' in text and "boardSlideBtns());" in text           # Overview, next to Why it matters
     assert "<span style=\"flex:1\"></span>${boardSlideBtns()}" in text                # Board & ROI

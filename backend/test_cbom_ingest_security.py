@@ -148,7 +148,9 @@ CONSOLE = pathlib.Path(__file__).resolve().parent.parent / "frontend" / "index.h
 
 
 def test_console_sbom_import_sends_multipart_file():
-    html = CONSOLE.read_text(encoding="utf-8")
+    from test_console_scripts import console_text
+
+    html = console_text(CONSOLE)
     start = html.index("ACTIONS.sbomImportGo")
     body = html[start: html.index("};", start)]
     assert "new FormData()" in body and 'form.append("file"' in body and "body: form" in body

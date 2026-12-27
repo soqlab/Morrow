@@ -358,7 +358,9 @@ def test_the_console_loads_the_drill_and_both_copies_match():
         console = fh.read()
     with open(os.path.join(here, "..", "frontend", "index.html"), "rb") as fh:
         assert fh.read() == console
-    assert b'src="/ui/fire-drill.js' in console and b'id="fireDrill"' in console
+    from test_console_scripts import console_text
+
+    assert b'src="/ui/fire-drill.js' in console and 'id="fireDrill"' in console_text()
     with open(os.path.join(here, "static", "fire-drill.js"), encoding="utf-8") as fh:
         js = fh.read()
     assert "/fire-drills" in js and "Run a drill now" in js and "trial" not in js.lower()

@@ -2,7 +2,7 @@
 
 Drives the real FastAPI app in-process (fastapi.testclient), with the full middleware stack, as
 the default organization's admin. For every endpoint the console calls on its main views
-(backend/static/index.html -> VIEWS.overview / inventory / scans / cbom / hndl / remediation /
+(backend/static/console-views.js -> VIEWS.overview / inventory / scans / cbom / hndl / remediation /
 board / search) it records:
 
   * cold    the first call (in-process caches empty), run under tracemalloc; its latency is

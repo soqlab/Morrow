@@ -243,11 +243,13 @@ def test_filters_narrow_the_operator_view(client):
 import pathlib
 import re
 
+from test_console_scripts import console_text
+
 CONSOLE = pathlib.Path(__file__).parent / "static" / "index.html"
 
 
 def test_the_console_offers_a_way_to_send_feedback():
-    html = CONSOLE.read_text(encoding="utf-8")
+    html = console_text(CONSOLE)
     assert 'data-act="openFeedback"' in html, "the topbar entry point is gone"
     assert "ACTIONS.openFeedback" in html, "the topbar button points at nothing"
     assert "ACTIONS.sendFeedback" in html, "the submit button points at nothing"
@@ -255,7 +257,7 @@ def test_the_console_offers_a_way_to_send_feedback():
 
 
 def test_the_console_posts_to_the_endpoint_that_exists():
-    html = CONSOLE.read_text(encoding="utf-8")
+    html = console_text(CONSOLE)
     call = re.search(r'safe\("(/[a-z-]+)", \{ method: "POST", body: \{\s*\n\s*message,', html)
     assert call, "the submit handler no longer posts a message"
     assert call.group(1) == "/feedback", f"posts to {call.group(1)}, which is not the feedback route"
@@ -266,7 +268,7 @@ def test_the_console_offers_only_categories_the_server_accepts():
     loses the label silently rather than erroring — worth pinning."""
     import services.feedback as feedback_mod
 
-    html = CONSOLE.read_text(encoding="utf-8")
+    html = console_text(CONSOLE)
     block = html[html.index("const FEEDBACK_KINDS"):html.index("ACTIONS.openFeedback")]
     offered = set(re.findall(r'\["(\w+)",', block))
     assert offered, "the console's category list could not be read"
@@ -279,7 +281,7 @@ def test_the_rating_control_stays_inside_its_own_box():
     """The rating radios are hidden with position:absolute. Without a positioned
     wrapper they escape to the page's top-left corner and sit invisibly over
     whatever is there, swallowing clicks on unrelated controls."""
-    html = CONSOLE.read_text(encoding="utf-8")
+    html = console_text(CONSOLE)
     rule = re.search(r"\.fbRate\{([^}]*)\}", html)
     assert rule, "the rating control's rule is gone"
     assert "position:relative" in rule.group(1), "hidden radios would escape the control"

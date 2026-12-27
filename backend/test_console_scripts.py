@@ -1,0 +1,73 @@
+"""The console's JavaScript is in files next to the page, not inside it.
+
+backend/static/index.html loads console.js, console-views.js and console-boot.js with <script src>,
+in the places and the order the three inline blocks stood in. Tests that read the console's
+JavaScript call console_text(): the page with those three files where their tags stand, so an
+assertion written against the page still reads what the browser runs.
+"""
+
+import pathlib
+import re
+
+import pytest
+
+BACKEND = pathlib.Path(__file__).resolve().parent
+STATIC = BACKEND / "static"
+SERVED = STATIC / "index.html"
+SOURCE = BACKEND.parent / "frontend" / "index.html"
+
+#: The console's own script files, in the order the page runs them.
+CONSOLE_SCRIPTS = ("console.js", "console-views.js", "console-boot.js")
+
+
+def _tag(name):
+    return re.compile(r'<script src="/ui/%s\?v=([^"]+)"></script>' % re.escape(name))
+
+
+def console_text(page=SERVED):
+    """The console as the browser puts it together: the page, each of its own scripts in its tag's place."""
+    text = pathlib.Path(page).read_text(encoding="utf-8")
+    for name in CONSOLE_SCRIPTS:
+        assert len(_tag(name).findall(text)) == 1, f"{pathlib.Path(page).name} loads {name} {len(_tag(name).findall(text))} times"
+        body = (STATIC / name).read_text(encoding="utf-8")
+        text = _tag(name).sub(lambda _found, body=body: "<script>\n" + body + "</script>", text)
+    return text
+
+
+def test_the_two_copies_of_the_console_are_the_same():
+    assert SERVED.read_bytes() == SOURCE.read_bytes()
+
+
+def test_the_page_runs_its_scripts_in_the_order_the_inline_blocks_stood_in():
+    page = SERVED.read_text(encoding="utf-8")
+    body = page[page.index("<body"):]
+    loaded = re.findall(r'<script src="/ui/([^"?]+)\?v=[^"]+"([^>]*)></script>', body)
+    assert [name for name, _ in loaded] == ["console.js", "console-views.js", "gateway.js", "fire-drill.js",
+                                            "wall-links.js", "data-control.js", "console-boot.js"]
+    # None of them is deferred or async: each runs where it stands, as the inline blocks did, and
+    # console-boot.js, the last, is what starts the console once the document is parsed.
+    assert [attrs for _, attrs in loaded] == [""] * 7
+    assert (STATIC / "console-boot.js").read_text(encoding="utf-8").strip() == 'document.addEventListener("DOMContentLoaded", boot);'
+
+
+@pytest.mark.parametrize("name", CONSOLE_SCRIPTS)
+def test_each_script_is_a_file_the_page_asks_for_by_version(name):
+    text = (STATIC / name).read_text(encoding="utf-8")
+    assert text.strip() and "</script" not in text
+    # A browser keeps a script it already holds until its address changes: the page names a version.
+    for page in (SERVED, SOURCE):
+        versions = _tag(name).findall(page.read_text(encoding="utf-8"))
+        assert len(versions) == 1 and re.fullmatch(r"\d{8}-[a-z0-9-]+", versions[0]), (page.name, versions)
+
+
+def test_the_two_large_scripts_are_strict_on_their_own():
+    # "use strict" covers one script, not the next: each of the two keeps its own first line.
+    for name in ("console.js", "console-views.js"):
+        assert (STATIC / name).read_text(encoding="utf-8").startswith('"use strict";\n'), name
+
+
+def test_console_text_reads_the_scripts_in_place():
+    text = console_text()
+    first, views, boot = (text.index(mark) for mark in ("function wire(root)", "VIEWS.overview = async", "DOMContentLoaded\", boot"))
+    assert text.index("<body") < first < views < boot < text.index("</body>")
+    assert console_text(SOURCE) == text

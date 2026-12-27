@@ -689,7 +689,9 @@ def test_viewers_can_read_but_not_connect_or_sync(env, monkeypatch):
 def test_console_copies_are_identical_and_page_ships():
     root = Path(__file__).resolve().parent
     assert (root / "static" / "index.html").read_bytes() == (root.parent / "frontend" / "index.html").read_bytes()
-    assert b"/ui/cert-sources.html" in (root / "static" / "index.html").read_bytes()
+    from test_console_scripts import console_text
+
+    assert "/ui/cert-sources.html" in console_text(root / "static" / "index.html")
     page = (root / "static" / "cert-sources.html").read_text(encoding="utf-8")
     assert "/ui/cert-sources.js" in page and "not against live accounts" in page
 

@@ -13,6 +13,8 @@ os.environ.setdefault("MORROW_LLM_DISABLED", "1")
 
 import pytest
 
+from test_console_scripts import console_text
+
 BACKEND = pathlib.Path(__file__).resolve().parent
 CONSOLES = [BACKEND / "static" / "index.html", BACKEND.parent / "frontend" / "index.html"]
 
@@ -26,7 +28,7 @@ def _helper(text, name):
 
 @pytest.mark.parametrize("path", CONSOLES, ids=["served", "source"])
 def test_a_table_row_cannot_bring_its_own_markup(path):
-    text = path.read_text(encoding="utf-8")
+    text = console_text(path)
     assert "__attrs" not in text
     # No table row opens with anything taken from the row itself.
     assert not re.search(r"<tr \$\{\s*r\.", text)
@@ -35,7 +37,7 @@ def test_a_table_row_cannot_bring_its_own_markup(path):
 @pytest.mark.parametrize("path", CONSOLES, ids=["served", "source"])
 @pytest.mark.parametrize("name", ["DATE", "DAY", "AGO"])
 def test_a_value_that_is_not_a_date_is_escaped(path, name):
-    body = _helper(path.read_text(encoding="utf-8"), name)
+    body = _helper(console_text(path), name)
     raw = [line.strip() for line in body.splitlines() if "String(v)" in line and "H(String(v)" not in line]
     assert raw == [], f"{name} hands back the raw value: {raw}"
     assert "H(String(v)" in body
@@ -96,7 +98,7 @@ HREF_FROM_THE_PAGE_ITSELF = re.compile(
 
 @pytest.mark.parametrize("path", CONSOLES, ids=["served", "source"])
 def test_a_field_from_an_answer_is_never_written_into_the_page_as_it_came(path):
-    text = path.read_text(encoding="utf-8")
+    text = console_text(path)
     assert [raw for raw in RAW_IN_CONSOLE if raw in text] == []
     # A tile's value is markup: a label made from data is escaped before it gets there.
     assert re.findall(r'kpi\("[^"]+", TITLE\([^\n]{0,60}', text) == []
@@ -105,7 +107,7 @@ def test_a_field_from_an_answer_is_never_written_into_the_page_as_it_came(path):
 
 @pytest.mark.parametrize("path", CONSOLES, ids=["served", "source"])
 def test_a_link_or_a_colour_taken_from_data_is_checked_first(path):
-    text = path.read_text(encoding="utf-8")
+    text = console_text(path)
     # Only an http(s) address is ever put in href or opened; only a plain hex colour is a colour.
     assert 'const SAFEURL = (u) => /^https?:\\/\\//i.test(String(u ?? "").trim()) ? String(u).trim() : "";' in text
     assert 'const HEXCOLOR = (c) => /^#[0-9a-f]{3,8}$/i.test(String(c ?? "")) ? String(c) : "";' in text

@@ -64,7 +64,7 @@ async function assertVisibleText(page, selector, expected, label = selector) {
 }
 
 // Every view in the console's navigation, with the heading each one must render. Kept in step with
-// the NAV array in backend/static/index.html -- a view added there without being added here is not
+// the NAV array in backend/static/console.js -- a view added there without being added here is not
 // covered, and one renamed there fails this test loudly rather than silently going untested.
 // The sidebar as a new visitor sees it: the Enterprise switch off.
 const CONSOLE_VIEWS = [
