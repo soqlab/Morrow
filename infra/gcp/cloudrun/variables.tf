@@ -166,7 +166,7 @@ variable "cors_origins" {
 variable "csp_value" {
   description = "Content-Security-Policy value applied by the API."
   type        = string
-  default     = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'"
+  default     = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; object-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
 }
 
 variable "sentry_dsn" {

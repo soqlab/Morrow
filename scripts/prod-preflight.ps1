@@ -194,10 +194,15 @@ if (Test-Truthy ([string]$envMap["MORROW_ALLOW_DEMO_IN_PRODUCTION"])) {
   Add-Finding blocker "demo_mode" "Demo mode is enabled in production" "Set MORROW_ALLOW_DEMO_IN_PRODUCTION=0."
 }
 if (($envMap["MORROW_CSP_ENABLED"] -as [string]) -eq "0") {
-  Add-Finding blocker "csp" "CSP is disabled" "Set MORROW_CSP_ENABLED=1 and configure MORROW_CSP_VALUE."
+  Add-Finding blocker "csp" "CSP is disabled" "Set MORROW_CSP_ENABLED=1. The built-in policy applies while MORROW_CSP_VALUE is not set."
 }
-if (-not ([string]$envMap["MORROW_CSP_VALUE"])) {
-  Add-Finding warning "csp_value" "MORROW_CSP_VALUE is missing" "Set an explicit Content-Security-Policy before internet exposure."
+# An unset MORROW_CSP_VALUE is fine: the built-in policy lets script come from the server's own files only.
+# A value written here replaces it, so one that allows inline script is worth saying.
+foreach ($cspName in @("MORROW_CSP_VALUE", "MORROW_CSP_VALUE_STRICT")) {
+  # No closing quote in the pattern: Read-EnvFile trims a quote off the end of a value.
+  if (([string]$envMap[$cspName]) -match "script-src[^;]*'unsafe-inline") {
+    Add-Finding warning "csp_inline_script" "$cspName allows inline script" "Take 'unsafe-inline' out of its script-src, or remove $cspName to use the built-in policy. No page needs it."
+  }
 }
 if (-not ([string]$envMap["SENTRY_DSN"])) {
   Add-Finding warning "sentry" "SENTRY_DSN is missing" "Configure runtime exception reporting before launch."

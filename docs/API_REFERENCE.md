@@ -849,6 +849,20 @@ Vault credential operations are scoped to the active organization context. The s
   - verifies `X-Hub-Signature-256` against that secret; a missing or wrong signature is 401
   - handles `pull_request` close/merge, close-without-merge, reopen, and synchronize events
   - marks matching remediation(s) by PR URL as merged, pr_closed, pr_created, or pr_updated
+  - watching (docs/CODE_WATCH.md): a `pull_request` or `push` delivery from a GitHub App installation is also read, for the one organization that registered that repository through that installation and switched watching on; anything else is answered and ignored
+
+- `POST /integrations/github/webhook/{source_id}`
+  - a source's own webhook address (docs/CODE_WATCH.md): one stored credential of one organization, with its own secret
+  - verifies `X-Hub-Signature-256` against that source's secret only; a wrong signature and an address nobody registered both answer 401
+  - handles the same `pull_request` events, for that organization's remediations only
+  - `pull_request` (`opened`, `reopened`, `synchronize`) and `push` to the default branch are read and checked when watching is on; the delivery is answered at once and read afterwards
+
+- `GET /code-watch`, `GET /code-watch/runs`, `GET /code-watch/runs/{id}`, `GET /code-hosts/change-requests`
+  - viewer/operator/admin
+  - the two switches, sources and repositories; what Morrow read and found; every pull or merge request Morrow opened through a code host
+
+- `PUT /code-watch/settings`, `POST /code-watch/sources`, `POST /code-watch/sources/{id}/rotate-secret`, `DELETE /code-watch/sources/{id}`, `POST /code-watch/repos`, `PATCH /code-watch/repos/{id}`, `DELETE /code-watch/repos/{id}`
+  - admin; each change is written to the audit log
 
 - `GET /integrations/github/pr-events`
   - viewer/operator/admin

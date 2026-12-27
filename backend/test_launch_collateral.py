@@ -118,15 +118,18 @@ def test_access_policy_matches_landing_route():
         assert path in paths, path
 
 
-def test_the_checker_documents_are_reachable_without_authentication():
+def test_the_checker_documents_are_reachable_without_authentication(monkeypatch):
     import app as module
 
     for path in CHECKER_DOCUMENTS:
         assert module._auth_public_path(path), path
     # No inline script, no inline handler, no off-origin asset on any of them, so they belong on
-    # the strict Content-Security-Policy with /check rather than the permissive one.
+    # the strict Content-Security-Policy with /check, which an operator's MORROW_CSP_VALUE does not
+    # replace. The two are the same text unless one is set: tell them apart to see which a path takes.
+    monkeypatch.setattr(module, "_CSP_VALUE", "default-src 'self'; script-src 'self'; connect-src 'none'")
     for path in CHECKER_DOCUMENTS:
         assert module._csp_for(path) == module._CSP_STRICT_VALUE, path
+    assert module._csp_for("/security") != module._CSP_STRICT_VALUE
 
 
 def test_the_retired_pages_redirect_and_never_404():
@@ -162,8 +165,10 @@ def test_the_sitemap_no_longer_lists_the_retired_pages(monkeypatch):
 
 def test_no_public_page_keeps_the_old_marketing_navigation_or_a_trial_link():
     static = pathlib.Path(__file__).parent / "static"
+    from test_console_scripts import console_text
+
     for path in sorted(static.glob("*.html")):
-        body = path.read_text(encoding="utf-8")
+        body = console_text(path) if path.name == "index.html" else path.read_text(encoding="utf-8")
         assert 'aria-label="Public navigation"' not in body, path.name
         assert 'href="/trial' not in body, path.name
         assert 'href="/scanner"' not in body, path.name
@@ -174,7 +179,7 @@ def test_no_public_page_keeps_the_old_marketing_navigation_or_a_trial_link():
     # The console copy and its frontend twin say how an account is made now, and stay identical.
     console = (static / "index.html").read_bytes()
     assert console == (pathlib.Path(__file__).parent.parent / "frontend" / "index.html").read_bytes()
-    assert b'href="/trial"' not in console
+    assert 'href="/trial"' not in console_text(static / "index.html")
 
 
 def test_the_documents_wear_the_instrument_chrome_and_link_the_opt_out():
@@ -387,7 +392,7 @@ def test_enterprise_admin_answers_but_asks_not_to_be_indexed(monkeypatch):
     assert client.get("/airlock-deployment").status_code == 200
 
 
-def test_legal_index_links_every_policy():
+def test_legal_index_links_every_policy(monkeypatch):
     client = TestClient(app)
     page = client.get("/legal")
     assert page.status_code == 200
@@ -398,7 +403,8 @@ def test_legal_index_links_every_policy():
     import app as module
 
     assert module._auth_public_path("/legal")
-    assert module._csp_for("/legal") == module._CSP_STRICT_VALUE
+    monkeypatch.setattr(module, "_CSP_VALUE", "default-src 'self'; script-src 'self'; connect-src 'none'")
+    assert module._csp_for("/legal") == module._CSP_STRICT_VALUE != module._csp_for("/security")
     # The instrument's own footer and every record page point at it too.
     assert 'href="/legal"' in client.get("/").text
     # Every page's footer is services/site_chrome.py's now, the record pages' included.
@@ -426,7 +432,9 @@ def test_console_enterprise_switch_and_why_it_matters():
     Overview. Every view stays registered, so a bookmark to any of them still opens."""
     import re
 
-    console = (pathlib.Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+    from test_console_scripts import console_text
+
+    console = console_text()
     nav = console[console.index("const NAV = ["):console.index("const VIEWS = {};")]
     for view in ("data-control", "airlock", "gateway", "scanners", "operations", "governance", "board",
                  "vendors", "g-airlock", "g-trust-passport", "g-admin-page"):
@@ -461,7 +469,9 @@ def test_make_it_safe_is_the_one_action_on_home_and_the_console():
     assert "bindRecognizer" not in view
     assert "make-safe.js" in (static / "instrument.html").read_text(encoding="utf-8")
 
-    console = (static / "index.html").read_text(encoding="utf-8")
+    from test_console_scripts import console_text
+
+    console = console_text(static / "index.html")
     overview = console[console.index("VIEWS.overview = async"):console.index("/* Live mission control.")]
     hero = overview[overview.index("const hero = `"):]
     assert hero.index('id="safeForm"') < hero.index('class="overviewHeading"'), "Make it safe comes first"

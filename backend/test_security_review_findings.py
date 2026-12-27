@@ -700,11 +700,11 @@ def test_the_operator_console_origin_forbids_inline_script(api):
     """The console that keeps the platform key in sessionStorage now runs under a real CSP.
 
     Every script tag it serves has a src and none of its markup carries an inline handler, so it
-    needs no exception. The customer console at /ui/ still has inline <script> blocks and keeps the
-    permissive policy; that is recorded in the review's Remediation section rather than half-done.
+    needs no exception. The customer console at /ui/ is under the same policy since its inline
+    <script> blocks moved into files; test_csp_no_inline_script.py checks every page.
     """
     client, _ = api
-    for path in ("/vendor-admin/", "/invite"):
+    for path in ("/vendor-admin/", "/invite", "/ui/"):
         csp = client.get(path).headers.get("content-security-policy", "")
         assert "script-src 'self';" in csp or csp.rstrip(";").endswith("script-src 'self'"), (path, csp)
         assert "'unsafe-inline'" not in csp.split("script-src", 1)[1].split(";", 1)[0], (path, csp)

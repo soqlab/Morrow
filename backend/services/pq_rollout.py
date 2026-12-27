@@ -676,6 +676,14 @@ def _open(org_id: str, rollout: Dict[str, Any], weight: int, rollback: bool, rea
     return out
 
 
+def _origin(rollout_id: str, actor: Dict[str, str], automatic: bool):
+    """What the list of change requests says about a stage or a rollback: which rollout, who asked,
+    and whether Morrow proposed it by itself (automatic mode, or the scheduled pass)."""
+    from services import code_hosts
+
+    return code_hosts.request_origin("pq_rollout", rollout_id, actor=str(actor.get("actor_id") or ""), automatic=bool(automatic))
+
+
 def advance(org_id: str, rollout_id: str, actor: Dict[str, str], open_request=None, automatic: bool = False) -> Dict[str, Any]:
     """Propose the next stage. An admin calls this (or Morrow does, in automatic mode, after the gates pass)."""
     rollout = get_rollout(org_id, rollout_id)
@@ -689,7 +697,8 @@ def advance(org_id: str, rollout_id: str, actor: Dict[str, str], open_request=No
     if idx >= len(rollout["stages"]):
         raise RolloutError(409, "Every stage has been proposed.")
     weight = rollout["stages"][idx]
-    opened = _open(org_id, rollout, weight, False, "", open_request)
+    with _origin(rollout_id, actor, automatic):
+        opened = _open(org_id, rollout, weight, False, "", open_request)
     if opened["outcome"] == "failed":
         _journal(actor, "pq_rollout.stage_open_failed", rollout_id, {"weight": weight, "error": opened["error"]})
         raise RolloutError(502, opened["error"])
@@ -721,7 +730,8 @@ def rollback(org_id: str, rollout_id: str, actor: Dict[str, str], *, reason: str
              open_request=None, gate: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     rollout = get_rollout(org_id, rollout_id)
     _require(rollout, "approved", "in_progress")
-    opened = _open(org_id, rollout, 0, True, reason, open_request)
+    with _origin(rollout_id, actor, str(actor.get("actor_role") or "") == "system"):
+        opened = _open(org_id, rollout, 0, True, reason, open_request)
     rollout = _update(org_id, rollout, str(actor.get("actor_id") or ""), "rolled_back",
                       {"reason": reason, "metric": metric, "outcome": opened["outcome"], "pr_url": opened.get("pr_url", "")},
                       status="rolled_back", stage_state="rolled_back", rollback_reason=str(reason)[:300],

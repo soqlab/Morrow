@@ -10,6 +10,8 @@ import re
 
 import pytest
 
+from test_console_scripts import console_text
+
 STATIC = pathlib.Path(__file__).resolve().parent / "static" / "index.html"
 FRONTEND = pathlib.Path(__file__).resolve().parent.parent / "frontend" / "index.html"
 
@@ -33,7 +35,7 @@ def _guarded_by_operator(html, index):
 
 
 def test_vendor_admin_links_are_operator_only():
-    html = STATIC.read_text(encoding="utf-8")
+    html = console_text(STATIC)
     spans = _operator_entry_spans(html)
     assert spans, "the operator-only Administrator Guide entry is missing"
     offenders = []
@@ -46,7 +48,7 @@ def test_vendor_admin_links_are_operator_only():
 
 
 def test_administration_banner_checks_the_operator_before_rendering():
-    html = STATIC.read_text(encoding="utf-8")
+    html = console_text(STATIC)
     view = html[html.index("VIEWS.admin = async"):]
     view = view[:view.index("host.innerHTML")]
     assert "await verifyOperator()" in view

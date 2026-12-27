@@ -5094,7 +5094,8 @@ Legacy SQLite support still exists in `backend/db.py`, but current production-li
 
 The frontend is a static HTML/JavaScript UI in:
 
-- `backend/static/index.html`
+- `backend/static/index.html` (the page), with its JavaScript in `backend/static/console.js`,
+  `console-views.js` and `console-boot.js`, loaded in that order
 
 FastAPI mounts it at:
 

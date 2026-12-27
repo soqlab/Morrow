@@ -94,33 +94,63 @@ _SAFE_SUPPRESSORS: List[str] = [
 ]
 
 
+#: A line longer than this is matched on its first part only. The patterns are simple, but a few use
+#: ".*", and the text they run on is whatever someone put in a pull request.
+MAX_LINE_CHARS = 2000
+
+
+def _pattern_id(pattern: Dict[str, Any]) -> str:
+    """A stable name for one detection, e.g. "python-pycryptodome-rsa-key-generation"."""
+    words = re.sub(r"\([^)]*\)", "", str(pattern.get("description") or "")).lower()
+    return f"{pattern.get('lang')}-" + re.sub(r"[^a-z0-9]+", "-", words).strip("-")
+
+
+for _p in _PATTERNS:
+    _p.setdefault("id", _pattern_id(_p))
+
+
+def language_for(filename: str) -> str:
+    """The language whose patterns apply to this file name, or "" when none do."""
+    name = str(filename or "")
+    ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    return _EXT_TO_LANG.get(ext, "")
+
+
+def _match_line(filename: str, lang: str, line_no: int, line: str) -> List[Dict[str, Any]]:
+    """Every pattern of ``lang`` that matches one line. The line is only ever read and matched."""
+    text = str(line or "")[:MAX_LINE_CHARS]
+    if any(s in text.lower() for s in _SAFE_SUPPRESSORS):
+        return []
+    found = []
+    for p in _PATTERNS:
+        if p["lang"] != lang:
+            continue
+        if re.search(p["pattern"], text, re.IGNORECASE):
+            replacement = _suggest_replacement(p["description"])
+            found.append({
+                "file": filename,
+                "line": line_no,
+                "line_content": text.strip()[:200],
+                "pattern": p["pattern"],
+                "pattern_id": p["id"],
+                "severity": p["severity"],
+                "description": p["description"],
+                "lang": lang,
+                "pq_replacement": replacement,
+                "fix": replacement,
+            })
+    return found
+
+
 def scan_file_content(filename: str, content: str) -> List[Dict[str, Any]]:
     """Scan a file's content for quantum-vulnerable crypto patterns."""
-    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    lang = _EXT_TO_LANG.get(ext)
+    lang = language_for(filename)
     if not lang:
         return []
 
     findings = []
-    lines = content.splitlines()
-    for i, line in enumerate(lines, 1):
-        # Skip suppressed lines
-        if any(s in line.lower() for s in _SAFE_SUPPRESSORS):
-            continue
-        for p in _PATTERNS:
-            if p["lang"] != lang:
-                continue
-            if re.search(p["pattern"], line, re.IGNORECASE):
-                findings.append({
-                    "file": filename,
-                    "line": i,
-                    "line_content": line.strip()[:200],
-                    "pattern": p["pattern"],
-                    "severity": p["severity"],
-                    "description": p["description"],
-                    "lang": lang,
-                    "pq_replacement": _suggest_replacement(p["description"]),
-                })
+    for i, line in enumerate(content.splitlines(), 1):
+        findings.extend(_match_line(filename, lang, i, line))
     return findings
 
 
@@ -134,10 +164,40 @@ def _suggest_replacement(description: str) -> str:
     return "Replace with NIST-approved post-quantum algorithm (FIPS 203/204/205)"
 
 
+def scan_patch(filename: str, patch_text: str) -> List[Dict[str, Any]]:
+    """Scan the hunks of ONE file (a code host's "patch" for it) for new quantum-vulnerable patterns.
+
+    The file name comes from the caller, not from the text, so nothing in a hunk can rename the
+    file a finding is reported against. Only added lines are flagged. A patch for one file has no
+    file headers, so every "+" line inside a hunk is an added line, one that begins "++" included.
+    """
+    lang = language_for(filename)
+    if not lang:
+        return []
+    findings = []
+    current_line = 0
+    in_hunk = False
+    for raw_line in str(patch_text or "").splitlines():
+        if raw_line.startswith("@@"):
+            m = re.search(r"\+(\d+)", raw_line)
+            current_line = int(m.group(1)) - 1 if m else 0
+            in_hunk = True
+        elif not in_hunk:
+            continue
+        elif raw_line.startswith("+"):
+            current_line += 1
+            findings.extend(_match_line(filename, lang, current_line, raw_line[1:]))
+        elif not raw_line.startswith("-") and not raw_line.startswith("\\"):
+            current_line += 1
+    return findings
+
+
 def scan_diff(diff_text: str) -> List[Dict[str, Any]]:
     """
     Scan a git unified diff for new quantum-vulnerable crypto patterns.
     Only flags added lines (+ prefix), not removed lines.
+
+    Returns the list of findings (a list, not a result object: see gate_passed()).
     """
     findings = []
     current_file = "unknown"
@@ -156,31 +216,19 @@ def scan_diff(diff_text: str) -> List[Dict[str, Any]]:
             current_line = int(m.group(1)) - 1 if m else 0
         elif raw_line.startswith("+") and not raw_line.startswith("+++"):
             current_line += 1
-            line_content = raw_line[1:]  # Strip leading +
-            ext = "." + current_file.rsplit(".", 1)[-1].lower() if "." in current_file else ""
-            lang = _EXT_TO_LANG.get(ext)
+            lang = language_for(current_file)
             if not lang:
                 continue
-            if any(s in line_content.lower() for s in _SAFE_SUPPRESSORS):
-                continue
-            for p in _PATTERNS:
-                if p["lang"] != lang:
-                    continue
-                if re.search(p["pattern"], line_content, re.IGNORECASE):
-                    findings.append({
-                        "file": current_file,
-                        "line": current_line,
-                        "line_content": line_content.strip()[:200],
-                        "pattern": p["pattern"],
-                        "severity": p["severity"],
-                        "description": p["description"],
-                        "lang": lang,
-                        "pq_replacement": _suggest_replacement(p["description"]),
-                    })
+            findings.extend(_match_line(current_file, lang, current_line, raw_line[1:]))
         elif not raw_line.startswith("-"):
             current_line += 1
 
     return findings
+
+
+def gate_passed(findings: List[Dict[str, Any]]) -> bool:
+    """The gate passes when nothing critical or high was found."""
+    return not any(str(f.get("severity") or "") in ("critical", "high") for f in findings or [])
 
 
 def generate_gate_yaml(org_name: str = "your-org") -> str:

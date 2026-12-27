@@ -524,9 +524,9 @@ def test_customer_history_lists_every_page_viewed_and_is_org_scoped(api):
 
 
 def test_support_end_screen_states_what_the_customer_can_see():
-    import pathlib
+    from test_console_scripts import console_text
 
-    html = (pathlib.Path(__file__).resolve().parent / "static" / "index.html").read_text(encoding="utf-8")
+    html = console_text()
     assert "recorded in the customer's audit log" not in html
     assert "can see the full list, with times, under Administration › Support access" in html
     assert "Pages viewed" in html and "x.requests_total" in html

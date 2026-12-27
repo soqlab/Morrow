@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from services import decrypt_window, risk_sentence
 from services import threat_board as tb
+from test_console_scripts import console_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
@@ -257,7 +258,7 @@ def _read(name):
 
 
 def test_the_old_q_day_view_forwards_to_the_board():
-    console = _read("index.html")
+    console = console_text()
     view = console[console.index("VIEWS.qday = async"):]
     view = view[:view.index("\n};") + 3]
     assert 'location.replace("/threat")' in view and "/qday-forecast" not in view
@@ -266,7 +267,7 @@ def test_the_old_q_day_view_forwards_to_the_board():
 
 
 def test_why_it_matters_quotes_the_board():
-    console = _read("index.html")
+    console = console_text()
     why = console[console.index("function whyItMatters("):console.index('return sec("Why it matters"')]
     assert "TB.headline.sentence" in why and "estimates?.median" not in why
     assert '"/api/public/threat"' in console[console.index("VIEWS.overview = async"):console.index("VIEWS.overview = async") + 1500]

@@ -193,7 +193,8 @@ regression tests, and **three still open**.
 Publishing the fixed findings would be good practice. Publishing the open ones would not. The file
 names the exact endpoints, prints working reproduction transcripts, and in one case gives a complete
 four-request sequence that still works against a fresh deployment. It also maps where credentials
-live in browser storage on an origin whose Content-Security-Policy still permits inline script.
+live in browser storage on an origin whose Content-Security-Policy, at the time, still permitted
+inline script (it no longer does: every page is served with `script-src 'self'`).
 
 The three options, assessed:
 

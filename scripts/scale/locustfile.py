@@ -2,7 +2,7 @@
 
 Each virtual user signs in through POST /auth/login with one of the accounts load_users.py made
 (round robin, so users are spread over its organizations) and then opens console views: each task
-loads every endpoint one view of backend/static/index.html loads, one after another, the way
+loads every endpoint one view of backend/static/console-views.js loads, one after another, the way
 bench.py lists them. Requests are named "<view> <path>", so the stats group by view.
 
     locust -f scripts/scale/locustfile.py --headless -u 100 -r 10 -t 5m \

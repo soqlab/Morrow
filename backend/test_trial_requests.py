@@ -259,8 +259,10 @@ def test_nothing_public_points_at_the_retired_form():
     import pathlib
 
     static = pathlib.Path(__file__).parent / "static"
+    from test_console_scripts import console_text
+
     for name in ("instrument.html", "pricing.html", "pilot.html", "index.html"):
-        body = (static / name).read_text(encoding="utf-8")
+        body = console_text(static / name) if name == "index.html" else (static / name).read_text(encoding="utf-8")
         assert 'href="/trial' not in body, name
     assert not (static / "trial.html").exists()
 

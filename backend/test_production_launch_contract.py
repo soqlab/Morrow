@@ -194,6 +194,7 @@ def test_production_compose_passes_customer_claims_operator_sso_and_ai_settings(
     ({"MORROW_ADMIN_REQUIRE_MFA": "0"}, "operator_mfa"),
     ({"CELERY_RESULT_BACKEND": "rediss://:password@cache.invalid:6379/1?ssl_cert_reqs=none"}, "redis_tls:CELERY_RESULT_BACKEND"),
     ({"SENTRY_DSN": ""}, "sentry"),
+    ({"MORROW_CSP_VALUE": "default-src 'self'; script-src 'self' 'unsafe-inline'"}, "csp_inline_script"),
 ])
 def test_strict_preflight_supports_ai_off_and_verified_redis_tls(tmp_path, change, expected):
     conf = {

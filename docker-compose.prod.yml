@@ -103,7 +103,7 @@ x-api-env: &api-env
   MORROW_CORS_ORIGINS: "${MORROW_CORS_ORIGINS}"
   MORROW_ALLOWED_HOSTS: "${MORROW_ALLOWED_HOSTS}"
   MORROW_CSP_ENABLED: "1"
-  MORROW_CSP_VALUE: "${MORROW_CSP_VALUE:-default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'}"
+  MORROW_CSP_VALUE: "${MORROW_CSP_VALUE:-default-src 'self'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; object-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'}"
   MORROW_ALLOW_PLATFORM_KEY_QUERY: "0"
   MORROW_ALLOW_DEMO_IN_PRODUCTION: "0"
   MORROW_AIRLOCK_SIGNING_KEY: "${MORROW_AIRLOCK_SIGNING_KEY}"
@@ -150,6 +150,12 @@ x-api-env: &api-env
   # The secret of the GitHub webhook that reports pull-request merges. POST /integrations/github/webhook
   # answers 503 until it is set.
   GITHUB_WEBHOOK_SECRET: "${GITHUB_WEBHOOK_SECRET:-}"
+  # Watching and changing (docs/CODE_WATCH.md), off until an organization's administrator switches
+  # them on. These bound what one organization can cause; empty means the default.
+  MORROW_CODE_WATCH_MAX_RUNS_PER_HOUR: "${MORROW_CODE_WATCH_MAX_RUNS_PER_HOUR:-}"
+  MORROW_CODE_WATCH_MAX_FILES: "${MORROW_CODE_WATCH_MAX_FILES:-}"
+  MORROW_CODE_WATCH_MAX_DIFF_BYTES: "${MORROW_CODE_WATCH_MAX_DIFF_BYTES:-}"
+  MORROW_CODE_AUTO_MAX_REQUESTS_PER_HOUR: "${MORROW_CODE_AUTO_MAX_REQUESTS_PER_HOUR:-}"
 
 x-logging: &logging
   driver: "json-file"

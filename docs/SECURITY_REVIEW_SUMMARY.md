@@ -42,18 +42,22 @@ console, the operator portal and the public pages.
 
 ## What is not finished
 
-Three hardening items remain open. They are stated here by class, without the endpoint names,
-payloads or repro steps that would make them directly actionable:
+Three hardening items were open when this summary was written. The second was closed in December
+2026; the other two remain. They are stated here by class, without the endpoint names, payloads or
+repro steps that would make them directly actionable:
 
 1. **An organisation-listing endpoint is broader than it should be.** It is readable by an
    authenticated administrator of any workspace and returns workspace metadata — not the contents of
    another tenant's estate. Narrowing it is a change to both front ends as well as the API, because
    it is the data source behind the workspace switcher, and a careless fix logs people out of their
    own workspace. Recorded rather than rushed.
-2. **The customer console is served with a Content-Security-Policy that permits inline script.** The
-   operator portal is already on a strict policy. The console is a large single-file application with
-   inline script blocks, and removing them is a restructuring job rather than a header change. This
-   weakens defence-in-depth against cross-site scripting; it is not itself an XSS.
+2. **Closed: the customer console was served with a Content-Security-Policy that permitted inline
+   script.** The console's script blocks moved into files (`backend/static/console.js`,
+   `console-views.js`, `console-boot.js`), and every page, the console included, is now served with
+   `script-src 'self'`; `backend/test_csp_no_inline_script.py` fails if a page gains an inline
+   script again. Inline styles are still permitted (`style-src 'unsafe-inline'`). A deployment that
+   sets `MORROW_CSP_VALUE` itself is served what it wrote, and the server warns at start-up when
+   that value allows inline script.
 3. **There is a first-owner enrolment window for multi-factor authentication.** On a brand-new
    deployment, before the first owner has enrolled, the enrolment endpoints cannot require a factor
    that does not yet exist. An attacker who controlled that first owner's session before enrolment
@@ -61,7 +65,7 @@ payloads or repro steps that would make them directly actionable:
    as the first owner enrols. **Operators of a fresh deployment should enrol immediately** — a new
    open-source installation sits precisely in this window.
 
-Items 1 and 2 are also listed in [SECURITY.md](../SECURITY.md) under *Known gaps*.
+What is left of item 2, the inline styles, is listed in [SECURITY.md](../SECURITY.md) under *Known gaps*.
 
 ## Also worth knowing
 

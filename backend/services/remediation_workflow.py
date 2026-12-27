@@ -25,6 +25,30 @@ def guardrail_reason(text: str) -> str:
     return ""
 
 
+def changed_lines(diff_text: str) -> str:
+    """The lines a unified diff adds or removes, without its headers and its context lines."""
+    out = []
+    in_hunk = False
+    for line in str(diff_text or "").splitlines():
+        if line.startswith("@@"):
+            in_hunk = True
+        elif line.startswith("diff --git"):
+            in_hunk = False
+        elif in_hunk and line[:1] in ("+", "-"):
+            out.append(line[1:])
+    return "\n".join(out)
+
+
+def guardrail_reason_for_change(diff_text: str) -> str:
+    """The guardrail, applied to what a change touches and nothing else.
+
+    The whole updated file used to be checked, so a file that already held an ``aws_iam_role`` or a
+    security group could never be remediated, however far from them the change was. What is refused
+    is a change that adds or removes such a line.
+    """
+    return guardrail_reason(changed_lines(diff_text))
+
+
 def remediation_safety_label(file_path: str) -> Dict[str, str]:
     file_name = str(file_path or "")
     if re.search(r"\.(tf|hcl|yaml|yml|json|conf|properties)$", file_name, flags=re.IGNORECASE):

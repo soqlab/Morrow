@@ -906,8 +906,9 @@ def execute_batch(org_id: str, incident_id: str, actor: Dict[str, str], batch: O
             results.append({**preview, "outcome": "manual_apply"})
             continue
         try:
-            opened = open_request(org_id, repo, {item["change_path"]: item["change_content"]}, title, _pr_body(incident, item),
-                                  base_branch=incident["base_branch"], connection_id=incident["connection_id"])
+            with code_hosts.request_origin("crypto_switch", incident_id, actor=str(actor.get("actor_id") or "")):
+                opened = open_request(org_id, repo, {item["change_path"]: item["change_content"]}, title, _pr_body(incident, item),
+                                      base_branch=incident["base_branch"], connection_id=incident["connection_id"])
         except code_hosts.CodeHostError as exc:
             _set_item(org_id, item["id"], state="failed", note=str(exc.detail)[:500])
             results.append({**preview, "outcome": "failed", "error": str(exc.detail)[:500]})

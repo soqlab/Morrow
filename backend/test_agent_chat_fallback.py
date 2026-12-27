@@ -76,9 +76,9 @@ def test_configured_provider_keeps_the_streamed_contract(tmp_path, monkeypatch):
 
 
 def test_console_shows_the_notice_and_falls_back_when_the_ai_answer_is_empty():
-    import pathlib
+    from test_console_scripts import console_text
 
-    html = (pathlib.Path(__file__).resolve().parent / "static" / "index.html").read_text(encoding="utf-8")
+    html = console_text()
     send = html[html.index("ACTIONS.copilotSend = async"):]
     send = send[:send.index("function capResultDrawer")]
     assert "question: q" in send and "r.data?.notice" in send and "/assistant/chat" in send
