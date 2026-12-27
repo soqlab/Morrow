@@ -106,6 +106,45 @@ requests (state `skipped`).
 
 All of this is done by an **administrator** of the organization. Each step is in the audit log.
 
+### In the console
+
+The screen is called **Code watching**. Open it from **Integrations**, under Source control, or
+from **Remediation**: each carries one line that says what the two switches are set to, with a
+button. It is also in the command palette (Ctrl K, "Code watching") and at `/ui/#code-watch`.
+Anyone in the organization can read it; only an administrator sees the forms and can move a switch.
+
+It has five tabs, one job each:
+
+1. **Sources.** Choose a stored credential (a code-host connection, or a GitHub token or GitHub App
+   from the credential vault) and press **Add source**. The screen then shows the **Payload URL**
+   and the **Secret**, each with a Copy button. The secret is on screen this once: store it, add
+   the webhook in GitHub (content type `application/json`, events **Pull requests** and **Pushes**),
+   then press **I have stored the secret**. **Rotate secret** on a source replaces the secret and
+   shows the new one once; the old one stops working at that moment. **Remove** takes the source and the
+   repositories registered under it away, and leaves the stored credential alone.
+2. **Repositories.** Type `owner/name`, choose the source to read it through, and press **Register**.
+   Morrow asks GitHub whether that credential really reaches the repository and says so on the
+   screen when it does not. Each repository has three switches: **Watch**, **Change** and **Block**
+   (the check fails on a critical or high finding). The row says what is in effect: a repository
+   whose own switch is on while the organization's is off reads "Watching is on here and off for
+   the organization: nothing is read."
+3. **Switches.** The two organization switches, **Watching** and **Changing**, with a sentence under
+   each that says what Morrow does now. Under Changing are the kinds of fix it may open by itself;
+   a kind is saved when its box is ticked or cleared. The same tab lists what Morrow never does.
+4. **Changes read.** Every pull request and push Morrow read, newest first: clean, how many
+   findings, or not read with the reason. Open one for the file, the line, what was found and what
+   to replace it with.
+5. **Change requests.** Every pull request Morrow opened, by a person or by itself. The ones it
+   opened by itself are marked, and the ones it did not open are listed with the reason. Morrow
+   does not try those again.
+
+A switch saves when it is moved. If the server refuses, the switch goes back and the screen says
+why.
+
+### Through the API
+
+The same steps, for a script. They are the calls the console makes.
+
 1. **Store a credential**, if you have not already: a code-host connection (`POST /code-hosts`,
    a GitHub personal access token) or a GitHub token or GitHub App in the credential vault.
 
@@ -213,6 +252,8 @@ A delivery that arrives twice does nothing twice (by delivery id, and by commit)
 could not be read is stored as failed with the reason and is not tried again; the next push is.
 
 ## Reading the results
+
+In the console: the **Changes read** and **Change requests** tabs of Code watching.
 
 | Route | Who | What |
 |---|---|---|

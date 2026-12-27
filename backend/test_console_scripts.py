@@ -27,7 +27,7 @@ CONSOLE_SCRIPTS = ("console.js", "console-views.js", "console-boot.js")
 #: the new page. So: change a script, give it a new version in both copies of the page, record both here.
 VERSIONS = {
     "console.js": ("20261227-session", "ec8dbbc7aee883a9070853553d9ce7e35c0730ff9693efffdf879048c7e1c4df"),
-    "console-views.js": ("20261227-session", "0e8daa88ffd1bd66084d8753b1bc951c658acdf1ee213e654e09566c486df2ab"),
+    "console-views.js": ("20261227-watch", "3e275bca0a1301659bc52a7ec5bc8449f144406c06a590268bf3100fb19f4b59"),
     "console-boot.js": ("20261227-csp", "6eb4d9f5776e8f8285e1b2a4baa08dd607258efb14a13e50318ee5fea7bf59d8"),
 }
 
@@ -55,10 +55,10 @@ def test_the_page_runs_its_scripts_in_the_order_the_inline_blocks_stood_in():
     body = page[page.index("<body"):]
     loaded = re.findall(r'<script src="/ui/([^"?]+)\?v=[^"]+"([^>]*)></script>', body)
     assert [name for name, _ in loaded] == ["console.js", "console-views.js", "gateway.js", "fire-drill.js",
-                                            "wall-links.js", "data-control.js", "console-boot.js"]
+                                            "wall-links.js", "data-control.js", "code-watch.js", "console-boot.js"]
     # None of them is deferred or async: each runs where it stands, as the inline blocks did, and
     # console-boot.js, the last, is what starts the console once the document is parsed.
-    assert [attrs for _, attrs in loaded] == [""] * 7
+    assert [attrs for _, attrs in loaded] == [""] * 8
     assert (STATIC / "console-boot.js").read_text(encoding="utf-8").strip() == 'document.addEventListener("DOMContentLoaded", boot);'
 
 

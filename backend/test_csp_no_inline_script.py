@@ -138,10 +138,10 @@ def test_the_console_loads_every_script_from_a_file_on_this_origin():
     for page in (STATIC / "index.html", FRONTEND_CONSOLE):
         text = page.read_text(encoding="utf-8")
         tags = re.findall(r"<script\b[^>]*>", text)
-        assert len(tags) == 11, tags   # session.js is the eleventh
+        assert len(tags) == 12, tags   # session.js and code-watch.js are the eleventh and twelfth
         for tag in tags:
             assert re.fullmatch(r'<script src="/ui/[a-z-]+\.js\?v=[0-9a-z-]+"( defer)?>', tag), tag
-        assert text.count("<script") == text.count("</script>") == 11
+        assert text.count("<script") == text.count("</script>") == 12
         assert not re.search(r"\son[a-z]+\s*=", text), "an on...= attribute in the page"
 
 
@@ -170,7 +170,8 @@ def test_no_script_writes_a_handler_or_a_script_into_the_page(script):
 
 
 @pytest.mark.parametrize("name", ["console.js", "console-views.js", "console-boot.js", "gateway.js", "fire-drill.js",
-                                  "wall-links.js", "data-control.js", "oops.js", "passkey.js", "soqlab-id.js"])
+                                  "wall-links.js", "data-control.js", "code-watch.js", "oops.js", "passkey.js",
+                                  "soqlab-id.js"])
 def test_the_console_scripts_run_no_code_from_text(name):
     # script-src without 'unsafe-eval' refuses these; the console never needed them.
     text = (STATIC / name).read_text(encoding="utf-8")

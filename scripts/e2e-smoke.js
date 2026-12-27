@@ -201,6 +201,25 @@ async function testMainUi(page) {
     }
   }
 
+  // Code watching is not in the sidebar either: Integrations (Source control) and Remediation each
+  // carry one line that says what its two switches are set to and opens it.
+  log("view: code-watch (from Integrations)");
+  await page.locator('.nav[data-go="integrations"]').evaluate((el) => el.click());
+  await page.waitForFunction(() => document.querySelector('#codeWatchEntry [data-act="cwOpen"]')?.__w === 1,
+    undefined, { timeout: viewTimeoutMs });
+  await page.locator('#codeWatchEntry [data-act="cwOpen"]').evaluate((el) => el.click());
+  await page.waitForFunction(
+    () => document.querySelector("#vTitle")?.textContent?.trim() === "Code watching",
+    undefined,
+    { timeout: viewTimeoutMs }
+  );
+  // Both organization switches are on the screen once the settings have been read.
+  await page.waitForFunction(() => document.querySelectorAll('#view [data-cw="org"][role="switch"]').length === 2,
+    undefined, { timeout: viewTimeoutMs });
+  if ((await page.locator("#view").innerText({ timeout: 10000 })).includes(RENDER_FAILURE_MARKER)) {
+    throw new Error("view 'code-watch' rendered its failure card instead of content");
+  }
+
   log("the old Q-Day Forecast address forwards to the quantum threat board");
   await page.goto(`${baseUrl}/ui/#qday`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForURL(/\/threat$/, { timeout: viewTimeoutMs });
